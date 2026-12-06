@@ -53,17 +53,26 @@ fn with_stderr_redirected<T>(keep_diagnostics: bool, f: impl FnOnce() -> T) -> T
         }
     }
 
-    let mut pipe_fds = [0; 2];
     #[cfg(unix)]
-    let opened = unsafe { libc::pipe(pipe_fds.as_mut_ptr()) };
+    let (read_fd, write_fd, saved) = {
+        use std::os::fd::{AsFd, IntoRawFd};
+        // Neither the drain nor its saved destination belongs to a child process.
+        let Ok((read, write)) = io::pipe() else {
+            return f();
+        };
+        let Ok(saved) = io::stderr().as_fd().try_clone_to_owned() else {
+            return f();
+        };
+        (read.into_raw_fd(), write.into_raw_fd(), saved.into_raw_fd())
+    };
     #[cfg(windows)]
-    let opened = unsafe { libc::pipe(pipe_fds.as_mut_ptr(), 8192, libc::O_BINARY) };
-    if opened != 0 {
-        return f();
-    }
-    let read_fd = pipe_fds[0];
-    let write_fd = pipe_fds[1];
-    let saved = unsafe { libc::dup(STDERR_FD) };
+    let (read_fd, write_fd, saved) = {
+        let mut fds = [0; 2];
+        if unsafe { libc::pipe(fds.as_mut_ptr(), 8192, libc::O_BINARY | libc::O_NOINHERIT) } != 0 {
+            return f();
+        }
+        (fds[0], fds[1], unsafe { libc::dup(STDERR_FD) })
+    };
     if saved < 0 {
         unsafe {
             libc::close(read_fd);

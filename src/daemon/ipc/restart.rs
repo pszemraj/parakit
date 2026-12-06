@@ -226,6 +226,18 @@ fn replacement_command() -> Result<Command> {
     // Resolve the path before an upgrade can replace the executable on disk.
     let exe = env::current_exe().context("locate the original daemon executable")?;
     let cwd = env::current_dir().context("read the original daemon working directory")?;
+    // A restart can arrive while native model loading has redirected stderr.
+    // Capture the launch destination before the IPC endpoint starts.
+    #[cfg(unix)]
+    let stderr = {
+        use std::os::fd::AsFd;
+        io::stderr().as_fd().try_clone_to_owned()
+    };
+    #[cfg(windows)]
+    let stderr = {
+        use std::os::windows::io::AsHandle;
+        io::stderr().as_handle().try_clone_to_owned()
+    };
     let mut command = Command::new(exe);
     command
         .args(env::args_os().skip(1))
@@ -237,6 +249,7 @@ fn replacement_command() -> Result<Command> {
                 .map(|(key, value)| (key, value)),
         )
         .env(RESTART_ENV, RESTART_PREFLIGHT)
+        .stderr(stderr.map(Stdio::from).unwrap_or_else(|_| Stdio::inherit()))
         .stdin(Stdio::null());
 
     // The new daemon keeps stdout and stderr but runs in its own process group.
@@ -264,6 +277,7 @@ mod tests {
         const DIRECTORY: &str = "PARAKIT_TEST_RESTART_WORKING_DIRECTORY";
         match env::var(ROLE).as_deref() {
             Ok("replacement") => {
+                writeln!(io::stderr(), "replacement diagnostics").unwrap();
                 assert_eq!(env::var("OMP_NUM_THREADS").as_deref(), Ok("2"));
                 assert!(env::var_os("OMP_WAIT_POLICY").is_none());
                 assert_eq!(env::var(RESTART_ENV).as_deref(), Ok(RESTART_PREFLIGHT));
@@ -298,8 +312,10 @@ mod tests {
                         && value.is_some_and(|value| value == "2")));
                 let cwd = env::current_dir().unwrap();
                 env::set_current_dir(cwd.parent().unwrap()).unwrap();
-                let result = command.env(ROLE, "replacement").output().unwrap();
-                assert!(result.status.success(), "{result:?}");
+                let status = crate::daemon::stderr::with_stderr_suppressed(|| {
+                    command.env(ROLE, "replacement").status().unwrap()
+                });
+                assert!(status.success(), "{status}");
             }
             _ => {
                 let root = crate::test_support::fixture_root("ipc-restart", "launch-context")
@@ -317,6 +333,7 @@ mod tests {
                 .output()
                 .unwrap();
                 assert!(result.status.success(), "{result:?}");
+                assert!(String::from_utf8_lossy(&result.stderr).contains("replacement diagnostics"));
                 std::fs::remove_dir(&root).unwrap();
             }
         }
