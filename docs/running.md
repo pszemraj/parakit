@@ -96,7 +96,9 @@ Use `parakit --verbose status` to inspect the running process, uptime, dictation
 
 `parakit stop` allows up to five seconds for worker and insertion cleanup and reports success once the startup lock is released. If the endpoint is unavailable while the lock is held, `status` reports a daemon that may be starting or stopping. `stop` looks for the endpoint during startup and waits for the lock during shutdown. If it times out, identify the daemon with `pgrep -af parakit` on Unix-like systems or `Get-Process parakit` on Windows and end that process.
 
-`parakit restart` launches a new daemon process with the original arguments, working directory, and environment, then shuts down the old one. The replacement reads configuration from disk and starts a fresh in-memory history. Unless run with `--quiet`, restart prints the new PID as soon as the process launches. Check `parakit --verbose status` for that PID and readiness, since startup can still fail.
+`parakit restart` launches a replacement with the original arguments, working directory, and environment. The new process checks the configuration and local model prerequisites before the original daemon shuts down. A failed check reports the error in the restart terminal and leaves the original daemon running. Once the checks pass, restart prints the replacement PID unless run with `--quiet`.
+
+The replacement uses the configuration it checked and starts a fresh in-memory history. Model downloads, model loading, and desktop initialization can continue after restart returns. Check `parakit --verbose status` for the new PID and readiness.
 
 The replacement inherits stdout and stderr and runs in a separate process group. Use `parakit stop` to end it. If restart reports active Q6_K quantization, let preparation finish and retry.
 

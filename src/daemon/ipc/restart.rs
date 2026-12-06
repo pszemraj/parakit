@@ -1,9 +1,25 @@
 //! Serialize stop and restart requests and relaunch from the daemon's original command line.
 
-use super::{CommandOutcome, IpcResponse, RESTART_ENV};
+use super::{CommandOutcome, IpcResponse, IPC_MAX_MESSAGE_SIZE, RESTART_ENV, RESTART_PREFLIGHT};
 use anyhow::{anyhow, bail, Context, Result};
+use serde::{Deserialize, Serialize};
 use std::env;
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, PipeReader, Read, Write};
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+
+const PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(5);
+// Allow for JSON escaping when including the diagnostic in the IPC response.
+const PREFLIGHT_ERROR_CHARS: usize = 4096;
+
+#[derive(Serialize, Deserialize)]
+enum PreflightReply {
+    Ready,
+    Failed(String),
+}
 
 /// Requests that end the current daemon process.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -85,13 +101,9 @@ impl ProcessControl {
                     !self.quantizing,
                     "model quantization is in progress. Retry `parakit restart` when it finishes"
                 );
-                let child = self
-                    .launch
-                    .as_mut()
-                    .map_err(|err| anyhow!("{err:#}"))?
-                    .spawn()
-                    .context("launch replacement daemon")?;
-                format!("restarting (new daemon PID {})", child.id())
+                let command = self.launch.as_mut().map_err(|err| anyhow!("{err:#}"))?;
+                let pid = launch_checked(command)?;
+                format!("restarting (new daemon PID {pid})")
             }
         };
         self.pending = Some(request);
@@ -100,6 +112,105 @@ impl ProcessControl {
             stop_after_response: true,
         })
     }
+}
+
+fn launch_checked(command: &mut Command) -> Result<u32> {
+    // Use the unused stdin slot for a write-only reply pipe so the replacement
+    // can keep the daemon's stdout and stderr without additional OS handles.
+    let (reader, writer) = io::pipe().context("create replacement preflight pipe")?;
+    let child = command.stdin(Stdio::from(writer)).spawn();
+    // Command retains its stdio configuration. Close this copy so a child
+    // that exits without replying is observed immediately by the reader.
+    command.stdin(Stdio::null());
+    let mut child = child.context("launch replacement daemon")?;
+    let checked = receive_preflight(reader).and_then(|()| {
+        if let Some(status) = child
+            .try_wait()
+            .context("check replacement daemon process")?
+        {
+            bail!("replacement daemon exited after its startup checks ({status})");
+        }
+        Ok(())
+    });
+    if let Err(err) = checked {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(err);
+    }
+    Ok(child.id())
+}
+
+fn receive_preflight(pipe: PipeReader) -> Result<()> {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    thread::Builder::new()
+        .name("restart-preflight".into())
+        .spawn(move || {
+            let _ = sender.send(read_preflight(pipe));
+        })
+        .context("start replacement preflight reader")?;
+    match receiver
+        .recv_timeout(PREFLIGHT_TIMEOUT)
+        .context("replacement daemon did not finish its startup checks")??
+    {
+        PreflightReply::Ready => Ok(()),
+        PreflightReply::Failed(error) => {
+            bail!("replacement daemon failed its startup checks: {error}")
+        }
+    }
+}
+
+fn read_preflight(pipe: PipeReader) -> Result<PreflightReply> {
+    let mut message = Vec::new();
+    BufReader::new(pipe.take(IPC_MAX_MESSAGE_SIZE as u64))
+        .read_until(b'\n', &mut message)
+        .context("read replacement daemon preflight")?;
+    anyhow::ensure!(
+        message.ends_with(b"\n"),
+        "replacement daemon did not confirm its startup checks"
+    );
+    serde_json::from_slice(&message).context("invalid replacement daemon preflight reply")
+}
+
+/// Report the replacement's configuration and model prerequisite checks.
+///
+/// # Arguments
+///
+/// * `error` - The reason the replacement cannot proceed, when present.
+///
+/// # Returns
+///
+/// Success once the complete reply has been written to the original daemon.
+///
+/// # Errors
+///
+/// Returns an error if the preflight pipe is unavailable or the reply cannot
+/// be encoded or sent.
+pub(crate) fn report_preflight(error: Option<&anyhow::Error>) -> Result<()> {
+    #[cfg(unix)]
+    let handle = {
+        use std::os::fd::AsFd;
+        io::stdin().as_fd().try_clone_to_owned()
+    };
+    #[cfg(windows)]
+    let handle = {
+        use std::os::windows::io::AsHandle;
+        io::stdin().as_handle().try_clone_to_owned()
+    };
+    let mut reply_pipe = File::from(handle.context("open replacement daemon preflight pipe")?);
+    let reply = match error {
+        None => PreflightReply::Ready,
+        Some(error) => PreflightReply::Failed(
+            format!("{error:#}")
+                .chars()
+                .take(PREFLIGHT_ERROR_CHARS)
+                .collect(),
+        ),
+    };
+    let mut encoded = serde_json::to_vec(&reply).context("encode replacement daemon preflight")?;
+    encoded.push(b'\n');
+    reply_pipe
+        .write_all(&encoded)
+        .context("send replacement daemon preflight")
 }
 
 fn replacement_command() -> Result<Command> {
@@ -116,7 +227,7 @@ fn replacement_command() -> Result<Command> {
                 .iter()
                 .map(|(key, value)| (key, value)),
         )
-        .env(RESTART_ENV, "1")
+        .env(RESTART_ENV, RESTART_PREFLIGHT)
         .stdin(Stdio::null());
 
     // The new daemon keeps stdout and stderr but runs in its own process group.
@@ -138,38 +249,103 @@ fn replacement_command() -> Result<Command> {
 mod tests {
     use super::*;
 
-    #[cfg(windows)]
     #[test]
-    fn replacement_uses_the_original_environment() {
-        const ROLE: &str = "PARAKIT_TEST_RESTART_ENVIRONMENT";
+    fn replacement_uses_the_original_launch_context() {
+        const ROLE: &str = "PARAKIT_TEST_RESTART_LAUNCH";
+        const DIRECTORY: &str = "PARAKIT_TEST_RESTART_WORKING_DIRECTORY";
         match env::var(ROLE).as_deref() {
             Ok("replacement") => {
                 assert_eq!(env::var("OMP_NUM_THREADS").as_deref(), Ok("2"));
                 assert!(env::var_os("OMP_WAIT_POLICY").is_none());
-                assert_eq!(env::var(RESTART_ENV).as_deref(), Ok("1"));
+                assert_eq!(env::var(RESTART_ENV).as_deref(), Ok(RESTART_PREFLIGHT));
+                let expected = std::path::PathBuf::from(env::var_os(DIRECTORY).unwrap());
+                assert_eq!(
+                    env::current_dir().unwrap().canonicalize().unwrap(),
+                    expected
+                );
+                assert!(env::args_os().any(|arg| arg == "--test-threads=1"));
             }
             Ok("daemon") => {
                 let _ = crate::launch_environment();
-                env::set_var("OMP_NUM_THREADS", "8");
-                env::set_var("OMP_WAIT_POLICY", "PASSIVE");
-                let result = replacement_command()
-                    .unwrap()
-                    .env(ROLE, "replacement")
-                    .output()
-                    .unwrap();
+                // Unix environment mutation is unsafe once the test harness
+                // has started threads. On all platforms check that the
+                // recorded environment is explicitly passed to the child.
+                #[cfg(windows)]
+                {
+                    env::set_var("OMP_NUM_THREADS", "8");
+                    env::set_var("OMP_WAIT_POLICY", "PASSIVE");
+                }
+                let mut command = replacement_command().unwrap();
+                assert_eq!(
+                    command
+                        .get_args()
+                        .map(std::ffi::OsStr::to_os_string)
+                        .collect::<Vec<_>>(),
+                    env::args_os().skip(1).collect::<Vec<_>>()
+                );
+                assert!(command
+                    .get_envs()
+                    .any(|(key, value)| key == "OMP_NUM_THREADS"
+                        && value.is_some_and(|value| value == "2")));
+                let cwd = env::current_dir().unwrap();
+                env::set_current_dir(cwd.parent().unwrap()).unwrap();
+                let result = command.env(ROLE, "replacement").output().unwrap();
                 assert!(result.status.success(), "{result:?}");
             }
             _ => {
+                let root = crate::test_support::fixture_root("ipc-restart", "launch-context")
+                    .canonicalize()
+                    .unwrap();
                 let result = crate::test_support::exact_test_command(
-                    "daemon::ipc::restart::tests::replacement_uses_the_original_environment",
+                    "daemon::ipc::restart::tests::replacement_uses_the_original_launch_context",
                 )
+                .arg("--test-threads=1")
+                .current_dir(&root)
                 .env(ROLE, "daemon")
+                .env(DIRECTORY, &root)
                 .env("OMP_NUM_THREADS", "2")
                 .env_remove("OMP_WAIT_POLICY")
                 .output()
                 .unwrap();
                 assert!(result.status.success(), "{result:?}");
+                std::fs::remove_dir(&root).unwrap();
             }
+        }
+    }
+
+    #[test]
+    fn failed_preflight_leaves_daemon_running_and_stoppable() {
+        const REPLY: &str = "PARAKIT_TEST_RESTART_PREFLIGHT_REPLY";
+        if let Some(reply) = env::var_os(REPLY) {
+            if reply == "invalid" {
+                let error = anyhow!("failed to parse replacement config file");
+                report_preflight(Some(&error)).unwrap();
+            }
+            return;
+        }
+
+        for (reply, error) in [
+            ("invalid", "failed to parse replacement config file"),
+            ("none", "did not confirm its startup checks"),
+        ] {
+            let mut command = crate::test_support::exact_test_command(
+                "daemon::ipc::restart::tests::failed_preflight_leaves_daemon_running_and_stoppable",
+            );
+            command.env(REPLY, reply).stdout(Stdio::null());
+            let mut process = ProcessControl {
+                launch: Ok(command),
+                pending: None,
+                quantizing: false,
+            };
+            let result = process.request(ShutdownRequest::Restart);
+            assert!(result.err().unwrap().to_string().contains(error));
+            assert!(process.pending.is_none());
+            assert!(
+                process
+                    .request(ShutdownRequest::Stop)
+                    .unwrap()
+                    .stop_after_response
+            );
         }
     }
 

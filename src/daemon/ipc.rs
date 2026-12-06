@@ -43,8 +43,11 @@ mod windows_pipe;
 pub(crate) use client::daemon_responsive;
 pub(crate) use client::run_client;
 pub(crate) use client::run_history;
+pub(crate) use restart::report_preflight;
 /// Private marker that lets a replacement wait for the original daemon's lock.
 pub(crate) const RESTART_ENV: &str = "PARAKIT_RESTART_WAIT_FOR_LOCK";
+/// Marker value that requires a reply on the replacement's preflight pipe.
+pub(crate) const RESTART_PREFLIGHT: &str = "preflight";
 #[cfg(unix)]
 use unix_socket::send_command;
 #[cfg(unix)]
@@ -139,7 +142,8 @@ impl IpcCommand {
             Self::CopyLast { .. } | Self::CopyHistory { .. } | Self::TestPaste { .. } => {
                 IPC_INSERT_RESPONSE_TIMEOUT
             }
-            // Process creation may outlast the usual transport budget.
+            // Replacement preflight plus process creation can outlast the usual
+            // transport budget.
             Self::Restart => IPC_INSERT_RESPONSE_TIMEOUT,
             Self::Status | Self::Stop | Self::History { .. } | Self::HistoryText { .. } => {
                 IPC_TRANSPORT_TIMEOUT
@@ -789,12 +793,18 @@ fn handle_command(
 ) -> Result<CommandOutcome> {
     let response = match command {
         IpcCommand::Status => state.status(),
-        IpcCommand::Stop => return state.process.lock().request(restart::ShutdownRequest::Stop),
-        IpcCommand::Restart => {
+        IpcCommand::Stop | IpcCommand::Restart => {
+            let request = match command {
+                IpcCommand::Stop => restart::ShutdownRequest::Stop,
+                _ => restart::ShutdownRequest::Restart,
+            };
+            // A concurrent restart may be waiting on the replacement's checks.
+            // Respond before the stop client's normal transport timeout.
             return state
                 .process
-                .lock()
-                .request(restart::ShutdownRequest::Restart);
+                .try_lock()
+                .context("another shutdown request is in progress; try again")?
+                .request(request);
         }
         IpcCommand::CopyLast { index } => {
             state.with_insertion_lock(|| {

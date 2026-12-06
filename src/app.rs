@@ -39,6 +39,7 @@ use crate::daemon::sounds::Sounds;
 use crate::daemon::worker::{
     spawn_worker, WorkerCtx, WorkerEvent, WorkerSettings, WORKER_QUEUE_CAPACITY,
 };
+use crate::LaunchMode;
 
 const GGML_LOG_LEVEL_NONE: i32 = 0;
 const GGML_LOG_LEVEL_WARN: i32 = 3;
@@ -54,8 +55,6 @@ extern "C" {
 
 /// Parse CLI arguments and run the requested command or daemon mode.
 ///
-/// `restarting` lets a replacement wait for the old daemon's startup lock.
-///
 /// # Returns
 ///
 /// Returns `Ok(())` after the selected command completes or the daemon shuts down.
@@ -63,11 +62,19 @@ extern "C" {
 /// # Errors
 ///
 /// Returns an error when CLI command execution, model loading, audio setup, or daemon startup fails.
-pub(crate) fn run(restarting: bool) -> Result<()> {
+pub(crate) fn run(launch: LaunchMode) -> Result<()> {
     #[cfg(target_os = "linux")]
     daemon::audio::alsa::install_error_silencer();
 
-    let cli = Cli::parse();
+    let (cli, checked_config) = if launch == LaunchMode::RestartWithPreflight {
+        let checked = check_restart();
+        daemon::ipc::report_preflight(checked.as_ref().err())?;
+        let (cli, config) = checked?;
+        (cli, Some(config))
+    } else {
+        (Cli::parse(), None)
+    };
+    let restarting = launch != LaunchMode::Initial;
     // Unconditional, CLI-only pass: keeps native ggml log filtering behavior
     // unchanged for the commands below that must not depend on config
     // parsing (see the load-order comment above the post-dispatch
@@ -129,9 +136,22 @@ pub(crate) fn run(restarting: bool) -> Result<()> {
             cli.quiet,
             cli.verbose,
         ),
-        Some(Commands::Start(start)) => run_daemon(&cli, start, restarting),
-        None => run_daemon(&cli, &StartCli::default(), restarting),
+        Some(Commands::Start(start)) => run_daemon(&cli, start, restarting, checked_config),
+        None => run_daemon(&cli, &StartCli::default(), restarting, checked_config),
     }
+}
+
+fn check_restart() -> Result<(Cli, ConfigFile)> {
+    let cli = Cli::try_parse().context("parse replacement daemon arguments")?;
+    let default_start = StartCli::default();
+    let start = match &cli.command {
+        Some(Commands::Start(start)) if start.simulate_ptt_audio.is_empty() => start,
+        None => &default_start,
+        _ => anyhow::bail!("replacement launch arguments must start a daemon"),
+    };
+    let config = config::load()?;
+    ensure_model_prerequisites(start, &config)?;
+    Ok((cli, config))
 }
 
 /// Run the `doctor` preflight checks.
@@ -299,7 +319,12 @@ fn resolve_fetch_source(cli: &FetchCli) -> Result<FetchSource> {
 ///
 /// Returns an error when config loading, model loading, audio setup, or
 /// daemon startup fails.
-fn run_daemon(cli: &Cli, start: &StartCli, restarting: bool) -> Result<()> {
+fn run_daemon(
+    cli: &Cli,
+    start: &StartCli,
+    restarting: bool,
+    checked_config: Option<ConfigFile>,
+) -> Result<()> {
     // The hidden audio simulation is a one-shot worker validation, not a
     // daemon instance, so it intentionally does not participate in the
     // singleton lock.
@@ -327,7 +352,10 @@ fn run_daemon(cli: &Cli, start: &StartCli, restarting: bool) -> Result<()> {
 
     // Beyond this point: `--simulate-ptt-audio` and full daemon bootstrap.
     // All of these merge CLI flags with the config file, loaded once here.
-    let config = config::load()?;
+    let config = match checked_config {
+        Some(config) => config,
+        None => config::load()?,
+    };
     let verbose = cli.effective_verbose(&config);
     configure_native_logging(verbose);
     let log = Arc::new(Logger::new(log_level(cli, &config)));

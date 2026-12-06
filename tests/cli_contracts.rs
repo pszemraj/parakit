@@ -844,3 +844,37 @@ fn closed_stdout_ends_output_commands_quietly() {
         assert!(stderr.is_empty(), "{args:?} wrote to stderr: {stderr}");
     }
 }
+
+#[test]
+fn replacement_reports_config_and_model_errors_through_preflight() {
+    use std::io::Read;
+
+    let root =
+        common::fixture_root_with_files("cli-contracts", "restart-preflight", &["config.toml"])
+            .canonicalize()
+            .unwrap();
+    for (config, expected) in [
+        ("[daemon", "failed to parse config file"),
+        ("[daemon]\n", "model path is not a file"),
+    ] {
+        std::fs::write(root.join("config.toml"), config).unwrap();
+        let (mut reader, writer) = std::io::pipe().unwrap();
+        let output = isolated_parakit(&root)
+            .current_dir(&root)
+            .env("PARAKIT_CONFIG_PATH", "config.toml")
+            .env("PARAKIT_RESTART_WAIT_FOR_LOCK", "preflight")
+            .args(["start", "--model", "missing relative model.gguf"])
+            .stdin(writer)
+            .output()
+            .unwrap();
+        let mut reply = String::new();
+        reader.read_to_string(&mut reply).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let reply: serde_json::Value = serde_json::from_str(&reply).unwrap();
+        let failure = reply["Failed"].as_str().unwrap();
+        assert!(failure.contains(expected), "{failure}");
+    }
+    #[cfg(unix)]
+    assert!(!isolated_runtime_dir(&root).exists());
+}
