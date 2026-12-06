@@ -19,7 +19,7 @@ parakit doctor --deep
 
 Startup takes the lock and checks the hotkey and insertion backends before opening the microphone or acquiring a model. The [control endpoint](#daemon-control) starts before model preparation and loading. The ready line appears after the model warms.
 
-Start with `parakit` once checks pass. The ready line shows the dictation shortcut. Hold it to speak and release to insert. Foreground dictation shows the raw and cleaned transcripts when cleaning changes the text. Use `--verbose` for audio formats, native loader diagnostics, and timings.
+Start with `parakit` once checks pass. Hold `Ctrl+Space` on Linux and Windows, or `Left Control+Space` on macOS. Speak while holding the shortcut and release it to insert. Foreground dictation shows the raw and cleaned transcripts when cleaning changes the text. Use `--verbose` for audio formats, native loader diagnostics, and timings.
 
 ```bash
 parakit --verbose
