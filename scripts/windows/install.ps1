@@ -352,18 +352,15 @@ function Install-Bundle {
         Invoke-InstallSmoke -Path $staging -SilentSuccess
 
         if ($destinationExists) {
-            Move-Item -LiteralPath $Destination -Destination $backup
+            # A provider move can transfer individual files after a directory
+            # rename fails on a locked file.
+            [System.IO.Directory]::Move($Destination, $backup)
             $backupCreated = $true
         }
 
-        Move-Item -LiteralPath $staging -Destination $Destination
+        [System.IO.Directory]::Move($staging, $Destination)
         $newInstallPlaced = $true
         Invoke-InstallSmoke -Path $Destination
-
-        if ($backupCreated) {
-            Remove-Item -LiteralPath $backup -Recurse -Force
-            $backupCreated = $false
-        }
     } catch {
         $installError = $_
         try {
@@ -371,8 +368,7 @@ function Install-Bundle {
                 Remove-Item -LiteralPath $Destination -Recurse -Force
             }
             if ($backupCreated -and (Test-Path -LiteralPath $backup -PathType Container)) {
-                Move-Item -LiteralPath $backup -Destination $Destination
-                $backupCreated = $false
+                [System.IO.Directory]::Move($backup, $Destination)
             }
         } catch {
             throw "Install failed and the previous installation could not be restored automatically. It remains at ${backup}. Original error: $($installError.Exception.Message). Rollback error: $($_.Exception.Message)"
@@ -381,6 +377,16 @@ function Install-Bundle {
     } finally {
         if (Test-Path -LiteralPath $staging) {
             Remove-Item -LiteralPath $staging -Recurse -Force
+        }
+    }
+
+    # The replacement has passed its smoke test. Backup cleanup may remove
+    # some files before failing, so the backup is no longer a rollback target.
+    if ($backupCreated) {
+        try {
+            Remove-Item -LiteralPath $backup -Recurse -Force
+        } catch {
+            Write-Warning "Parakit was installed, but the obsolete backup could not be fully removed: $backup. $($_.Exception.Message)"
         }
     }
 }

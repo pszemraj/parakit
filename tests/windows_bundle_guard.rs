@@ -392,6 +392,96 @@ fn installer_preserves_existing_bundle_when_staged_smoke_fails() {
 
 #[cfg(windows)]
 #[test]
+fn installer_preserves_the_complete_previous_install_when_a_file_is_locked() {
+    use std::fs;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let root = common::fixture_root("windows-bundle-guard", "locked-install");
+    let bundle = root.join("bundle");
+    let install = root.join("install");
+    fs::create_dir_all(&bundle).unwrap();
+    fs::create_dir_all(&install).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_parakit"), bundle.join("parakit.exe")).unwrap();
+    fs::write(
+        bundle.join("parakit-runtime-manifest.json"),
+        r#"{"required_files":["parakit.exe"],"accelerator":"cpu"}"#,
+    )
+    .unwrap();
+    let previous = [
+        (".parakit-install", "parakit windows install"),
+        ("crispasr-quantize.exe", "installed helper"),
+        ("z-locked-runtime.dll", "runtime in use"),
+    ];
+    for (name, bytes) in previous {
+        fs::write(install.join(name), bytes).unwrap();
+    }
+    const FILE_SHARE_READ: u32 = 1;
+    let locked_file = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(install.join("z-locked-runtime.dll"))
+        .unwrap();
+    let output = installer_command(&bundle, &install).output().unwrap();
+    drop(locked_file);
+
+    assert!(!output.status.success(), "{output:?}");
+    for (name, bytes) in previous {
+        assert_eq!(fs::read_to_string(install.join(name)).unwrap(), bytes);
+    }
+    assert!(!install.join("parakit.exe").exists());
+    assert_eq!(fs::read_dir(root).unwrap().count(), 2);
+}
+
+#[cfg(windows)]
+#[test]
+fn installer_keeps_the_replacement_if_backup_cleanup_fails() {
+    use std::fs;
+
+    let root = common::fixture_root("windows-bundle-guard", "failed-backup-cleanup");
+    let bundle = root.join("bundle");
+    let install = root.join("install");
+    fs::create_dir_all(&bundle).unwrap();
+    fs::create_dir_all(&install).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_parakit"), bundle.join("parakit.exe")).unwrap();
+    fs::write(
+        bundle.join("parakit-runtime-manifest.json"),
+        r#"{"required_files":["parakit.exe"],"accelerator":"cpu"}"#,
+    )
+    .unwrap();
+    fs::write(install.join(".parakit-install"), "parakit windows install").unwrap();
+    fs::write(install.join("old-only.txt"), "previous install").unwrap();
+    let installer =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/windows/install.ps1");
+    let output = run_powershell(&format!(
+        r#"
+function Remove-Item {{
+    param([string]$LiteralPath, [switch]$Recurse, [switch]$Force)
+    if ((Split-Path -Parent $LiteralPath) -eq (Get-Location).Path -and
+        (Split-Path -Leaf $LiteralPath) -like '.install.backup-*') {{
+        Microsoft.PowerShell.Management\Remove-Item -LiteralPath (Join-Path $LiteralPath 'old-only.txt')
+        throw 'simulated backup cleanup failure'
+    }}
+    Microsoft.PowerShell.Management\Remove-Item -LiteralPath $LiteralPath -Recurse:$Recurse -Force:$Force
+}}
+Set-Location -LiteralPath '{}'
+& '{}' -BundleDir '.\bundle' -InstallDir '.\install' -NoUserPath
+"#,
+        quote_powershell_path(&root),
+        quote_powershell_path(&installer),
+    ));
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("obsolete backup"));
+    assert!(root.join("install/parakit.exe").is_file());
+    assert!(!root.join("install/old-only.txt").exists());
+    assert!(!root.read_dir().unwrap().any(|entry| entry
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .contains(".installing-")));
+}
+
+#[cfg(windows)]
+#[test]
 fn installer_reports_signed_loader_exit_codes() {
     use std::fs;
 
