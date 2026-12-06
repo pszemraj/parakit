@@ -54,6 +54,8 @@ scripts\windows\build.bat --quantizer-only
 
 The add-on leaves `parakit.exe`, its runtime DLLs, and User `PATH` in place. It uses the base Windows build toolchain for any installed backend. With `--no-install`, the script prints the built executable's path. After installing, retry the [Q6_K preparation](../../docs/running.md#model-presets) that needed the helper.
 
+Parakit 0.5.6 and later find the quantizer in the app directory. With an older version, make sure the app directory is on `PATH` in the shell where you run Parakit, even if you invoke `parakit.exe` by its full path.
+
 A full reinstall or backend switch keeps the installed quantizer. Include `--with-quantizer` on a later build to update it with the pinned CrispASR version.
 
 ## BLAS
