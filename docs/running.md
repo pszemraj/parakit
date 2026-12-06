@@ -188,7 +188,7 @@ model_preset = "qwen3-asr-1.7b"
 quantize = "q6_k"
 ```
 
-Preparation uses the provider revision's F16 GGUF and prints a notice even in quiet mode. It reuses a user-fetched F16 or downloads its own intermediate, removing that file on success and retaining it on failure for retry. `fetch --force` rebuilds Q6_K from a fresh intermediate and preserves user-fetched F16 files. A failed conversion leaves the previous Q6_K model in the cache. Cached Q6_K can start offline without the quantizer.
+Preparation uses the provider revision's F16 GGUF and prints a notice even in quiet mode. It reuses a user-fetched F16 or downloads its own intermediate. Parakit keeps this intermediate if preparation fails. Once the Q6_K model is ready, Parakit removes its intermediate. If cleanup is blocked, it warns and tries again on the next cache hit. `fetch --force` rebuilds Q6_K from a fresh intermediate and preserves user-fetched F16 files. A failed conversion leaves the previous Q6_K model in the cache. Cached Q6_K can start offline without the quantizer.
 
 Qwen Q6_K retains a Q8_0-or-higher audio encoder. Parakeet quantizes eligible encoder and decoder matrices to Q6_K. Unsupported tensors keep higher precision. The WAV helper accepts the same precision flag with a preset. For original checkpoints, use the separate [source rebuild workflow](dev/README.md#source-rebuild), which produces Q8_0. `fetch --quantize q6_k` conflicts with `--from-source`, a custom source, `--file`, and `--sha256`.
 

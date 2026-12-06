@@ -303,22 +303,43 @@ mod tests {
         } else {
             "fake-quantizer"
         });
-        crate::test_support::write_script_fixture(
-            &quantizer,
-            if cfg!(windows) {
-                "@echo off\r\necho partial>\"%~2\"\r\nexit /b 1\r\n"
-            } else {
-                "#!/bin/sh\n[ \"$#\" -gt 0 ] || exit 0\nprintf partial > \"$2\"\nexit 1\n"
-            },
-        );
-        assert!(ensure_q8(
-            &f16,
-            &q8,
-            &[quantizer],
-            &options(ModelPreset::Qwen3Asr06b, true)
-        )
-        .is_err());
+        let quantizer_script = if cfg!(windows) {
+            "@echo off\r\necho partial>\"%~2\"\r\nexit /b "
+        } else {
+            "#!/bin/sh\n[ \"$#\" -gt 0 ] || exit 0\nprintf partial > \"$2\"\nexit "
+        };
+        crate::test_support::write_script_fixture(&quantizer, &format!("{quantizer_script}1\n"));
+        let options = options(ModelPreset::Qwen3Asr06b, true);
+        assert!(ensure_q8(&f16, &q8, std::slice::from_ref(&quantizer), &options).is_err());
         assert!(!q8.with_extension("gguf.quantizing").exists());
         assert_eq!(std::fs::read(&q8).unwrap(), b"existing Q8");
+
+        let blocked = root.join("destination.gguf");
+        std::fs::create_dir(&blocked).unwrap();
+        let existing = blocked.join("keep");
+        std::fs::write(&existing, b"preserve destination").unwrap();
+        crate::test_support::write_script_fixture(&fake_python, &format!("{converter}0\n"));
+        crate::test_support::write_script_fixture(&quantizer, &format!("{quantizer_script}0\n"));
+        let f16_publication = convert_f16(
+            "--input",
+            &root,
+            &blocked,
+            &fake_python,
+            Path::new("converter.py"),
+            &options,
+        );
+        let q8_publication = ensure_q8(&f16, &blocked, &[quantizer], &options);
+        for (result, extension) in [
+            (f16_publication, "gguf.converting"),
+            (q8_publication, "gguf.quantizing"),
+        ] {
+            let error = result.unwrap_err();
+            assert!(
+                format!("{error:#}").contains("move completed model"),
+                "{error:#}"
+            );
+            assert!(!blocked.with_extension(extension).exists());
+            assert_eq!(std::fs::read(&existing).unwrap(), b"preserve destination");
+        }
     }
 }

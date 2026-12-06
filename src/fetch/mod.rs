@@ -377,7 +377,12 @@ fn run_preset_q6<G>(
     let dir = q6.parent().expect("preset cache parent");
     std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
     let _lock = acquire_artifact_lock(&q6)?;
+    let f16_filename = preset_f16_filename(preset);
+    let f16 = dir.join(f16_filename);
+    // A custom Hub fetch may own the published F16 path; keep preparation private.
+    let temporary_f16 = artifact_sidecar_path(&f16, ".q6-source");
     if !options.force && q6.is_file() {
+        clean_q6_source(&temporary_f16);
         return Ok(q6);
     }
     let quantizers = find_quantizers()?;
@@ -385,10 +390,6 @@ fn run_preset_q6<G>(
         std::io::stderr(),
         "parakit: preparing {preset} Q6_K; a larger temporary download may be needed"
     );
-    let f16_filename = preset_f16_filename(preset);
-    let f16 = dir.join(f16_filename);
-    // A custom Hub fetch may own the published F16 path; keep preparation private.
-    let temporary_f16 = artifact_sidecar_path(&f16, ".q6-source");
     let source = if !options.force && use_cached_download(options, &f16, None)? {
         &f16
     } else {
@@ -408,10 +409,17 @@ fn run_preset_q6<G>(
     };
     let _quantization = begin_quantization()?;
     quantize_gguf(source, &q6, &quantizers, "q6_k", options, cancelled)?;
-    if source == &temporary_f16 {
-        remove_if_exists(&temporary_f16)?;
-    }
+    clean_q6_source(&temporary_f16);
     Ok(q6)
+}
+
+fn clean_q6_source(temporary_f16: &Path) {
+    if let Err(error) = remove_if_exists(temporary_f16) {
+        let _ = writeln!(
+            std::io::stderr(),
+            "parakit: warning: Q6_K model is ready, but temporary input cleanup failed: {error:#}"
+        );
+    }
 }
 
 fn run_official_nemo(
@@ -709,11 +717,8 @@ fn convert_f16(
         .arg(checkpoint)
         .arg("--output")
         .arg(&staging);
-    if let Err(error) = options.run_command(&mut command, "converting checkpoint") {
-        let _ = remove_if_exists(&staging);
-        return Err(error);
-    }
-    move_into_place(&staging, f16)
+    let result = options.run_command(&mut command, "converting checkpoint");
+    publish_generated_model(&staging, f16, result)
 }
 
 fn ensure_q8(f16: &Path, q8: &Path, quantizers: &[PathBuf], options: &FetchOptions) -> Result<()> {
@@ -741,18 +746,21 @@ fn quantize_gguf(
         command
     });
     let mut primary = commands.next().expect("at least one quantizer candidate");
-    if let Err(err) = options.run_command_with_fallback(
+    let result = options.run_command_with_fallback(
         &mut primary,
         commands,
         &format!("preparing {} model", quant.to_ascii_uppercase()),
         cancelled,
-    ) {
-        let _ = remove_if_exists(&staging);
-        return Err(err);
-    }
+    );
+    publish_generated_model(&staging, dest, result)
+}
 
-    move_into_place(&staging, dest)?;
-    Ok(())
+fn publish_generated_model(staging: &Path, dest: &Path, result: Result<()>) -> Result<()> {
+    let result = result.and_then(|()| move_into_place(staging, dest));
+    if result.is_err() {
+        let _ = remove_if_exists(staging);
+    }
+    result
 }
 
 fn python_with_converter_deps() -> Result<PathBuf> {

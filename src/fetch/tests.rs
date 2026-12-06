@@ -168,7 +168,8 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
         let private_f16 = artifact_sidecar_path(&f16, ".q6-source");
         let q8 = preset_cache_path(&dir, preset);
         std::fs::write(&q8, b"existing Q8").unwrap();
-        if case != "cold" {
+        let keeps_explicit_f16 = matches!(case.as_str(), "cached" | "force");
+        if keeps_explicit_f16 {
             std::fs::write(&f16, b"explicit F16").unwrap();
         }
         let (endpoint, server) = if case == "cached" {
@@ -189,8 +190,32 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
         if options.force {
             std::fs::write(&q6, b"old Q6").unwrap();
         }
+        let begin_quantization = || -> Result<Option<File>> {
+            #[cfg(windows)]
+            if case == "locked-cleanup" {
+                use std::os::windows::fs::OpenOptionsExt;
+
+                // Allow the quantizer to read the input but deny its removal until this guard drops.
+                return Ok(Some(
+                    OpenOptions::new()
+                        .read(true)
+                        .share_mode(0x1 | 0x2)
+                        .open(&private_f16)?,
+                ));
+            }
+            Ok(None)
+        };
         assert_eq!(
-            run_preset_q6(&options, &endpoint, None, preset, &dir, || Ok(()), None).unwrap(),
+            run_preset_q6(
+                &options,
+                &endpoint,
+                None,
+                preset,
+                &dir,
+                begin_quantization,
+                None
+            )
+            .unwrap(),
             q6
         );
         if let Some(server) = server {
@@ -204,17 +229,17 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
                 b"fresh F16".as_slice()
             }
         );
-        if case == "cold" {
-            assert!(!f16.exists());
-        } else {
+        if keeps_explicit_f16 {
             assert_eq!(std::fs::read(&f16).unwrap(), b"explicit F16");
+        } else {
+            assert!(!f16.exists());
         }
         let input = std::fs::read_to_string(q6.with_extension("gguf.input")).unwrap();
         assert_eq!(
             Path::new(&input),
             if case == "cached" { &f16 } else { &private_f16 }
         );
-        assert!(!private_f16.exists());
+        assert_eq!(private_f16.exists(), case == "locked-cleanup");
         assert_eq!(std::fs::read(q8).unwrap(), b"existing Q8");
         let cached_options = FetchOptions {
             force: false,
@@ -233,6 +258,10 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
             .unwrap(),
             q6
         );
+        assert!(!private_f16.exists());
+        if keeps_explicit_f16 {
+            assert_eq!(std::fs::read(&f16).unwrap(), b"explicit F16");
+        }
         return;
     }
     let output = crate::test_support::exact_test_command(
@@ -280,6 +309,8 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
         std::fs::create_dir_all(&parent).unwrap();
         let q6 = parent.join(q6_name);
         std::fs::write(&q6, b"cached Q6").unwrap();
+        let temporary_f16 = artifact_sidecar_path(&parent.join(f16_name), ".q6-source");
+        std::fs::write(&temporary_f16, b"leftover private input").unwrap();
         let q8 = preset_cache_path(&dir, preset);
         std::fs::create_dir_all(q8.parent().unwrap()).unwrap();
         std::fs::write(&q8, b"existing Q8").unwrap();
@@ -303,6 +334,7 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
             q6
         );
         assert!(!parent.join(f16_name).exists());
+        assert!(!temporary_f16.exists());
         assert_eq!(std::fs::read(q8).unwrap(), b"existing Q8");
     }
 
@@ -348,7 +380,10 @@ fn main() {
             paths.extend(std::env::split_paths(&existing));
         }
         let path = std::env::join_paths(paths).unwrap();
-        for case in ["cached", "cold", "force"] {
+        let cases = ["cached", "cold", "force"];
+        #[cfg(windows)]
+        let cases = cases.into_iter().chain(["locked-cleanup"]);
+        for case in cases {
             let output = crate::test_support::exact_test_command(
                 "fetch::tests::q6_acquisition_preserves_cached_models_and_reports_preparation",
             )
@@ -361,6 +396,11 @@ fn main() {
             assert_eq!(
                 stderr.matches("preparing parakeet-v3 Q6_K").count(),
                 1,
+                "{case}: {stderr}"
+            );
+            assert_eq!(
+                stderr.contains("temporary input cleanup failed"),
+                case == "locked-cleanup",
                 "{case}: {stderr}"
             );
             assert!(
