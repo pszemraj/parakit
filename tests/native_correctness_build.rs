@@ -34,13 +34,8 @@ impl Drop for Scratch {
     }
 }
 
-#[cfg(all(target_os = "linux", feature = "quantizer"))]
-#[test]
-fn quantizer_fails_when_the_output_cannot_fit() {
-    let scratch = Scratch::new();
-    let input = scratch.0.join("input.gguf");
-    let output = scratch.0.join("output.gguf");
-
+#[cfg(feature = "quantizer")]
+fn quantizer_input() -> Vec<u8> {
     // One 256 x 128 F16 tensor with a name longer than ggml's default limit.
     let name = b"model.audio_tower.encoder.layers.14.self_attn.projection.out_proj.weight";
     let mut gguf = b"GGUF\x03\x00\x00\x00".to_vec();
@@ -54,7 +49,37 @@ fn quantizer_fails_when_the_output_cannot_fit() {
     gguf.extend(1_u32.to_le_bytes());
     gguf.extend(0_u64.to_le_bytes());
     gguf.resize(gguf.len().next_multiple_of(32) + 256 * 128 * 2, 0);
-    fs::write(&input, gguf).unwrap();
+    gguf
+}
+
+#[cfg(feature = "quantizer")]
+#[test]
+fn quantizer_refuses_to_overwrite_its_input() {
+    let scratch = Scratch::new();
+    let input = scratch.0.join("input.gguf");
+    let alias = scratch.0.join("alias.gguf");
+    let model = quantizer_input();
+    fs::write(&input, &model).unwrap();
+    fs::hard_link(&input, &alias).unwrap();
+    for output in [&input, &alias] {
+        let result = Command::new(env!("CARGO_BIN_EXE_crispasr-quantize"))
+            .args([&input, output])
+            .arg("q6_k")
+            .output()
+            .unwrap();
+        assert!(fs::read(&input).unwrap() == model, "input changed");
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("same file"));
+    }
+}
+
+#[cfg(all(target_os = "linux", feature = "quantizer"))]
+#[test]
+fn quantizer_fails_when_the_output_cannot_fit() {
+    let scratch = Scratch::new();
+    let input = scratch.0.join("input.gguf");
+    let output = scratch.0.join("output.gguf");
+    fs::write(&input, quantizer_input()).unwrap();
 
     let result = Command::new("sh")
         // Let the writer receive EFBIG instead of terminating it with SIGXFSZ.

@@ -58,9 +58,10 @@ pub(super) fn build(src: &Path) {
 
     let source = fs::read_to_string(&main).expect("read pinned quantizer source");
     let patched = patch_quantizer_source(&source)
-        .unwrap_or_else(|err| panic!("could not prepare the quantizer output correction: {err}"));
+        .unwrap_or_else(|err| panic!("could not prepare the native quantizer: {err}"));
     let corrected_main = out.join("quantizer.cpp");
-    fs::write(&corrected_main, patched).expect("write corrected quantizer source");
+    fs::write(&corrected_main, format!("#include <filesystem>\n{patched}"))
+        .expect("write corrected quantizer source");
 
     let msvc = target_is_windows() && env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
     let entry = if msvc {
@@ -98,7 +99,7 @@ pub(super) fn build(src: &Path) {
     println!("cargo:rustc-link-search=native={}", link_dir.display());
 }
 
-/// Backport output error propagation from CrispASR commit 586eb2b946.
+/// Reject in-place quantization and backport output error handling from CrispASR 586eb2b946.
 ///
 /// # Errors
 ///
@@ -106,6 +107,18 @@ pub(super) fn build(src: &Path) {
 fn patch_quantizer_source(source: &str) -> Result<String, String> {
     let source = replace_once(
         &source.replace("\r\n", "\n"),
+        "    const std::string fname_out = pos[1];",
+        r#"    const std::string fname_out = pos[1];
+    std::error_code ec;
+    if (std::filesystem::equivalent(std::filesystem::u8path(fname_inp),
+                                    std::filesystem::u8path(fname_out), ec)) {
+        fprintf(stderr, "input and output refer to the same file; choose a different output path\n");
+        return 1;
+    }"#,
+        "quantizer input and output paths",
+    )?;
+    let source = replace_once(
+        &source,
         "    fwrite(meta_data.data(), 1, meta_size, fout);",
         "    const bool placeholder_written = fwrite(meta_data.data(), 1, meta_size, fout) == meta_size;",
         "quantizer metadata placeholder",
