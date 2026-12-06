@@ -169,6 +169,9 @@ fn check_restart() -> Result<(Cli, ConfigFile)> {
         {
             anyhow::bail!("this build has no IBus support; rebuild with the ibus feature");
         }
+        if !focus_source.uses_native() {
+            daemon::session::ensure_x11_session_supported()?;
+        }
     }
     ensure_model_prerequisites(start, &config)?;
     Ok((cli, config))

@@ -868,45 +868,84 @@ fn replacement_reports_startup_errors_through_preflight() {
 
     #[cfg(feature = "bundled")]
     const GPU_CONFIG: &str = "[daemon]\ndevice = 'gpu'\n";
-    let cases: &[(&str, &[&str], &str)] = &[
-        ("[daemon", &[], "failed to parse config file"),
+    let cases: &[(&str, &[&str], &str, &str)] = &[
+        ("[daemon", &[], "x11", "failed to parse config file"),
         (
             "[daemon]\n",
             &["--model", "missing relative model.gguf"],
+            "x11",
             "model path is not a file",
         ),
         (
             "[daemon]\nmodel = 'parakeet.gguf'\n",
             &["--qwen-language", "en"],
+            "x11",
             "Qwen controls require a Qwen3-ASR model (detected parakeet)",
         ),
         (
             "[daemon]\n",
             &["--disable-rule", "removed-user-rule"],
+            "x11",
             "no rule named 'removed-user-rule'",
         ),
         #[cfg(target_os = "linux")]
         (
             "[daemon]\npaste_mode = 'direct'\ninsertion_backend = 'ibus'\n",
             &[],
+            "x11",
             "direct paste mode conflicts with the IBus insertion backend",
         ),
         #[cfg(target_os = "linux")]
         (
             "[daemon]\ninsertion_backend = 'ibus'\n",
             &["--hotkey-backend", "x11-global-hotkey"],
+            "x11",
             "IBus insertion requires the IBus hotkey backend",
+        ),
+        #[cfg(target_os = "linux")]
+        (
+            "[hotkey]\nbackend = 'x11-global-hotkey'\n",
+            &[],
+            "wayland",
+            "X11 desktop automation is unsupported on Wayland sessions",
+        ),
+        #[cfg(target_os = "linux")]
+        (
+            "[hotkey]\nbackend = 'evdev-proxy-experimental'\n",
+            &[],
+            "wayland",
+            "X11 desktop automation is unsupported on Wayland sessions",
+        ),
+        #[cfg(all(target_os = "linux", feature = "ibus"))]
+        (
+            "[daemon]\npaste_mode = 'direct'\n",
+            &["--hotkey-backend", "ibus"],
+            "wayland",
+            "X11 desktop automation is unsupported on Wayland sessions",
+        ),
+        #[cfg(all(target_os = "linux", feature = "ibus"))]
+        (
+            "[hotkey]\nbackend = 'x11-global-hotkey'\n",
+            &["--hotkey-backend", "ibus", "--model", "missing.gguf"],
+            "wayland",
+            "model path is not a file",
         ),
         #[cfg(all(target_os = "linux", not(feature = "ibus")))]
         (
             "[hotkey]\nbackend = 'ibus'\n",
             &[],
+            "x11",
             "this build has no IBus support",
         ),
         #[cfg(feature = "bundled")]
-        (GPU_CONFIG, &[], "ggml reports no GPU or iGPU devices"),
+        (
+            GPU_CONFIG,
+            &[],
+            "x11",
+            "ggml reports no GPU or iGPU devices",
+        ),
     ];
-    for &(config, args, expected) in cases {
+    for &(config, args, session, expected) in cases {
         #[cfg(feature = "bundled")]
         if config == GPU_CONFIG && parakit::gpu::has_gpu_device() {
             continue;
@@ -917,7 +956,12 @@ fn replacement_reports_startup_errors_through_preflight() {
             .current_dir(&root)
             .env("PARAKIT_CONFIG_PATH", "config.toml")
             .env("PARAKIT_MODELS_DIR", "models")
-            .env("XDG_SESSION_TYPE", "x11")
+            .env("XDG_SESSION_TYPE", session)
+            .env("DISPLAY", ":99")
+            .env(
+                "IBUS_ADDRESS",
+                format!("unix:path={}", root.join("ibus").display()),
+            )
             .env("PARAKIT_RESTART_WAIT_FOR_LOCK", "preflight")
             .arg("start")
             .args(args)
