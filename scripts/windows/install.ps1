@@ -412,13 +412,36 @@ if ($QuantizerOnly) {
     try {
         # Finish the copy before replacing a working helper.
         [System.IO.File]::Copy($source, $staging)
+        (Get-Item -LiteralPath $staging -Force).IsReadOnly = $false
         if (Test-Path -LiteralPath $destination -PathType Leaf) {
-            [System.IO.File]::Replace($staging, $destination, [NullString]::Value)
+            $installed = Get-Item -LiteralPath $destination -Force
+            $wasReadOnly = $installed.IsReadOnly
+            if ($wasReadOnly) {
+                $installed.IsReadOnly = $false
+            }
+            try {
+                [System.IO.File]::Replace($staging, $destination, [NullString]::Value)
+            } catch {
+                if ($wasReadOnly) {
+                    try {
+                        $installed.IsReadOnly = $true
+                    } catch {
+                        Write-Warning "Could not restore the quantizer's read-only attribute: $destination. $($_.Exception.Message)"
+                    }
+                }
+                throw
+            }
         } else {
             [System.IO.File]::Move($staging, $destination)
         }
     } finally {
-        [System.IO.File]::Delete($staging)
+        if (Test-Path -LiteralPath $staging) {
+            try {
+                Remove-Item -LiteralPath $staging -Force
+            } catch {
+                Write-Warning "Could not remove the staged quantizer: $staging. $($_.Exception.Message)"
+            }
+        }
     }
     Write-Host "Installed: $destination"
     return

@@ -227,6 +227,10 @@ fn installer_adds_only_the_quantizer_to_an_existing_app() {
     fs::write(&app, b"installed app").unwrap();
     fs::write(&runtime, b"installed runtime").unwrap();
     fs::write(&incoming, b"quantizer").unwrap();
+    let original_permissions = fs::metadata(&incoming).unwrap().permissions();
+    let mut readonly_permissions = original_permissions.clone();
+    readonly_permissions.set_readonly(true);
+    fs::set_permissions(&incoming, readonly_permissions.clone()).unwrap();
 
     let installer =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/windows/install.ps1");
@@ -238,11 +242,20 @@ fn installer_adds_only_the_quantizer_to_an_existing_app() {
     let output = run_powershell(&command);
     assert!(output.status.success(), "installer failed: {output:?}");
     assert_eq!(fs::read(&helper).unwrap(), b"quantizer");
+    assert!(!fs::metadata(&helper).unwrap().permissions().readonly());
+    assert!(fs::metadata(&incoming).unwrap().permissions().readonly());
+    assert_eq!(fs::read(&incoming).unwrap(), b"quantizer");
+    // Existing helpers copied by older installers may be read-only.
+    let mut helper_permissions = fs::metadata(&helper).unwrap().permissions();
+    helper_permissions.set_readonly(true);
+    fs::set_permissions(&helper, helper_permissions).unwrap();
 
     // A failed copy and a failed replacement both preserve the original.
     const FILE_SHARE_NONE: u32 = 0;
     const FILE_SHARE_READ: u32 = 1;
+    fs::set_permissions(&incoming, original_permissions.clone()).unwrap();
     fs::write(&incoming, b"updated quantizer").unwrap();
+    fs::set_permissions(&incoming, readonly_permissions).unwrap();
     for (path, share_mode) in [(&incoming, FILE_SHARE_NONE), (&helper, FILE_SHARE_READ)] {
         let held = fs::OpenOptions::new()
             .read(true)
@@ -252,6 +265,7 @@ fn installer_adds_only_the_quantizer_to_an_existing_app() {
         let output = run_powershell(&command);
         drop(held);
         assert!(!output.status.success(), "{output:?}");
+        assert!(fs::metadata(&helper).unwrap().permissions().readonly());
         assert_eq!(fs::read(&helper).unwrap(), b"quantizer");
         assert_eq!(fs::read_dir(&install).unwrap().count(), 3);
     }
@@ -259,6 +273,10 @@ fn installer_adds_only_the_quantizer_to_an_existing_app() {
     let output = run_powershell(&command);
     assert!(output.status.success(), "{output:?}");
     assert_eq!(fs::read(&helper).unwrap(), b"updated quantizer");
+    assert!(!fs::metadata(&helper).unwrap().permissions().readonly());
+    assert!(fs::metadata(&incoming).unwrap().permissions().readonly());
+    assert_eq!(fs::read(&incoming).unwrap(), b"updated quantizer");
+    fs::set_permissions(&incoming, original_permissions).unwrap();
     fs::remove_file(&incoming).unwrap();
     fs::create_dir(&incoming).unwrap();
     let output = run_powershell(&command);
