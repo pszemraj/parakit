@@ -83,6 +83,8 @@ pub(crate) enum Commands {
     Status,
     /// Stop a running daemon over the local control socket.
     Stop,
+    /// Relaunch the running daemon with its original arguments.
+    Restart,
     /// Copy a transcript remembered by the running daemon.
     CopyLast(HistoryRefCli),
     /// Browse remembered transcripts in a terminal, or print their listing in a pipe.

@@ -63,7 +63,7 @@ parakit rules test "A representative dictation to clean."
 parakit rules list
 ```
 
-Run `parakit stop` and start it again with your usual [command and flags](running.md#background-use). Startup checks the model file, device, desktop input, microphone, and permissions. [Logging](logging.md) checks its output directory when a record is ready to write.
+Run [`parakit restart`](running.md#daemon-control) to load the edited configuration with your original startup arguments. To change [startup flags](running.md#background-use), stop the daemon and start it again. Startup checks the model file, device, desktop input, microphone, and permissions. [Logging](logging.md) checks its output directory when a record is ready to write.
 
 `config show`, `doctor`, `rules`, daemon startup, and PTT simulation load the file. You can repair invalid TOML with `config edit` and stop a running daemon with `parakit stop`. The other config and daemon control commands, `fetch`, `cache`, and Linux `ibus` commands run independently of the file contents.
 

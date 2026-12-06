@@ -54,6 +54,8 @@ extern "C" {
 
 /// Parse CLI arguments and run the requested command or daemon mode.
 ///
+/// `restarting` lets a replacement wait for the old daemon's startup lock.
+///
 /// # Returns
 ///
 /// Returns `Ok(())` after the selected command completes or the daemon shuts down.
@@ -61,7 +63,7 @@ extern "C" {
 /// # Errors
 ///
 /// Returns an error when CLI command execution, model loading, audio setup, or daemon startup fails.
-pub(crate) fn run() -> Result<()> {
+pub(crate) fn run(restarting: bool) -> Result<()> {
     #[cfg(target_os = "linux")]
     daemon::audio::alsa::install_error_silencer();
 
@@ -74,12 +76,9 @@ pub(crate) fn run() -> Result<()> {
     // `daemon.verbose = true` also takes effect.
     configure_native_logging(cli.verbose);
 
-    // `fetch`, `cache`, `config`, `status`, `stop`, `copy-last`, `history`,
-    // and `test-paste` must keep working even when the user's config file is
-    // broken (missing, bad TOML, invalid user rule), so none of these
-    // branches touch `config::load()`. `doctor` and `rules` are the
-    // dispatch-block exceptions: they load config themselves below because
-    // they report/apply the same effective values the daemon would use.
+    // Dispatch helper commands without loading config first. This lets users
+    // control the daemon or repair a broken config file. Doctor and rules
+    // load config themselves for the same effective values as the daemon.
     match &cli.command {
         #[cfg(target_os = "linux")]
         Some(Commands::Ibus(ibus_cli)) => crate::ibus_command::run(ibus_cli, cli.quiet),
@@ -102,6 +101,9 @@ pub(crate) fn run() -> Result<()> {
         }
         Some(Commands::Stop) => {
             daemon::ipc::run_client(daemon::ipc::IpcCommand::Stop, cli.quiet, cli.verbose)
+        }
+        Some(Commands::Restart) => {
+            daemon::ipc::run_client(daemon::ipc::IpcCommand::Restart, cli.quiet, cli.verbose)
         }
         Some(Commands::CopyLast(history_ref)) => {
             let index = wire_history_index(history_ref.index)?;
@@ -127,8 +129,8 @@ pub(crate) fn run() -> Result<()> {
             cli.quiet,
             cli.verbose,
         ),
-        Some(Commands::Start(start)) => run_daemon(&cli, start),
-        None => run_daemon(&cli, &StartCli::default()),
+        Some(Commands::Start(start)) => run_daemon(&cli, start, restarting),
+        None => run_daemon(&cli, &StartCli::default(), restarting),
     }
 }
 
@@ -267,14 +269,18 @@ fn resolve_fetch_source(cli: &FetchCli) -> Result<FetchSource> {
 ///
 /// Returns an error when config loading, model loading, audio setup, or
 /// daemon startup fails.
-fn run_daemon(cli: &Cli, start: &StartCli) -> Result<()> {
+fn run_daemon(cli: &Cli, start: &StartCli, restarting: bool) -> Result<()> {
     // The hidden audio simulation is a one-shot worker validation, not a
     // daemon instance, so it intentionally does not participate in the
     // singleton lock.
     let _daemon_lock = if start.simulate_ptt_audio.is_empty() {
-        match daemon::preflight::acquire_singleton_lock() {
+        match daemon::preflight::acquire_singleton_lock(restarting) {
             Ok(lock) => Some(lock),
             Err(err) if err.is::<daemon::preflight::DaemonAlreadyRunning>() => {
+                if restarting {
+                    return Err(err)
+                        .context("replacement daemon could not acquire the startup lock");
+                }
                 ensure_existing_daemon_responsive(daemon::ipc::daemon_responsive()?)?;
                 if start.has_runtime_overrides() {
                     eprintln!("parakit: already running; new startup options were not applied. Run `parakit stop`, then start again with the requested options");
@@ -518,7 +524,7 @@ fn run_daemon(cli: &Cli, start: &StartCli) -> Result<()> {
         client.set_ptt_sender(Some(hotkey_tx.clone()), context_shortcut_enabled);
         client.set_ready(true);
     }
-    log.ready();
+    log.ready(restarting);
 
     let hotkey_result = daemon::hotkey::run_grab_loop(
         hotkey_tx,

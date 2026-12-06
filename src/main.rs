@@ -32,7 +32,12 @@ use std::io::Write as _;
 fn main() {
     // Apply environment defaults before starting threads or opening a model.
     unsafe { parakit::inference::initialize_crispasr_runtime_defaults() };
-    if let Err(err) = app::run() {
+    let restarting = std::env::var_os(daemon::ipc::RESTART_ENV).is_some();
+    if restarting {
+        // No threads have started yet. Keep the marker local to this launch.
+        std::env::remove_var(daemon::ipc::RESTART_ENV);
+    }
+    if let Err(err) = app::run(restarting) {
         // A reader that stops early, as in `parakit status | head -1`, ends the
         // command normally.
         if err.is::<parakit::output::StdoutClosed>() {

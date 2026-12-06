@@ -82,6 +82,7 @@ Control commands use the running daemon's [per-user socket or named pipe](config
 parakit status
 parakit --verbose status
 parakit stop
+parakit restart
 parakit copy-last [N]
 parakit history
 parakit history --plain
@@ -89,13 +90,15 @@ parakit history --text N
 parakit test-paste "hello from parakit"
 ```
 
-`parakit status` reports the current phase, last transcript size, package versions, and cleaner revisions. `parakit --version` identifies the CLI binary launched by your shell. Installing a new binary leaves the existing daemon running its original code. If either reported value differs or the daemon version is `unreported`, run `parakit stop` and start again with your usual options.
+`parakit status` reports the current phase, last transcript size, package versions, and cleaner revisions. `parakit --version` identifies the CLI binary launched by your shell. Installing a new binary at the same path leaves the old daemon running until you restart it. When upgrading from a daemon older than 0.5.6, run `parakit stop` and start again with your usual options once.
 
 Use `parakit --verbose status` to inspect the running process, uptime, dictation count, microphone, model filename, compute device, and effective settings. Preset and Qwen details appear when applicable. Linux also reports its hotkey and insertion backends. During startup these details may be unavailable. See [idle offload](#idle-model-offload) for residency and reload diagnostics.
 
 `parakit stop` allows up to five seconds for worker and insertion cleanup and reports success once the startup lock is released. If the endpoint is unavailable while the lock is held, `status` reports a daemon that may be starting or stopping. `stop` looks for the endpoint during startup and waits for the lock during shutdown. If it times out, identify the daemon with `pgrep -af parakit` on Unix-like systems or `Get-Process parakit` on Windows and end that process.
 
-With the endpoint absent and the lock free, `status` and `stop` report that parakit is not running and exit successfully. `history`, `copy-last`, and `test-paste` require a running daemon. If `start` finds a responsive daemon already running, it exits successfully and reports any startup options it could not apply. To change those options, stop the daemon and start it again.
+`parakit restart` launches a new daemon process with the original arguments, working directory, and environment, then shuts down the old one. The new daemon reads configuration from disk and starts a fresh in-memory history. The command prints the new PID while startup continues in the background. Check `parakit --verbose status` for the new PID and readiness, and use `parakit stop` to end the new process.
+
+With the endpoint absent and the lock free, `status` and `stop` report that parakit is not running and exit successfully. `restart`, `history`, `copy-last`, and `test-paste` require a running daemon. If `start` finds a responsive daemon already running, it exits successfully and reports any startup options it could not apply. To change those options, stop the daemon and start it again.
 
 History holds recent transcripts from the current daemon session, including those whose insertion was blocked or failed. Transcripts that sanitize to whitespace are discarded. `copy-last` copies the newest transcript. For example, `parakit copy-last 3` copies the third-newest. Configure the capacity or turn history off with `daemon.transcript_history` in the [configuration reference](config_reference.toml).
 

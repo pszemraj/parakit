@@ -135,10 +135,15 @@ impl Logger {
         }
     }
 
-    /// Print the ready line.
-    pub(crate) fn ready(&self) {
+    /// Print the ready line and the stop instruction for this launch.
+    pub(crate) fn ready(&self, restarted: bool) {
+        let stop_hint = if restarted {
+            "Run `parakit stop` to stop."
+        } else {
+            "Ctrl+C to stop."
+        };
         self.line(&format!(
-            "Ready: hold {} to dictate. Ctrl+C to stop.",
+            "Ready: hold {} to dictate. {stop_hint}",
             hotkey::default_ptt_hint()
         ));
     }
@@ -282,7 +287,7 @@ mod tests {
                         mic: &mic,
                         insertion: "off".into(),
                     });
-                    log.ready();
+                    log.ready(false);
                     log.mic_changed(&mic);
                     log.transcribing(1.0, 1.0);
                     log.transcript("first", "First", Duration::ZERO);

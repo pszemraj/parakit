@@ -96,6 +96,12 @@ pub(crate) fn run_client(command: IpcCommand, quiet: bool, verbose: bool) -> Res
             }
             Ok(())
         }
+        IpcResponse::Err { message }
+            if matches!(command, IpcCommand::Restart)
+                && message.starts_with("invalid control command") =>
+        {
+            bail!("this daemon predates `parakit restart`. Run `parakit stop`, then start it again with your usual arguments")
+        }
         IpcResponse::Err { message } => bail!("{message}"),
     }
 }
@@ -289,7 +295,12 @@ fn daemon_not_running_disposition(
         IpcCommand::Stop => {
             DaemonNotRunningDisposition::Success("parakit: not running; nothing to stop")
         }
-        IpcCommand::CopyLast { .. } | IpcCommand::History { .. } | IpcCommand::TestPaste { .. } | IpcCommand::HistoryText { .. } | IpcCommand::CopyHistory { .. } => {
+        IpcCommand::Restart
+        | IpcCommand::CopyLast { .. }
+        | IpcCommand::History { .. }
+        | IpcCommand::TestPaste { .. }
+        | IpcCommand::HistoryText { .. }
+        | IpcCommand::CopyHistory { .. } => {
             DaemonNotRunningDisposition::Error(
                 "daemon is not running; start it with `parakit start` first",
             )

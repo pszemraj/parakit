@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const SINGLETON_START_WAIT: Duration = Duration::from_millis(100);
+// The replacement may start before the old daemon finishes worker shutdown.
+const SINGLETON_RESTART_WAIT: Duration = Duration::from_secs(10);
 const SINGLETON_RETRY_INTERVAL: Duration = Duration::from_millis(5);
 
 use super::hotkey::HotkeyBackend;
@@ -268,9 +270,14 @@ fn doctor_ready(
 ///
 /// Returns an error if the runtime directory cannot be created, the lock file
 /// cannot be opened, or another process already holds the lock.
-pub(crate) fn acquire_singleton_lock() -> Result<DaemonLock> {
+pub(crate) fn acquire_singleton_lock(restarting: bool) -> Result<DaemonLock> {
     let path = singleton_lock_path()?;
-    acquire_singleton_lock_at(&path, SINGLETON_START_WAIT)
+    let wait = if restarting {
+        SINGLETON_RESTART_WAIT
+    } else {
+        SINGLETON_START_WAIT
+    };
+    acquire_singleton_lock_at(&path, wait)
 }
 
 /// Check an existing daemon lock without creating runtime state.

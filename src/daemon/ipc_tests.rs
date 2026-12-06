@@ -10,7 +10,8 @@ fn ipc_command_response_timeout_matrix() {
         match command {
             IpcCommand::CopyLast { .. }
             | IpcCommand::CopyHistory { .. }
-            | IpcCommand::TestPaste { .. } => IPC_INSERT_RESPONSE_TIMEOUT,
+            | IpcCommand::TestPaste { .. }
+            | IpcCommand::Restart => IPC_INSERT_RESPONSE_TIMEOUT,
             IpcCommand::Status
             | IpcCommand::Stop
             | IpcCommand::History { .. }
@@ -21,6 +22,7 @@ fn ipc_command_response_timeout_matrix() {
     let commands = [
         IpcCommand::Status,
         IpcCommand::Stop,
+        IpcCommand::Restart,
         IpcCommand::History { limit: None },
         IpcCommand::CopyLast { index: 0 },
         IpcCommand::HistoryText {

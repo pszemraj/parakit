@@ -32,6 +32,8 @@ use super::{
 mod client;
 mod history;
 mod history_picker;
+#[cfg(any(unix, target_os = "windows"))]
+mod restart;
 #[cfg(unix)]
 mod unix_socket;
 #[cfg(target_os = "windows")]
@@ -41,6 +43,8 @@ mod windows_pipe;
 pub(crate) use client::daemon_responsive;
 pub(crate) use client::run_client;
 pub(crate) use client::run_history;
+/// Private marker that lets a replacement wait for the original daemon's lock.
+pub(crate) const RESTART_ENV: &str = "PARAKIT_RESTART_WAIT_FOR_LOCK";
 #[cfg(unix)]
 use unix_socket::send_command;
 #[cfg(unix)]
@@ -104,6 +108,8 @@ pub(crate) enum IpcCommand {
     Status,
     /// Stop the daemon process.
     Stop,
+    /// Start a replacement process and stop the original daemon.
+    Restart,
     /// Copy a transcript remembered in memory.
     ///
     /// `index` is 0-based on the wire (0 is the most recent). The CLI number
@@ -133,6 +139,8 @@ impl IpcCommand {
             Self::CopyLast { .. } | Self::CopyHistory { .. } | Self::TestPaste { .. } => {
                 IPC_INSERT_RESPONSE_TIMEOUT
             }
+            // Process creation may outlast the usual transport budget.
+            Self::Restart => IPC_INSERT_RESPONSE_TIMEOUT,
             Self::Status | Self::Stop | Self::History { .. } | Self::HistoryText { .. } => {
                 IPC_TRANSPORT_TIMEOUT
             }
@@ -321,6 +329,8 @@ pub(crate) struct SharedState {
     pub(crate) activity: Arc<super::model_lifecycle::ActivityGate>,
     /// Session lifetime handshake shared by startup, worker, and IPC stop.
     pub(crate) shutdown: super::worker_shutdown::WorkerShutdown,
+    #[cfg(any(unix, target_os = "windows"))]
+    process: Mutex<restart::ProcessControl>,
     inner: Mutex<StateSnapshot>,
     insertion: Mutex<()>,
     /// Runtime info set once startup completes; `None` until then.
@@ -394,6 +404,8 @@ impl SharedState {
             focus_source: parking_lot::RwLock::new(FocusSource::default()),
             activity: super::model_lifecycle::ActivityGate::new(),
             shutdown: super::worker_shutdown::WorkerShutdown::default(),
+            #[cfg(any(unix, target_os = "windows"))]
+            process: Mutex::new(restart::ProcessControl::new()),
             inner: Mutex::new(StateSnapshot {
                 next_transcript: 0,
                 model_status: None,
@@ -749,12 +761,15 @@ fn handle_command(
     log: &Logger,
     notifier: &Notifier,
 ) -> Result<CommandOutcome> {
-    let stop_after_response = matches!(&command, IpcCommand::Stop);
     let response = match command {
         IpcCommand::Status => state.status(),
-        IpcCommand::Stop => IpcResponse::Ok {
-            message: "stopping".to_string(),
-        },
+        IpcCommand::Stop => return state.process.lock().request(restart::ShutdownRequest::Stop),
+        IpcCommand::Restart => {
+            return state
+                .process
+                .lock()
+                .request(restart::ShutdownRequest::Restart);
+        }
         IpcCommand::CopyLast { index } => {
             state.with_insertion_lock(|| {
                 let text = state.resolve_transcript(index)?;
@@ -806,7 +821,7 @@ fn handle_command(
     };
     Ok(CommandOutcome {
         response,
-        stop_after_response,
+        stop_after_response: false,
     })
 }
 

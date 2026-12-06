@@ -12,7 +12,7 @@ fn everyday_output_shows_comparison_but_reserves_timings_for_verbose() {
             _ => LogLevel::Normal,
         };
         let log = Logger::new(level);
-        log.ready();
+        log.ready(false);
         log.transcribing(1.0, 2.0);
         log.transcript("um hello", "Hello", Duration::from_millis(1250));
         log.transcript("unchanged", "unchanged", Duration::from_millis(750));

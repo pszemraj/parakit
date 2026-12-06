@@ -1,0 +1,136 @@
+//! Serialize stop and restart requests and relaunch from the daemon's original command line.
+
+use super::{CommandOutcome, IpcResponse, RESTART_ENV};
+use anyhow::{anyhow, bail, Context, Result};
+use std::env;
+use std::process::{Command, Stdio};
+
+/// Requests that end the current daemon process.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ShutdownRequest {
+    Stop,
+    Restart,
+}
+
+/// The original launch and the shutdown request accepted for this process.
+pub(super) struct ProcessControl {
+    launch: Result<Command>,
+    pending: Option<ShutdownRequest>,
+}
+
+impl ProcessControl {
+    /// Capture the original command line for a future restart.
+    ///
+    /// # Returns
+    ///
+    /// Process control state with no pending shutdown.
+    pub(super) fn new() -> Self {
+        Self {
+            launch: replacement_command(),
+            pending: None,
+        }
+    }
+
+    /// Accept one shutdown request and indicate whether to exit after replying.
+    ///
+    /// # Returns
+    ///
+    /// The response and whether this request owns shutdown.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if shutdown is in progress or the replacement cannot start.
+    pub(super) fn request(&mut self, request: ShutdownRequest) -> Result<CommandOutcome> {
+        match self.pending {
+            Some(ShutdownRequest::Stop) if request == ShutdownRequest::Stop => {
+                return Ok(CommandOutcome {
+                    response: IpcResponse::Ok {
+                        message: "stopping".to_string(),
+                    },
+                    stop_after_response: false,
+                });
+            }
+            Some(ShutdownRequest::Stop) => bail!("daemon is already stopping"),
+            Some(ShutdownRequest::Restart) => bail!("daemon is already restarting"),
+            None => {}
+        }
+
+        let message = match request {
+            ShutdownRequest::Stop => "stopping".to_string(),
+            ShutdownRequest::Restart => {
+                let child = self
+                    .launch
+                    .as_mut()
+                    .map_err(|err| anyhow!("{err:#}"))?
+                    .spawn()
+                    .context("launch replacement daemon")?;
+                format!("restarting (new daemon PID {})", child.id())
+            }
+        };
+        self.pending = Some(request);
+        Ok(CommandOutcome {
+            response: IpcResponse::Ok { message },
+            stop_after_response: true,
+        })
+    }
+}
+
+fn replacement_command() -> Result<Command> {
+    // Resolve the path before an upgrade can replace the executable on disk.
+    let exe = env::current_exe().context("locate the original daemon executable")?;
+    let cwd = env::current_dir().context("read the original daemon working directory")?;
+    let mut command = Command::new(exe);
+    command
+        .args(env::args_os().skip(1))
+        .current_dir(cwd)
+        .env(RESTART_ENV, "1")
+        .stdin(Stdio::null());
+
+    // The new daemon keeps stdout and stderr but runs in its own process group.
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        use windows::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP;
+        command.creation_flags(CREATE_NEW_PROCESS_GROUP.0);
+    }
+    Ok(command)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_relaunch_leaves_daemon_running_and_stoppable() {
+        let root = crate::test_support::fixture_root("ipc-restart", "missing-exe");
+        let mut process = ProcessControl {
+            launch: Ok(Command::new(root.join("missing-parakit"))),
+            pending: None,
+        };
+
+        let restart = process.request(ShutdownRequest::Restart);
+        assert_eq!(
+            restart.err().unwrap().to_string(),
+            "launch replacement daemon"
+        );
+        assert!(
+            process
+                .request(ShutdownRequest::Stop)
+                .unwrap()
+                .stop_after_response
+        );
+        assert!(
+            !process
+                .request(ShutdownRequest::Stop)
+                .unwrap()
+                .stop_after_response
+        );
+        assert!(process.request(ShutdownRequest::Restart).is_err());
+        std::fs::remove_dir(&root).unwrap();
+    }
+}
