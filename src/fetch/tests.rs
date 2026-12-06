@@ -457,7 +457,7 @@ fn failed_q6_quantization_preserves_completed_model_and_cleans_staging() {
 }
 
 #[test]
-fn quantizer_falls_back_only_after_failed_spawn() {
+fn quantizer_falls_back_when_spawn_fails() {
     let dir = crate::test_support::fixture_root("parakit-fetch-tests", "quantizer-fallback");
     let f16 = dir.join("f16.gguf");
     let q6 = dir.join("q6.gguf");

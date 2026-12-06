@@ -45,6 +45,16 @@ fn launch_environment() -> &'static [(OsString, OsString)] {
 }
 
 fn main() {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Diagnostics::Debug::{
+            GetErrorMode, SetErrorMode, SEM_FAILCRITICALERRORS, THREAD_ERROR_MODE,
+        };
+        // SAFETY: Preserve the inherited flags and set the process mode before
+        // starting threads. Child tools inherit it, keeping loader errors in the CLI.
+        unsafe { SetErrorMode(THREAD_ERROR_MODE(GetErrorMode()) | SEM_FAILCRITICALERRORS) };
+    }
+
     let launch = match std::env::var_os(daemon::ipc::RESTART_ENV) {
         None => LaunchMode::Initial,
         Some(value) if value == daemon::ipc::RESTART_PREFLIGHT => LaunchMode::RestartWithPreflight,

@@ -100,7 +100,7 @@ impl FetchOptions {
         self.run_command_with_fallback(command, std::iter::empty(), label, None)
     }
 
-    /// Run a conversion tool, using the fallback only if process creation fails.
+    /// Run a conversion tool, falling back if the process cannot start.
     ///
     /// # Arguments
     /// * `command` - Preferred converter or quantizer command.
@@ -151,24 +151,41 @@ impl FetchOptions {
             );
             Ok(())
         };
-        check_stop()?;
-        let mut launched = spawn(command);
-        while launched.is_err() {
-            let Some(mut fallback) = fallbacks.next() else {
-                break;
-            };
-            check_stop()?;
-            launched = spawn(&mut fallback);
-        }
-        let mut child = launched.with_context(|| format!("{label}: could not start tool"))?;
         let wait_context = || format!("{label}: could not wait for tool");
-        let (status, stderr) = if let Some(cancelled) = cancelled {
-            wait_for_quantizer(child, cancelled)?
-        } else if verbose {
-            (child.wait().with_context(wait_context)?, Vec::new())
-        } else {
-            let output = child.wait_with_output().with_context(wait_context)?;
-            (output.status, output.stderr)
+        let mut fallback;
+        let mut candidate = command;
+        let (status, stderr) = loop {
+            check_stop()?;
+            let launched = spawn(candidate);
+            let path = || Path::new(candidate.get_program()).display();
+            let error = match launched {
+                Ok(mut child) => {
+                    let (status, stderr) = if let Some(cancelled) = cancelled {
+                        wait_for_quantizer(child, cancelled)?
+                    } else if verbose {
+                        (child.wait().with_context(wait_context)?, Vec::new())
+                    } else {
+                        let output = child.wait_with_output().with_context(wait_context)?;
+                        (output.status, output.stderr)
+                    };
+                    // CreateProcess can succeed before the Windows DLL loader runs.
+                    if cfg!(windows) && status.code() == Some(0xc000_0135_u32 as i32) {
+                        anyhow::anyhow!(
+                            "{label}: {} could not start because a required Windows runtime DLL is missing ({status}). Reinstall the tool or make its runtime DLLs available",
+                            path()
+                        )
+                    } else {
+                        break (status, stderr);
+                    }
+                }
+                Err(error) => anyhow::Error::from(error)
+                    .context(format!("{label}: could not start tool {}", path())),
+            };
+            let Some(next) = fallbacks.next() else {
+                return Err(error);
+            };
+            fallback = next;
+            candidate = &mut fallback;
         };
         if verbose {
             if !status.success() {
@@ -278,6 +295,43 @@ fn command_prompt_path(path: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn quantizer_falls_back_after_missing_runtime_dll() {
+        let root = crate::test_support::fixture_root("parakit-fetch-tests", "missing-dll");
+        let missing_dll = root.join("missing-dll-status.cmd");
+        let fallback = root.join("fallback.cmd");
+        // Reproduce the loader's exit status without triggering its system dialog.
+        crate::test_support::write_script_fixture(&missing_dll, "@exit /b -1073741515\r\n");
+        crate::test_support::write_script_fixture(&fallback, "@exit /b 0\r\n");
+
+        for verbose in [false, true] {
+            let options = FetchOptions {
+                force: false,
+                quiet: false,
+                verbose,
+                source: FetchSource::HostedQ8,
+            };
+            let error = options
+                .run_command(&mut Command::new(&missing_dll), "preparing model")
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("missing-dll-status.cmd"), "{error}");
+            assert!(
+                error.contains("required Windows runtime DLL is missing"),
+                "{error}"
+            );
+            options
+                .run_command_with_fallback(
+                    &mut Command::new(&missing_dll),
+                    std::iter::once(Command::new(&fallback)),
+                    "preparing model",
+                    Some(&|| false),
+                )
+                .unwrap();
+        }
+    }
 
     #[test]
     fn custom_model_start_command_preserves_shell_metacharacters() {
