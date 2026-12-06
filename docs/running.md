@@ -90,7 +90,7 @@ parakit history --text N
 parakit test-paste "hello from parakit"
 ```
 
-`parakit status` reports the current phase, last transcript size, package versions, and cleaner revisions. `parakit --version` identifies the CLI binary launched by your shell. After upgrading the daemon binary at its original path, use `parakit restart` to load the new version. If the running daemon predates 0.5.6, or the new binary is at a different path, run `parakit stop` and then start the new binary with your usual options.
+`parakit status` reports the current phase, last transcript size, package versions, and cleaner revisions. `parakit --version` identifies the CLI binary launched by your shell. If Cargo replaced the daemon binary at its original path and the running daemon is 0.5.6 or newer, use `parakit restart` to load the new version. For a [Windows bundle upgrade](../scripts/windows/README.md#install-an-existing-bundle), run `parakit stop` before installing, then start the new binary with your usual options. If the running daemon predates 0.5.6 or the new binary is at a different path, stop the old daemon and start the new binary.
 
 Use `parakit --verbose status` to inspect the running process, uptime, dictation count, microphone, model filename, compute device, and effective settings. Preset and Qwen details appear when applicable. Linux also reports its hotkey and insertion backends. During startup these details may be unavailable. See [idle offload](#idle-model-offload) for residency and reload diagnostics.
 

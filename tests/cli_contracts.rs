@@ -155,7 +155,7 @@ fn status_distinguishes_cli_daemon_and_unreported_versions() {
             } else {
                 assert!(text.contains("daemon version: unreported"), "{text}");
                 assert!(
-                    text.contains("After upgrading, use `parakit stop` and start the new binary"),
+                    text.contains("For upgrades, run `parakit stop` before installing"),
                     "{text}"
                 );
             }
@@ -165,6 +165,10 @@ fn status_distinguishes_cli_daemon_and_unreported_versions() {
                 "{text}"
             );
             assert_eq!(text.contains("use `parakit restart`"), differs, "{text}");
+            if differs {
+                assert!(text.contains("If Cargo replaced the binary at its original path"));
+                assert!(text.contains("For Windows bundles, run `parakit stop` before installing"));
+            }
         }
     }
 }
