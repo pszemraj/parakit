@@ -786,7 +786,7 @@ fn find_quantizers() -> Result<Vec<PathBuf>> {
         } else {
             "Add the quantizer to your Cargo install with this command.\n  cargo install --locked --git https://github.com/pszemraj/parakit.git parakit --no-default-features --features quantizer --bin crispasr-quantize"
         };
-        bail!("{name} was not found beside Parakit or on PATH. {install}");
+        bail!("{name} was not found as an executable beside Parakit or on PATH. {install}");
     }
     Ok(candidates)
 }
@@ -799,11 +799,32 @@ fn quantizer_candidates(name: &str, exe: Option<&Path>, paths: Option<&OsStr>) -
         .map(|dir| dir.join(name));
     let mut candidates = Vec::new();
     for path in beside_parakit.into_iter().chain(from_path) {
-        if !candidates.contains(&path) && path.is_file() {
+        if !candidates.contains(&path) && quantizer_is_executable(&path) {
             candidates.push(path);
         }
     }
     candidates
+}
+
+fn quantizer_is_executable(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+
+        let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+            return false;
+        };
+        // SAFETY: path is a live NUL-terminated string and the remaining arguments are constants.
+        let access = unsafe {
+            libc::faccessat(libc::AT_FDCWD, path.as_ptr(), libc::X_OK, libc::AT_EACCESS)
+        };
+        access == 0
+    }
+    #[cfg(not(unix))]
+    true
 }
 
 fn converter_script_path() -> Result<PathBuf> {

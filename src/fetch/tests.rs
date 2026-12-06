@@ -6,6 +6,18 @@ use std::net::TcpListener;
 use std::sync::{mpsc, Arc, Barrier};
 use std::time::{Duration, Instant};
 
+fn write_unlaunchable_quantizer(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        std::fs::write(path, "#!/parakit-test/missing-interpreter\n").unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    #[cfg(not(unix))]
+    std::fs::write(path, b"not an executable").unwrap();
+}
+
 #[test]
 fn optional_conversion_tools_use_only_path() {
     const MODE: &str = "PARAKIT_TOOL_LOOKUP_TEST";
@@ -76,10 +88,16 @@ fn optional_conversion_tools_use_only_path() {
     .unwrap();
     let force = root.join("force");
     std::fs::create_dir_all(&force).unwrap();
-    std::fs::write(force.join(exe_name("crispasr-quantize")), b"unused").unwrap();
+    crate::test_support::write_script_fixture(
+        &force.join(exe_name("crispasr-quantize")),
+        "#!/bin/sh\nexit 1\n",
+    );
     let no_python = root.join("force-no-python");
     std::fs::create_dir_all(&no_python).unwrap();
-    std::fs::write(no_python.join(exe_name("crispasr-quantize")), b"unused").unwrap();
+    crate::test_support::write_script_fixture(
+        &no_python.join(exe_name("crispasr-quantize")),
+        "#!/bin/sh\nexit 1\n",
+    );
     std::fs::write(no_python.join("convert-parakeet-to-gguf.py"), b"unused").unwrap();
     for (mode, path) in [
         ("found", root.clone()),
@@ -121,6 +139,24 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
                 !parent.exists(),
                 "preflight should leave the cache untouched"
             );
+
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+
+                let bin = dir.join("copied-bin");
+                std::fs::create_dir(&bin).unwrap();
+                let helper = bin.join("crispasr-quantize");
+                std::fs::write(&helper, "#!/bin/sh\nexit 1\n").unwrap();
+                std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o644)).unwrap();
+                // Some filesystems, including WSL DrvFs without metadata, ignore chmod.
+                if std::fs::metadata(helper).unwrap().permissions().mode() & 0o111 == 0 {
+                    env::set_var("PATH", bin);
+                    let error = ensure_q6_quantizer(&dir, preset).unwrap_err().to_string();
+                    assert!(error.contains(install_flag), "{error}");
+                    assert!(!parent.exists());
+                }
+            }
 
             std::fs::create_dir_all(&parent).unwrap();
             std::fs::write(q6, b"cached Q6").unwrap();
@@ -294,7 +330,7 @@ fn main() {
         std::fs::create_dir_all(&broken).unwrap();
         let name = exe_name("crispasr-quantize");
         let sibling = broken.join(&name);
-        std::fs::write(&sibling, b"not executable").unwrap();
+        write_unlaunchable_quantizer(&sibling);
         let search_path = env::join_paths([&bin, &broken, &bin]).unwrap();
         assert_eq!(
             quantizer_candidates(
@@ -370,7 +406,7 @@ fn quantizer_falls_back_only_after_failed_spawn() {
         (dir.join("fails"), dir.join("fallback"))
     };
     std::fs::write(&f16, b"unquantized model").unwrap();
-    std::fs::write(&broken, b"not an executable").unwrap();
+    write_unlaunchable_quantizer(&broken);
     crate::test_support::write_script_fixture(
         &fails,
         if cfg!(windows) {
