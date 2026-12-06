@@ -2,7 +2,7 @@
 
 ## Backend Selection
 
-Run from the repository root on native Windows. Pick CPU for a build without accelerator SDKs, Vulkan for GPU inference, or CUDA for NVIDIA CUDA specifically. See [backend requirements](#backend-requirements).
+Run from the repository root on native Windows. Choose one backend and install its [prerequisites](#backend-requirements).
 
 ```bat
 scripts\windows\build.bat --backend cpu
@@ -12,7 +12,7 @@ scripts\windows\build.bat --backend cuda
 
 Without `--backend`, the menu accepts Up/Down, `1`/`2`/`3`, and Enter. Press Enter to select the highlighted CPU option. In PowerShell, substitute `.\scripts\windows\build.ps1` for the batch wrapper.
 
-The script assembles the executable and runtime DLLs in `target\parakit-windows-x86_64-<backend>`. It installs into `%LOCALAPPDATA%\Programs\parakit` and adds that directory to User `PATH` by default. Add `--no-install` to stop after bundling. After installing, open a new terminal and follow [first run](../../docs/running.md#first-run).
+The script assembles an app bundle in `target\parakit-windows-x86_64-<backend>`. See the [installation options](#build-options). After installing, open a new terminal and follow [first run](../../docs/running.md#first-run).
 
 ## Build Options
 
@@ -22,31 +22,28 @@ The script assembles the executable and runtime DLLs in `target\parakit-windows-
 | `--cpu` | Alias for `--backend cpu`. |
 | `--cuda` | Alias for `--backend cuda`. |
 | `--vulkan` | Alias for `--backend vulkan`. |
-| `--with-quantizer` | Includes `crispasr-quantize.exe` in the bundle and install. |
-| `--quantizer-only` | Builds and adds just the quantizer to an existing install. |
+| `--with-quantizer`, `--quantizer-only` | See [quantizer installation](#install-the-q6_k-quantizer). |
 | `--blas auto\|off\|openblas\|mkl\|generic` | Sets `PARAKIT_BLAS` for this build. Omit it for normal autodetection. |
 | `--openblas-root DIR` | Sets `PARAKIT_OPENBLAS_ROOT` with `--blas auto` or `--blas openblas`; ignored by other modes. See the [OpenBLAS layout](#blas). |
 | `--bundle-cuda-dlls` | CUDA only: copies `cudart64_*.dll`, `cublas64_*.dll`, and `cublasLt64_*.dll` into the bundle. |
 | `--release` | Builds the Cargo `release` profile and bundles it. This is the default. |
 | `--debug` | Legacy shorthand. PowerShell can consume it before the script sees it; use `-Profile debug` for debug builds. |
 | `-Profile release\|debug` | Selects the Cargo profile. Each backend gets a separate build directory under `CARGO_TARGET_DIR` or the repository's `target`. |
-| `--no-submodules` | Does not run `git submodule update --init --recursive`; fails if `vendor\CrispASR` is not already populated. |
+| `--no-submodules` | Skip [automatic submodule setup](#build-process). Requires a populated `vendor\CrispASR` checkout. |
 | `--no-install` | Builds the repo-local bundle without installing it. Install-only options have no effect. |
-| `--no-user-path` | Installs without adding the install directory to User `PATH`. |
-| `--install-dir DIR` | Installs to `DIR` instead of `%LOCALAPPDATA%\Programs\parakit`. |
+| `--no-user-path` | Skip adding the install directory to User `PATH`. |
+| `--install-dir DIR` | Set the install directory. Default `%LOCALAPPDATA%\Programs\parakit`. |
 | `-h`, `--help` | Prints help. |
-
-Choose one backend per bundle.
 
 ## Install the Q6_K quantizer
 
-Add `--with-quantizer` to a full install with your preferred backend.
+Add `--with-quantizer` to bundle and install `crispasr-quantize.exe` alongside the daemon.
 
 ```bat
 scripts\windows\build.bat --backend cpu --with-quantizer
 ```
 
-To add the quantizer to an existing app directory, run the helper-only install. Pass `--install-dir DIR` if you installed to a custom location.
+Use `--quantizer-only` to add the helper to an existing [install directory](#build-options).
 
 ```bat
 scripts\windows\build.bat --quantizer-only

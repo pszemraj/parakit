@@ -10,13 +10,7 @@ In System Settings > Privacy & Security, grant the launching terminal app access
 
 Accessibility grants the modifying CoreGraphics event tap used for the hotkey. Doctor reports Input Monitoring for diagnostics only. See [Apple's explanation of event-tap permissions](https://developer.apple.com/videos/play/wwdc2019/701/).
 
-Check readiness in the same terminal app you use to launch Parakit.
-
-```bash
-parakit doctor
-```
-
-`doctor` can trigger the Accessibility prompt. The first capture can trigger the Microphone prompt. After granting access, use `parakit restart` if the daemon is running. If startup was blocked, retry the [first run](running.md#first-run).
+Run the [startup checks](running.md#first-run) in the terminal app you use to launch Parakit. Doctor can trigger the Accessibility prompt. The first capture can trigger the Microphone prompt. After granting access, retry startup or [restart a running daemon](running.md#daemon-control).
 
 ### Recovering From a Denied Prompt
 
@@ -42,14 +36,14 @@ In `direct` mode the suppressed tap only checks for a Unicode key-down, with no 
 
 ## Hotkey
 
-Hold `Left Control+Space` while speaking, then release Control or Space to transcribe. The event tap suppresses Space for active dictation shortcuts and passes through other chords such as `Command+Space` for Spotlight. The Qwen context chord also passes through with non-Qwen models. The Linux-only `--hotkey-backend` and `--insertion-backend` flags are not accepted. See [Qwen context shortcuts](models/qwen3-asr.md#prior-dictation-context).
+Release either key in the [macOS dictation shortcut](running.md#first-run) to transcribe. The event tap suppresses Space for active dictation shortcuts and passes through other chords such as `Command+Space` for Spotlight. See [Qwen context shortcuts](models/qwen3-asr.md#prior-dictation-context).
 
 If the shortcut opens the input-source switcher or Parakit does not respond, check for a conflict.
 
 1. Open System Settings > Keyboard > Keyboard Shortcuts.
 2. Check Input Sources for shortcuts assigned to `Control+Space` or `Control+Option+Space`, and disable or change them.
 3. Check other shortcut categories for warning icons; macOS marks conflicting shortcuts there.
-4. If the daemon is running, use `parakit restart`. If startup was blocked, rerun `parakit doctor` before starting it.
+4. Retry startup or [restart a running daemon](running.md#daemon-control).
 
 ## Insertion
 

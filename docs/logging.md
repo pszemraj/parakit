@@ -8,7 +8,7 @@ To log completed dictations for a daemon session, pass a directory at startup.
 parakit start --log-dir "$HOME/.parakit/logs"
 ```
 
-Set `logging.dir` in [config.toml](configuration.md) to retain the directory across sessions. Use `parakit restart` to apply the edit to a running daemon. Logging is off by default. Files contain plaintext transcripts and insertion metadata. Audio and console output are excluded. Protect the directory and rotate or delete old files yourself.
+Set `logging.dir` in [config.toml](configuration.md#validation-and-recovery) to retain the directory across sessions. Files contain plaintext transcripts and insertion metadata. Audio and console output are excluded. Protect the directory and rotate or delete old files yourself.
 
 The first write creates the directory. Both records append to `parakit-YYYY-MM-DD.jsonl` for the transcription's local date, even if insertion finishes after midnight. Each append and any rollback take an exclusive file lock. The worker flushes each line before continuing, without a filesystem sync guarantee. An interrupted write can leave a partial last line. Logging errors go to stderr when available. Dictation continues after a log or console write failure.
 
@@ -60,7 +60,7 @@ The daemon records the following fields in `inference`.
 | `qwen_max_new_tokens` | Effective per-chunk generation budget; Qwen only. |
 | `context_mode` | Shortcut intent latched on press: `plain` for the original shortcut or `with_context` for the context shortcut. The default-hotkey setting can enable context for `plain`. Qwen only. |
 | `context_chars` | Unicode characters supplied as prior context, including separators. Zero when history is unavailable or discarded. After a retry, counts the initial context. The context text itself is omitted. Qwen only. |
-| `context_retried` | Whether contextual inference that failed, returned no text, or copied the context triggered an ordinary transcription retry. `infer_ms` includes both attempts. Qwen only. |
+| `context_retried` | Whether [Qwen retried without context](models/qwen3-asr.md#prior-dictation-context). `infer_ms` includes both attempts. |
 | `native_api_version` | Linked native C API version, when reported. |
 
 The quantization label describes the artifact as a whole. An `F16` model can contain F32 biases. For runtime device selection and the limits of GPU detection, see [device selection](running.md#device-selection). Qwen fields describe the dictation after warmup. The daemon also prints the three context fields with `--verbose`. Log readers should accept older records without `inference` and ignore unfamiliar fields.
@@ -83,7 +83,7 @@ The quantization label describes the artifact as a whole. An `F16` model can con
 | `acknowledgement_kind` | string | Evidence from the insertion backend, or `not_applicable` when no acknowledgement applies. See the [outcomes](#insertion-outcomes) below. |
 | `acknowledgement_ms` | integer or null | Milliseconds of the post-paste wait: the Accessibility acknowledgement poll on macOS, or the clipboard-restore wait on Linux and Windows; `null` when that wait did not run. |
 | `clipboard_restored` | boolean or null | `true` when supported prior contents were restored or an unsupported payload's staged replacement was cleared; `false` for retained transcript text or a failed restore; `null` when unknown or inapplicable, including successful native delivery or a competing or unreadable clipboard left untouched. |
-| `failure_reason` | string or null | Error or degraded-outcome detail. An unreadable clipboard records the failed observation; when the previous clipboard could not be saved, the transcript is still pasted and kept on the clipboard (`clipboard_restored: false`). |
+| `failure_reason` | string or null | Error or degraded-outcome detail, such as a failed clipboard read. See [clipboard staging and restore](running.md#clipboard-staging-and-restore). |
 
 Current insertion records include every field above; absent values serialize as `null`. Most `error` records have no completed insertion report, so `clipboard_restored` is `null` and `paste_event_posted` is `false` even though the clipboard may have been touched. On Linux, a direct-typing block or error after partial input retains its completed character count in `failure_reason` and reports `paste_event_posted: true`.
 
@@ -102,7 +102,7 @@ Read `outcome` with `paste_event_posted`, `acknowledgement_kind`, and `clipboard
 | `skipped` | Sanitization left no printable text, or a WAV simulation skipped desktop insertion. Empty text triggers the error tone and leaves history untouched. The simulation retains its transcript in enabled history. |
 | `error` | An insertion or clipboard operation failed. Read `failure_reason` for the backend error. |
 
-**Unconfirmed macOS pastes.** The [paste check](macos-desktop.md#what-counts-as-evidence) compares the target's Accessibility value before and after the chord.
+For unconfirmed macOS pastes, see the [Accessibility confirmation rules](macos-desktop.md#what-counts-as-evidence).
 
 | Acknowledgement | What the daemon observed |
 | --- | --- |

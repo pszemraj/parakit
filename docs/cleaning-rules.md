@@ -12,18 +12,15 @@ quan = "Qwen"
 rust = { replacement = "Rust", case_sensitive = true }
 ```
 
-A plain string matches a whole word regardless of case. The inline table in this example matches the exact spelling `rust`. See the [config reference](config_reference.toml) for accepted keys and values.
-
-Save the file, then check the settings and preview the result.
+Save the file, then preview the plain-string and exact-case replacements. See `[replacements]` in the [config reference](config_reference.toml) for the matching rules.
 
 ```bash
-parakit config show
 parakit rules test "Try QUAN, quandary, rust and RUST"
 ```
 
 With default cleaning settings, the `Clean:` line reads `Try Qwen, quandary, Rust and RUST`. Sentence capitalization runs before exact-case matching, so lowercase `rust` at the start of a sentence can arrive as `Rust`. A correction cannot trigger another correction in the same pass. For example, `quan = "Qwen"` produces `Qwen` even if a separate entry maps `qwen` to `qwen3`.
 
-Use `parakit restart` to apply [validated changes](configuration.md#validation-and-recovery) to a running daemon. Find individual corrections by name, such as `replace-word:quan`, in the [rule list](#inspect-and-test) and [transcription logs](logging.md#transcription-record-fields). Use [regex rules](#user-rules) for phrases and patterns.
+Follow the [config validation and reload workflow](configuration.md#validation-and-recovery). Find individual corrections by name, such as `replace-word:quan`, in the [rule list](#inspect-and-test) and [transcription logs](logging.md#transcription-record-fields). Use [regex rules](#user-rules) for phrases and patterns.
 
 ## Profiles
 
@@ -39,17 +36,13 @@ By default, parakit drops a single final period for messaging. It keeps a final 
 parakit start --keep-trailing-period
 ```
 
-For raw model text, such as multilingual dictation, set `cleaning.enabled = false` or pass `--no-cleaning`.
-
-```bash
-parakit start --no-cleaning
-```
+For raw model text, use the [cleaning toggle](config_reference.toml).
 
 ## Built-in Rules
 
 ### Function-word Punctuation
 
-Both profiles include `merge-sentence-breaks` and `function-word-commas` for every model. Disable either by name with `--disable-rule` or [`cleaning.disabled_rules`](config_reference.toml); see [Inspect and Test](#inspect-and-test).
+Both profiles include `merge-sentence-breaks` and `function-word-commas` for every model. [Disable individual passes](#inspect-and-test).
 
 The passes consult closed grammatical classes only (conjunctions, articles and possessives, pronouns, prepositions, wh-words, auxiliaries), and a mark goes only when those words show that the sentence continues. A boundary that only ordinary vocabulary could settle, such as an adjective split from its noun (`Logical. Pieces`), stays as transcribed. A token in all capitals (`OR`, `IT`, `US`, `WHO`) is an abbreviation rather than a function word, so `We moved to Portland, OR. The new job starts Monday` keeps its period and `Talk to the. IT team` merges.
 
@@ -83,7 +76,7 @@ English cardinal and ordinal recognition uses [`text2num`](https://crates.io/cra
 
 #### Threshold And Adjacent Numbers
 
-`cleaning.number_threshold` defaults to 4. Eligible cardinal and ordinal values at or above it render as digits; smaller values retain the model's wording, so `zero` through `three` and `first` through `third` stay as produced. A threshold of `100` also leaves `fifty` as a word. At `0`, every eligible standalone value converts; adjacent groups, shared-scale bounds, and the [protected quantities](#preserved-quantities-and-times) below still retain their wording.
+Eligible cardinal and ordinal values at or above [`cleaning.number_threshold`](config_reference.toml) render as digits. At the default, `zero` through `three` and `first` through `third` stay as produced. At `0`, every eligible standalone value converts. Adjacent groups, shared-scale bounds, and [protected quantities](#preserved-quantities-and-times) still retain their wording.
 
 Adjacent parsed counts connected by spaces or tabs stay intact at every threshold, including mixed digits and words and a final size suffix: `GPU fifty ninety`, `one twenty eight K`, and `three 50 K` retain their wording. This also gates compaction when `spoken-numbers` is disabled. Cardinal and ordinal lists or ranges joined by commas, `and`, `or`, `to`, or `through` retain their wording when any member is below the threshold: `one, two, three, four, five` and `between three and five days` stay words at the default.
 
@@ -215,14 +208,14 @@ pattern = "(?i)\\bweights and biases\\b"
 replacement = "wandb"
 ```
 
-The [reference](config_reference.toml) defines the regex syntax and the positions `first`, `standard`, and `last`. The default `standard` position fits ordinary vocabulary substitutions. Use the same [named controls](#inspect-and-test) to disable regex rules.
+See `[[rules.user]]` in the [config reference](config_reference.toml) for regex syntax and rule positions. The default position fits ordinary vocabulary substitutions. Use the same [named controls](#inspect-and-test) to disable regex rules.
 
 ### Edit Rules Without Rebuilding
 
-[Validate the file](configuration.md#validation-and-recovery), then use `parakit restart` to apply the changes to a running daemon. User rules need no Cargo build, model download, or conversion.
+[Validate and reload the config](configuration.md#validation-and-recovery) to apply edited rules.
 
 A built-in rule can be replaced by disabling it and adding a differently named regex rule. Behavior such as numeric parsing and sentence capitalization is implemented by [built-in passes](dev/architecture.md#cleaner-rules).
 
 ## Regression Workflow
 
-Use [word replacements](#word-replacements) for personal vocabulary. To diagnose a built-in pass or test a fix with saved transcripts, follow the [cleaning regression workflow](dev/quality.md#cleaning-corpus-replay).
+To diagnose a built-in pass or test a fix with saved transcripts, use the [cleaning regression workflow](dev/quality.md#cleaning-corpus-replay).

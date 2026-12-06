@@ -36,11 +36,11 @@ Idle
 
 The worker skips empty and effectively silent captures before inference. The `Engine` right-pads short audio and uses ordinary transcription below one second, including calls that request Qwen context.
 
-The coordinator carries the press-time dictation mode to the worker in the stopped-PCM event. Before contextual Qwen inference, the worker selects eligible transcripts from in-memory history in chronological order. `Engine` applies them for one call and clears the context after success or failure. [Qwen shortcuts and settings](../models/qwen3-asr.md#prior-dictation-context)
+The coordinator carries the press-time dictation mode in the stopped-PCM event. The worker selects [prior dictation context](../models/qwen3-asr.md#prior-dictation-context) from in-memory history. `Engine` applies it for one call and clears it after success or failure.
 
-Model residency has a separate `loaded -> offloaded -> loading -> loaded` lifecycle. Startup remains eager; only the worker destroys or reopens the session. A shared activity gate admits recording before audio starts, and its lease follows PCM through queued transcription and insertion. IPC insertion takes the same gate before waiting for the insertion mutex. Expiry removes the session from the worker slot under the gate, then destroys it after unlocking. A new PTT can capture during destruction; the worker finishes teardown before reloading. Loading also leaves the gate unlocked. The last lease release restarts the idle deadline, including failure and silence paths. Status/history reads take no lease and never load the model.
+The worker owns [model residency](../running.md#idle-model-offload). A shared activity gate admits recording before audio starts, and its lease follows PCM through queued transcription and insertion. IPC insertion takes the same gate before waiting for the insertion mutex. Expiry removes the session from the worker slot under the gate. The worker drops the session after unlocking and finishes teardown before reloading. Both operations leave the gate unlocked for capture. Status and history reads take no lease.
 
-The reload recipe retains the model selection, thread count, device policy, and Qwen options. Failures leave the slot offloaded with an error. Without `--verbose`, startup discards process-wide stderr during model opening. Reload filters only Parakeet's two informational loader lines, leaving native errors and concurrent diagnostics visible. [Idle offload and retry](../running.md#idle-model-offload)
+Without `--verbose`, startup discards process-wide stderr during model opening. Reload filters only Parakeet's two informational loader lines, leaving native errors and concurrent diagnostics visible.
 
 IPC stop wakes the worker and waits for its engine to be destroyed before running native process teardown. The lifetime guard is registered before IPC startup and transferred with the engine. Stop shares a bounded budget with insertion completion, without holding the insertion mutex while waiting for the worker. If the budget expires, immediate process termination avoids racing C++ static destructors with live native buffers. A failed hotkey backend returns to the daemon owner, which uses the same handshake before exiting with status 2.
 
@@ -49,10 +49,9 @@ Live capture drains callback audio through a bounded single-producer/single-cons
 ## Ownership Constraints
 
 - `cpal::Stream` is not reliably `Send`, so the live stream stays on the audio manager thread.
-- `rodio::OutputStream` is not reliably `Send`, so cue playback lives on its own thread and opens output only for the duration of a cue.
+- `rodio::OutputStream` is not reliably `Send`, so cue playback lives on its own thread.
 - Parakit's `OwnedSession` is `Send` but not `Sync`, so the worker owns `Engine` directly. Do not wrap it in `Arc<Engine>`.
 - Hotkey backends emit only logical press/release transitions. They do not call audio, ASR, clipboard, or insertion code.
-- Normal dictation hotkey backends suppress literal Space. The passive `x11-listen` backend observes it for debugging. [Linux hotkey backends](../linux-desktop.md)
 
 Startup and WAV simulation share resolved settings through `WorkerSettings`. `WorkerCtx` supplies the resources specific to each mode. Simulation uses a silent notifier, disabled sounds and insertion, and a private in-memory history. Startup exposes IPC before cleaner and model initialization. The banner reads the same `DaemonInfo` as IPC status. Optional `parakit_version` and `cleaner_version` fields on the IPC status response allow a new client to read older daemon responses. [Worker simulation](quality.md#ptt-worker-simulation)
 
@@ -62,11 +61,11 @@ The Linux daemon attaches to the helper over IBus's private bus and advertises r
 
 ## Cleaner Rules
 
-Add a built-in at the intended position in [`DEFAULT_RULES`](../../src/rules/defaults.rs). Use `regex_rule!` for ordinary substitutions, `fancy_rule!` for bounded advanced matching such as backreferences, and `procedural_rule!` for token or syntax rules. A backtrack-limit failure retains the raw transcript and records a cleaning failure. [Cleaning metadata](../logging.md#transcription-record-fields)
+Add a built-in at the intended position in [`DEFAULT_RULES`](../../src/rules/defaults.rs). Use `regex_rule!` for ordinary substitutions, `fancy_rule!` for bounded advanced matching such as backreferences, and `procedural_rule!` for token or syntax rules. [Cleaning failure fields](../logging.md#transcription-record-fields)
 
 Give each rule a stable name, activation, regression coverage, and per-rule hit attribution. Use `Activation::Safe` for high-confidence mechanical edits and `Activation::Aggressive` for edits that can change meaning. Keep the five `RuleKind::Numbers` entries adjacent so the engine can process enabled numeric categories in one scan. Increment `CLEANER_VERSION` when behavior, identity, or order changes. Check downstream matches with a corpus replay before moving a pass. [Rule order](../cleaning-rules.md#rule-order) and [corpus replay](quality.md#cleaning-corpus-replay)
 
-`build_cleaner`, `build_enabled_cleaner`, and `validate_configured_rules` share input validation. Pass an empty `repetition_exceptions` slice to use only built-in exceptions. Configured whole-word replacements compile into named rules that match the same final text and retain separate hit counts. [Replacement configuration](../cleaning-rules.md#word-replacements)
+`build_cleaner`, `build_enabled_cleaner`, and `validate_configured_rules` share input validation. Pass an empty `repetition_exceptions` slice to use only built-in exceptions. [Replacement configuration](../cleaning-rules.md#word-replacements)
 
 ## Module Map
 

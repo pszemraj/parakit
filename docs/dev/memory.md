@@ -1,7 +1,5 @@
 # Model Memory and Idle Offload
 
-Measure model memory separately from [residency and readiness](../running.md#idle-model-offload).
-
 ## Allocation Ownership
 
 Session destruction releases owned weights, graph state, and backend buffers. Process allocators and GPU drivers may keep their caches. Check `parakit --verbose status` and compare memory before and after destruction to distinguish model residency from retained allocations. [Session lifecycle](architecture.md#state-machine)
@@ -10,7 +8,7 @@ Loading, readiness, and inference have different allocation patterns. Working sp
 
 ## GPU Reload Accounting
 
-Interpret measurements alongside the [GPU reload preflight](../running.md#idle-model-offload) in [`engine_runtime.rs`](../../src/daemon/engine_runtime.rs).
+Compare measurements with the [GPU reload thresholds](../running.md#idle-model-offload) calculated in [`engine_runtime.rs`](../../src/daemon/engine_runtime.rs).
 
 ### Metal Qwen Reload Accounting
 

@@ -63,7 +63,7 @@ parakit rules test "A representative dictation to clean."
 parakit rules list
 ```
 
-If the daemon is running, use [`parakit restart`](running.md#daemon-control) to load the edited file. The original startup flags still override file settings. To change those flags or the launch environment, run `parakit stop` and start Parakit with the new settings. Startup checks the model file, device, desktop input, microphone, and permissions. [Logging](logging.md) checks its output directory when a record is ready to write.
+Use [`parakit restart`](running.md#daemon-control) to load the edited file in a running daemon. Launch flags still take precedence. See [startup and diagnostics](running.md#first-run) for checks that run when the daemon opens.
 
 `config show`, `doctor`, `rules`, daemon startup, and PTT simulation load the file. You can repair invalid TOML with `config edit` and stop a running daemon with `parakit stop`. The other config and daemon control commands, `fetch`, `cache`, and Linux `ibus` commands run independently of the file contents.
 
@@ -124,7 +124,7 @@ Windows. Each model open sets these to the effective daemon.threads count, 1, an
 
 ### Native Inference Controls
 
-These controls have no TOML keys or CLI flags. Parakit preserves existing values, including empty strings. To change an override, run `parakit stop`, then start Parakit from the shell with the updated environment.
+These controls have no TOML keys or CLI flags. Parakit preserves existing values, including empty strings. See [daemon control](running.md#daemon-control) to change the launch environment.
 
 Every command defaults `CRISPASR_FC_PW_Q8` and `CRISPASR_FC_FUSED_QKV` to `0` at process start. The native library caches these two controls after the first read.
 
@@ -182,5 +182,4 @@ Read by the HTTP client library (reqwest's system-proxy support), in upper and l
 
 ### `PATH`
 
-`parakit fetch --from-source` searches it for `python3` or `python`, the model's converter (`convert-parakeet-to-gguf.py` or `convert-qwen3-asr-to-gguf.py`), and `download_asr_checkpoint.py` when downloading an original Hugging Face checkpoint. Source rebuilds and Q6_K preparation use the [quantizer](build.md#install-the-q6_k-quantizer) beside the Parakit executable or on `PATH`.
-`parakit config edit` relies on it to find the editor program.
+See [source rebuild tools](dev/README.md#source-rebuild), [quantizer lookup](running.md#model-presets), and [editor selection](#editor).

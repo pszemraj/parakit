@@ -1,6 +1,6 @@
 # Build
 
-Parakit requires Rust 1.87 or newer and builds for CPU by default. Get Rust from [rustup](https://rustup.rs).
+Install Rust 1.87 or newer with [rustup](https://rustup.rs).
 
 ## Native Dependencies
 
@@ -24,13 +24,12 @@ sudo apt install libvulkan-dev vulkan-tools glslc spirv-tools spirv-headers mesa
 
 ## Install
 
-After installing the native dependencies, use the [Git install commands](../README.md#install) on Linux or macOS. Build from a native arm64 terminal on macOS with target `aarch64-apple-darwin`. Rosetta can hide the Metal backend from ggml.
+After installing the native dependencies, follow the [Cargo install commands](../README.md#install) on Linux or macOS. Build from a native arm64 terminal on macOS with target `aarch64-apple-darwin`. Rosetta can hide the Metal backend from ggml.
 
-If you already have a checkout, initialize the submodule and install from it. Use a Git checkout or an archive that includes `vendor/CrispASR` because GitHub's generated source archives omit submodules.
+If you already have a checkout, initialize its submodules before running the local install command. GitHub's generated source archives omit `vendor/CrispASR`.
 
 ```bash
 git submodule update --init --recursive
-cargo install --locked --path .
 ```
 
 Add the same accelerator feature flag for a local GPU build. Cargo installs the release build to its bin directory, usually `~/.cargo/bin`. Default Linux builds install both `parakit` and `parakit-ibus` and require the IBus development package even when you use X11. See [IBus setup and upgrades](linux-desktop.md#ibus-setup).
@@ -41,11 +40,11 @@ For an X11-only build, select the daemon and bundled runtime features explicitly
 cargo install --locked --path . --no-default-features --features bundled,daemon
 ```
 
-Move bundled executables with their `bin` directory, including installs created with `--root`. Native OS libraries, selected BLAS and OpenMP libraries, and GPU runtimes and drivers must be available on the destination. See [Windows runtime bundling](../scripts/windows/README.md#runtime-manifest) and [model preparation tools](dev/README.md#source-rebuild).
+Move bundled executables with their `bin` directory, including installs created with `--root`. Check the destination's [runtime library requirements](#runtime-library-paths). For Windows, follow [bundle installation](../scripts/windows/README.md#install-an-existing-bundle).
 
 ### Install the Q6_K quantizer
 
-The optional quantizer prepares new Q6_K models from GGUF. [Source rebuilds](dev/README.md#source-rebuild) also need Python and the model converters. Hosted Q8_0 downloads and cached Q6_K models work without the helper.
+Install `crispasr-quantize` for [Q6_K preparation](running.md#model-presets) or [rebuilding from source](dev/README.md#source-rebuild).
 
 #### macOS and Linux
 
@@ -67,7 +66,7 @@ cargo install --locked --path . --no-default-features --features quantizer --bin
 
 #### Windows
 
-From a Parakit checkout, add `--with-quantizer` to a full install with your preferred backend. For an existing installation, use `--quantizer-only` to add just the helper. [Windows build and bundle commands](../scripts/windows/README.md#install-the-q6_k-quantizer)
+Follow the [Windows quantizer install commands](../scripts/windows/README.md#install-the-q6_k-quantizer).
 
 ## Isolated Development Builds
 
@@ -140,7 +139,7 @@ When `PARAKIT_BLAS` is set, Cargo reports the requested and selected modes. The 
 
 ## CrispASR And Backends
 
-The bundled build links CrispASR and ggml statically, so the executable can run outside the checkout or Cargo build directory. Parakit's [build script](../build.rs) obtains archives and runtime dependencies from CMake's File API. The [native manifests](../native) compile the Rust bindings from the submodule. The IBus helper builds separately from the inference runtime. See the pinned [CrispASR v0.8.49 source](https://github.com/CrispStrobe/CrispASR/tree/d94264379dada437aa4ea9163eb34ffe4554422a).
+Parakit's [build script](../build.rs) obtains archives and runtime dependencies from CMake's File API. The [native manifests](../native) compile the Rust bindings from the submodule. See the pinned [CrispASR v0.8.49 source](https://github.com/CrispStrobe/CrispASR/tree/d94264379dada437aa4ea9163eb34ffe4554422a) and the [IBus thread model](dev/architecture.md#thread-model).
 
 The [native build hook](../build/native_correctness.cmake) substitutes patched session and orchestration sources generated under Cargo's `OUT_DIR`. The patches reject partial utterances on chunk failure, require Qwen to reach EOS, restrict language-metadata parsing to the output header, and retain recoverable quiet clauses around louder speech. Gap recovery stays quiet while native warnings such as the streamed-encoding fallback remain visible.
 

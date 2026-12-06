@@ -6,6 +6,14 @@ Initialize the submodules. Obtain `laptop-fixtures.zip` from the validation owne
 
 TODO: Provide an acquisition URL or construction recipe for `laptop-fixtures.zip`.
 
+## Shared test matrix
+
+Run Q8_0 and Q6_K for all six [presets](../running.md#model-presets) on each tested backend. Start with an empty isolated model directory to exercise first-time acquisition. Install the [quantizer](../build.md#install-the-q6_k-quantizer) for Q6_K preparation. Keep the command output and exit status for each case.
+
+Compare the [WAV helper](quality.md#wav-quality-target) and [worker simulation](quality.md#ptt-worker-simulation) on the same inputs. The 16 kHz `short.wav` bypasses resampling. Its upsampled derivatives cover 44.1 kHz mono, 48 kHz stereo downmix, and full and partial 1024-frame source blocks. Run `cargo test resampl` on each host to check chunk and tail drain, reset and reuse, callback parity, recording boundaries, and the 16 kHz bypass.
+
+Keep build and doctor output, native inference diagnostics, and [JSONL session-device metadata](../logging.md#transcription-record-fields). Use native diagnostics or per-process GPU activity to confirm accelerator use. A CPU-only build must reject an explicit GPU request. Follow the [memory measurement procedure](memory.md#measuring-memory) on each tested backend.
+
 ## macOS CPU and Metal
 
 Install the [native build prerequisites](../build.md). These commands build an isolated Metal-capable release binary and WAV helper. Test Metal (`gpu`) first, then CPU (`cpu`).
@@ -34,12 +42,15 @@ unzip -o "$FIXTURE_ZIP" -d "$FIXTURES"
 
 Choose a short cache root for the [daemon control socket](../configuration.md#xdg_runtime_dir). The Metal cache override isolates the shader archive from the installed daemon's cache.
 
-Run both precisions for all six presets on CPU and Metal. Start with an empty isolated model directory to exercise cold Q6_K preparation. The matrix saves each command's output and exit status. [Quantizer installation](../build.md#install-the-q6_k-quantizer)
-
 ~~~bash
 PRESETS=(parakeet-v2 parakeet-v3 parakeet-ultra parakeet-redux qwen3-asr-0.6b qwen3-asr-1.7b)
 QUANTS=(q8_0 q6_k)
 DEVICES=(gpu cpu)
+AUDIO=() WORKER_AUDIO=()
+for file in short resample-44100-mono resample-48000-stereo resample-full-block-48000 resample-partial-block-48000; do
+  AUDIO+=(--audio "$FIXTURES/$file.wav")
+  WORKER_AUDIO+=(--simulate-ptt-audio "$FIXTURES/$file.wav")
+done
 record() {
   name=$1
   shift
@@ -51,24 +62,18 @@ for preset in "${PRESETS[@]}"; do
     mkdir -p "$RUN"
     record fetch "$BIN" fetch --model-preset "$preset" --quantize "$quant"
     for device in "${DEVICES[@]}"; do
-      record "$device-file" "$HELPER" --model-preset "$preset" --quantize "$quant" --device "$device" --threads 8 --warmup --repeat 2 --audio "$FIXTURES/short.wav" --audio "$FIXTURES/resample-44100-mono.wav" --audio "$FIXTURES/resample-48000-stereo.wav" --audio "$FIXTURES/resample-full-block-48000.wav" --audio "$FIXTURES/resample-partial-block-48000.wav"
-      record "$device-worker" "$BIN" --verbose start --model-preset "$preset" --quantize "$quant" --device "$device" --threads 8 --no-cleaning --no-sounds --model-idle-minutes 0 --simulate-ptt-audio "$FIXTURES/short.wav" --simulate-ptt-audio "$FIXTURES/resample-44100-mono.wav" --simulate-ptt-audio "$FIXTURES/resample-48000-stereo.wav" --simulate-ptt-audio "$FIXTURES/resample-full-block-48000.wav" --simulate-ptt-audio "$FIXTURES/resample-partial-block-48000.wav" --log-dir "$RUN/$device-jsonl"
+      OPTIONS=(--model-preset "$preset" --quantize "$quant" --device "$device" --threads 8)
+      record "$device-file" "$HELPER" "${OPTIONS[@]}" --warmup --repeat 2 "${AUDIO[@]}"
+      record "$device-worker" "$BIN" --verbose start "${OPTIONS[@]}" --no-cleaning --no-sounds --model-idle-minutes 0 "${WORKER_AUDIO[@]}" --log-dir "$RUN/$device-jsonl"
       if [[ $preset == qwen3-asr-* ]]; then
-        record "$device-sequence" "$HELPER" --model-preset "$preset" --quantize "$quant" --device "$device" --threads 8 --qwen-language en --qwen-max-new-tokens 4096 --warmup --audio "$FIXTURES/short.wav" --audio "$FIXTURES/repeated-speech-270s.wav" --audio "$FIXTURES/short.wav"
-        record "$device-reload" "$BIN" --verbose start --model-preset "$preset" --quantize "$quant" --device "$device" --threads 8 --qwen-language en --qwen-max-new-tokens 4096 --no-cleaning --no-sounds --model-idle-minutes 1 --simulate-ptt-repeat 2 --simulate-ptt-idle-seconds 63 --simulate-ptt-audio "$FIXTURES/short.wav" --log-dir "$RUN/$device-reload-jsonl"
+        OPTIONS+=(--qwen-language en --qwen-max-new-tokens 4096)
+        record "$device-sequence" "$HELPER" "${OPTIONS[@]}" --warmup --audio "$FIXTURES/short.wav" --audio "$FIXTURES/repeated-speech-270s.wav" --audio "$FIXTURES/short.wav"
+        record "$device-reload" "$BIN" --verbose start "${OPTIONS[@]}" --no-cleaning --no-sounds --model-idle-minutes 1 --simulate-ptt-repeat 2 --simulate-ptt-idle-seconds 63 --simulate-ptt-audio "$FIXTURES/short.wav" --log-dir "$RUN/$device-reload-jsonl"
       fi
     done
   done
 done
 ~~~
-
-The fixture-rate files are upsampled constructions from public `short.wav`, not independent native-rate recordings. They cover 44.1 kHz mono, 48 kHz stereo/downmix, and full/partial 1024-frame source blocks; `short.wav` is 16 kHz and bypasses resampling. Compare helper and worker transcripts using the [WAV helper](quality.md#wav-quality-target) and [worker simulation](quality.md#ptt-worker-simulation) procedures, and run the resampler tests on each host:
-
-~~~bash
-cargo test resampl
-~~~
-
-The filter covers chunk/tail drain, reset/reuse, callback parity, recording boundaries, and the 16 kHz bypass. Retain build and doctor output, native inference diagnostics, and [JSONL session-device metadata](../logging.md#transcription-record-fields); device inventory alone does not prove accelerator use.
 
 ## Windows CPU and supported GPU backends
 
@@ -92,7 +97,7 @@ $Backends = @("cpu") # Add vulkan or cuda only when its SDK and supported device
 foreach ($Backend in $Backends) { .\scripts\windows\build.ps1 --backend $Backend --with-quantizer --no-install }
 ~~~
 
-Use a fresh bundle for each backend, add its DLL directory to the process PATH, and build its matching WAV helper. The quantizer ships beside Parakit in these bundles. The script records the matrix and [Qwen sequence](#qwen-options-long-input-and-reload) separately for each backend. [Windows quantizer options](../../scripts/windows/README.md#install-the-q6_k-quantizer)
+Extract a fresh bundle on each run so stale DLLs cannot hide omissions. Use its DLL directory on the process `PATH` and build the matching WAV helper. [Windows quantizer options](../../scripts/windows/README.md#install-the-q6_k-quantizer)
 
 ~~~powershell
 $Fixtures = Join-Path $PWD "target\tmp\new-models\fixtures"
@@ -101,6 +106,9 @@ New-Item -ItemType Directory -Force $Fixtures | Out-Null
 Expand-Archive -Path $FixtureZip -DestinationPath $Fixtures -Force
 $Presets = @("parakeet-v2", "parakeet-v3", "parakeet-ultra", "parakeet-redux", "qwen3-asr-0.6b", "qwen3-asr-1.7b")
 $Quants = @("q8_0", "q6_k")
+$Files = @("short", "resample-44100-mono", "resample-48000-stereo", "resample-full-block-48000", "resample-partial-block-48000")
+$Audio = $Files | ForEach-Object { "--audio"; Join-Path $Fixtures "$_.wav" }
+$WorkerAudio = $Files | ForEach-Object { "--simulate-ptt-audio"; Join-Path $Fixtures "$_.wav" }
 $OriginalPath = $env:PATH
 $OriginalGenerator = $env:CMAKE_GENERATOR
 foreach ($Backend in $Backends) {
@@ -125,29 +133,23 @@ foreach ($Backend in $Backends) {
             $Case = Join-Path $Run "$Preset-$Quant"
             New-Item -ItemType Directory -Force $Case | Out-Null
             & $Bin fetch --model-preset $Preset --quantize $Quant *> (Join-Path $Case "fetch.txt"); $LASTEXITCODE | Out-File (Join-Path $Case "fetch.exit")
-            $AudioArgs = @("--audio", (Join-Path $Fixtures "short.wav"), "--audio", (Join-Path $Fixtures "resample-44100-mono.wav"), "--audio", (Join-Path $Fixtures "resample-48000-stereo.wav"), "--audio", (Join-Path $Fixtures "resample-full-block-48000.wav"), "--audio", (Join-Path $Fixtures "resample-partial-block-48000.wav"))
-            $HelperArgs = @("--model-preset", $Preset, "--quantize", $Quant, "--device", $Device, "--threads", "8", "--warmup", "--repeat", "2") + $AudioArgs
-            & $Helper @HelperArgs *> (Join-Path $Case "file.txt"); $LASTEXITCODE | Out-File (Join-Path $Case "file.exit")
-            $WorkerArgs = @("--verbose", "start", "--model-preset", $Preset, "--quantize", $Quant, "--device", $Device, "--threads", "8", "--no-cleaning", "--no-sounds", "--model-idle-minutes", "0") + ($AudioArgs | ForEach-Object { if ($_ -eq "--audio") { "--simulate-ptt-audio" } else { $_ } }) + @("--log-dir", (Join-Path $Case "worker-jsonl"))
-            & $Bin @WorkerArgs *> (Join-Path $Case "worker.txt"); $LASTEXITCODE | Out-File (Join-Path $Case "worker.exit")
-        }
-    }
-    foreach ($Preset in @("qwen3-asr-0.6b", "qwen3-asr-1.7b")) {
-        foreach ($Quant in $Quants) {
-            $Case = Join-Path $Run "context-$Preset-$Quant"
-            New-Item -ItemType Directory -Force $Case | Out-Null
-            $Options = @("--model-preset", $Preset, "--quantize", $Quant, "--device", $Device, "--threads", "8", "--qwen-language", "en", "--qwen-max-new-tokens", "4096")
-            & $Helper @Options --warmup --audio (Join-Path $Fixtures "short.wav") --audio (Join-Path $Fixtures "repeated-speech-270s.wav") --audio (Join-Path $Fixtures "short.wav") *> (Join-Path $Case "sequence.txt")
-            $LASTEXITCODE | Out-File (Join-Path $Case "sequence.exit")
-            & $Bin --verbose start @Options --no-cleaning --no-sounds --model-idle-minutes 1 --simulate-ptt-repeat 2 --simulate-ptt-idle-seconds 63 --simulate-ptt-audio (Join-Path $Fixtures "short.wav") --log-dir (Join-Path $Case "reload-jsonl") *> (Join-Path $Case "reload.txt")
-            $LASTEXITCODE | Out-File (Join-Path $Case "reload.exit")
+            $Options = @("--model-preset", $Preset, "--quantize", $Quant, "--device", $Device, "--threads", "8")
+            & $Helper @Options --warmup --repeat 2 @Audio *> (Join-Path $Case "file.txt"); $LASTEXITCODE | Out-File (Join-Path $Case "file.exit")
+            & $Bin --verbose start @Options --no-cleaning --no-sounds --model-idle-minutes 0 @WorkerAudio --log-dir (Join-Path $Case "worker-jsonl") *> (Join-Path $Case "worker.txt"); $LASTEXITCODE | Out-File (Join-Path $Case "worker.exit")
+            if ($Preset -like "qwen3-asr-*") {
+                $Case = Join-Path $Run "context-$Preset-$Quant"
+                New-Item -ItemType Directory -Force $Case | Out-Null
+                $Options += @("--qwen-language", "en", "--qwen-max-new-tokens", "4096")
+                & $Helper @Options --warmup --audio (Join-Path $Fixtures "short.wav") --audio (Join-Path $Fixtures "repeated-speech-270s.wav") --audio (Join-Path $Fixtures "short.wav") *> (Join-Path $Case "sequence.txt"); $LASTEXITCODE | Out-File (Join-Path $Case "sequence.exit")
+                & $Bin --verbose start @Options --no-cleaning --no-sounds --model-idle-minutes 1 --simulate-ptt-repeat 2 --simulate-ptt-idle-seconds 63 --simulate-ptt-audio (Join-Path $Fixtures "short.wav") --log-dir (Join-Path $Case "reload-jsonl") *> (Join-Path $Case "reload.txt"); $LASTEXITCODE | Out-File (Join-Path $Case "reload.exit")
+            }
         }
     }
     $env:PATH = $OriginalPath
 }
 ~~~
 
-Run the [Rust validation loop](quality.md#rust-validation-loop) in the Windows checkout too, including the cleaner regression matrices and resampler tests. The DLL path is restored after each backend. Fixture rates and test interpretation match macOS. Keep each extracted directory fresh on reruns so stale DLLs cannot mask bundle omissions.
+Run the [Rust validation loop](quality.md#rust-validation-loop) in the Windows checkout too, including the cleaner regression tests.
 
 ### Windows installation lifecycle
 
@@ -157,8 +159,8 @@ Keep the isolated `CARGO_HOME` short too: Cargo nests Git checkouts and submodul
 
 - Install from Git and from a populated local checkout with `cargo install --locked`, using the backend's toolchain and features. Unset `CRISPASR_LIB_DIR` and `CRISPASR_SRC_DIR` for the bundled case. Record the source revision, Cargo installation metadata, commands, and exit statuses. Cargo installs executables only; retain required external BLAS/CUDA runtimes on the test process's PATH, or validate their packaging through the bundle route separately.
 - Move each install prefix to a path containing spaces. From outside the disposable checkout, with test processes stopped, temporarily rename its original source checkout, Cargo home, and build directories, restoring them afterward. Remove those build/bundle directories and explicit CrispASR library overrides from the test environment while retaining approved system/toolkit runtime paths. Inspect direct and transitive PE dependencies: bundled inference must not import CrispASR/ggml DLLs or resolve dependencies from hidden build paths.
-- Invoke the relocated executable by its full path. Check that `--version` agrees with the tested checkout's `Cargo.toml`, run hosted fetching, and run the [pinned WAV simulation](quality.md#ptt-worker-simulation) and [cleaned worker parity](quality.md#cleaned-worker-parity). Confirm that rejected nonspeech leaves history unchanged. Record device diagnostics and JSONL `inference.session_device`. Corroborate GPU execution with native diagnostics or per-process GPU engine activity. A CPU-only build must reject an explicit GPU request.
-- Exercise cold hosted Q8_0 acquisition without conversion tools, preserving required runtime DLL paths. For cold Q6_K preparation, install the quantizer. Then make the endpoint unavailable and remove the tools from beside Parakit and from the process `PATH` to confirm cached Q6_K and `--from-source` artifacts still work.
+- Invoke the relocated executable by its full path. Check `--version` against `Cargo.toml`, then run the [pinned WAV simulation](quality.md#ptt-worker-simulation) and [cleaned worker parity](quality.md#cleaned-worker-parity). Check nonspeech rejection and record device diagnostics using the [matrix criteria](#shared-test-matrix).
+- Exercise cold hosted Q8_0 acquisition without conversion tools while preserving the runtime DLL paths. Run the [Q6_K acquisition and cache checks](#qwen-options-long-input-and-reload) and verify that cached `--from-source` artifacts also work offline without conversion tools.
 - Compare the isolated model directory before and after the Rust suite and acquisition checks. The Rust suite and failed preparation must preserve existing cached artifacts; test fixtures must stay in their private directories. Successful acquisition must leave no partial-download or quantization staging files. Read back the installed executable's `cache list`; an empty or unknown mock GGUF entry is not a prepared model.
 - Reinstall into the relocated Cargo root, confirm replacement by invoking the resulting executable, then uninstall and verify that Cargo's installation list and executable paths are clear. For [bundle installation](../../scripts/windows/README.md#install-an-existing-bundle), pass `-InstallDir` and `-NoUserPath` to `install.ps1` with the test prefix; check manifest files, removal of stale backend DLLs on upgrade, and preservation of the previous test installation after a failed replacement.
 
@@ -172,9 +174,9 @@ Also record default auto/512, forced German on `fleurs-de_de-0.wav`, and forced 
 
 Run the [ordered-audio checks](quality.md#ordered-audio) on native hosts. Evaluate ordinary reload parity and [prior-dictation context](../models/qwen3-asr.md#prior-dictation-context) separately.
 
-For every preset and precision, also check representative longer speech, silence, repeats, and idle offload/reload through the helper and worker. Use the 29/30/31-second boundary fixtures for both Qwen sizes. Save exit statuses alongside output for each additional command, as in the matrix. A worker no-speech error is expected for silence; it must not become a successful transcript or insertion. Repeat completed Q6 acquisition with network access disabled and the F16/quantizer unavailable to confirm cached startup needs neither. On Windows, separately record the first-generation result with the external quantizer available.
+For every preset and precision, also check representative longer speech, silence, repeats, and idle offload/reload through the helper and worker. Use the 29/30/31-second boundary fixtures for both Qwen sizes. A worker no-speech error on silence must leave history and insertion unchanged.
 
-Follow the [memory measurement procedure](memory.md#measuring-memory) on each native backend; Linux calibration does not establish Metal or Windows allocation behavior.
+For Q6_K, record first-time preparation with the quantizer available. Then repeat fetching and startup with the network disabled, F16 unavailable, and the helper removed from beside Parakit and from the process `PATH`.
 
 Use `silence.wav` and `noise-only.wav` as synthetic controls for unwanted insertion and history changes. For `quiet-rms26-complete.wav`, `quiet-rms26-complete-lowgain.wav`, `human-speech-noise-tail.wav`, and `quiet-loud-quiet.wav`, use the fixture README to check expected opening and closing phrases and tail behavior. Listen when the transcripts disagree.
 

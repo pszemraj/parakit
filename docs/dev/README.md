@@ -2,13 +2,13 @@
 
 ## Model Artifacts
 
-Upload GGUFs at the repository root under their [preset artifact names](../running.md#model-presets). Keep F16 source GGUFs, including `parakeet-tdt-0.6b-v3-F16.gguf`, for future re-quantization. Validate artifacts against the original runtimes. [Model comparisons](quality.md#recommended-ab-procedure)
+Upload GGUFs at the model repository root under their [preset artifact names](../running.md#model-presets). Keep F16 source GGUFs, including `parakeet-tdt-0.6b-v3-F16.gguf`, for future re-quantization. Follow the [model comparison procedure](quality.md#recommended-ab-procedure) before publishing.
 
 The Parakeet converter, loader, and `crispasr-quantize` path are built around F16/F32 tensors. Treat BF16 as future work until it has explicit support and validation.
 
 ## Source Rebuild
 
-Install the [optional quantizer](../build.md#install-the-q6_k-quantizer) to prepare Q6_K or rebuild from source. A source rebuild also searches `PATH` for `python3` or `python`, the converter for the selected model, and `download_asr_checkpoint.py` when downloading Qwen or Moondream checkpoints. Parakit passes the scripts to Python, so they need only be readable.
+Install the [quantizer](../build.md#install-the-q6_k-quantizer). A source rebuild also searches `PATH` for `python3` or `python`, the converter for the selected model, and `download_asr_checkpoint.py` when downloading Qwen or Moondream checkpoints. Parakit passes the scripts to Python, so they need only be readable.
 
 Copy the Python scripts into a directory on `PATH`.
 
@@ -62,7 +62,7 @@ parakit fetch --from-source --model-preset qwen3-asr-1.7b \
 
 Supply the original weights, tokenizer, and configuration files. `--checkpoint-dir` requires `--from-source` with a Qwen or Moondream preset and leaves the supplied directory intact.
 
-A completed Q8_0 cache hit bypasses the Python dependency check and network access. `--keep-f16` preserves an F16 intermediate if one already exists. If only F16 is cached, Parakit quantizes it directly. Use `--force` to repeat conversion and quantization from the supplied snapshot or the pinned source revision. Each pinned Qwen or Moondream source revision gets its own checkpoint directory. The rebuilt Q8_0 occupies the hosted preset's cache path and is selected by `parakit start --model-preset NAME`. [Q6_K preparation](../running.md#model-presets)
+A completed Q8_0 cache hit bypasses the Python dependency check and network access. If only F16 is cached, Parakit quantizes it directly. Use `--force` to repeat conversion and quantization from the supplied snapshot or the pinned source revision. The rebuilt Q8_0 occupies the [hosted preset's cache path](../running.md#model-cache).
 
 Redux conversion reconstructs its packed ternary weights into F16 before Q8_0 quantization. See the [Redux limitations](../running.md#model-presets) and [conversion acceptance checks](quality.md#checkpoint-conversion-acceptance).
 

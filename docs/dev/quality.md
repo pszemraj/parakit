@@ -106,7 +106,7 @@ CUDA_VISIBLE_DEVICES=0 GGML_VK_VISIBLE_DEVICES= \
 
 For Vulkan, replace the CUDA environment prefix on both commands with `env -u GGML_VK_VISIBLE_DEVICES CUDA_VISIBLE_DEVICES=` or pin a Vulkan device explicitly. Apply these commands to the matrix and acceptance cases in [native model validation](model-validation.md). The worker's two idle waits take at least 126 seconds per model/backend pair.
 
-Retain commands, device diagnostics, raw transcripts, exit statuses, timings, and per-process memory samples under the ignored `target/tmp/` tree. Follow the [reload measurement checklist](model-validation.md#qwen-options-long-input-and-reload) and [memory accounting guidance](memory.md#measuring-memory).
+Keep raw transcripts and timings with the other [matrix evidence](model-validation.md#shared-test-matrix) under `target/tmp/`.
 
 ## Rust Source Coverage
 
@@ -287,15 +287,13 @@ Record failures, cold/warm latency, and host/GPU memory. Keep downloaded referen
 
 ### Parakeet CPU Comparison
 
-Use the [WAV quality target](#wav-quality-target) with `--device cpu --repeat 3` and each `--model-preset` on the same recordings. Keep the build profile, native libraries, thread counts, and BLAS settings fixed. Record loading separately from inference, and distinguish the first inference from repeated calls on one loaded engine.
-
-Measure peak process RSS across loading and inference; see [memory measurement](memory.md#measuring-memory). Check raw-text fidelity alongside timing, especially omissions, negations, numbers, and names. Keep the per-run results under ignored `target/tmp/`.
+Use the [WAV quality target](#wav-quality-target) with `--device cpu --repeat 3` and each `--model-preset` on the same recordings. Keep the build profile, native libraries, thread counts, and BLAS settings fixed. Record loading separately from inference, and distinguish the first inference from repeated calls on one loaded engine. Keep each run's timings, [raw-text comparison](#recommended-ab-procedure), and [peak process RSS](memory.md#measuring-memory) under `target/tmp/`.
 
 ### Checkpoint Conversion Acceptance
 
 Use the [source-rebuild commands](README.md#source-rebuild) with an isolated model cache and `--keep-f16 --force` to exercise original checkpoint download, F16 conversion, and Q8_0 quantization for both Qwen sizes and both Moondream models. Also run one rebuild from a local original snapshot with `--checkpoint-dir`; verify that the supplied snapshot remains after success and failure. Existing Parakeet v3 `.nemo` rebuilding must continue to work.
 
-For each rebuilt model, open the retained F16 and resulting Q8_0 artifacts through `transcribe-file` and the actual daemon worker. Compare both against the original implementation on the same audio using the quality procedure above. A successful converter or quantizer exit alone is insufficient: check consequential omissions, negations, numbers/entities, silence, and chunk-boundary speech. Treat any existing runtime quality limitation as unresolved until these comparisons establish otherwise.
+For each rebuilt model, open the retained F16 and resulting Q8_0 artifacts through `transcribe-file` and the actual daemon worker. Follow the [reference comparison procedure](#recommended-ab-procedure) on the same audio, including silence and chunk-boundary speech. Keep known runtime quality limitations open until these comparisons establish a change.
 
 Check the [source-rebuild cache and retention behavior](README.md#source-rebuild) with the converter/network unavailable, `--force`, and injected conversion/quantization failures. Failed rebuilds must preserve the completed cached model. Confirm named-preset startup selects the completed artifact. Keep generated models and reports in ignored test directories.
 
