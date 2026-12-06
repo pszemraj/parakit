@@ -450,12 +450,22 @@ fn run_daemon(
 
     // Keep control available during model download and loading, including stop.
     ipc_state.set_phase("preparing model");
+    let opened = open_cli_engine(start, &config, verbose, cli.quiet, &log, Some(&ipc_state));
+    if ipc_state.shutdown_accepted() {
+        // An IPC thread owns teardown. Release the engine before its lifetime
+        // guard, then let IPC send its reply and end the process.
+        drop(opened);
+        drop(worker_lifetime);
+        loop {
+            std::thread::park();
+        }
+    }
     let OpenedEngine {
         model_path,
         engine,
         device_summary,
         recipe,
-    } = open_cli_engine(start, &config, verbose, cli.quiet, &log, Some(&ipc_state))?;
+    } = opened?;
     let model_dtype = model_dtype_label(&model_path);
     let context_shortcut_enabled = engine.qwen_options().is_some()
         && config
@@ -819,6 +829,7 @@ fn open_cli_engine(
     log: &Logger,
     ipc_state: Option<&daemon::ipc::SharedState>,
 ) -> Result<OpenedEngine> {
+    let cancelled = || ipc_state.is_some_and(|state| state.shutdown.requested());
     let engine_config = resolve_engine_config(
         start,
         config,
@@ -833,6 +844,7 @@ fn open_cli_engine(
                         .map(daemon::ipc::SharedState::begin_quantization)
                         .transpose()
                 },
+                ipc_state.map(|_| &cancelled as &dyn Fn() -> bool),
             )
         },
         log,

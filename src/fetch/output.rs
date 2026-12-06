@@ -4,9 +4,11 @@ use super::{toml_path_literal, FetchOptions, FetchSource};
 use crate::model::{ModelPreset, ModelQuantization};
 use crate::output::ProgressStage;
 use anyhow::{bail, Context, Result};
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::thread;
+use std::time::Duration;
 
 impl FetchOptions {
     // Status writes are best-effort: a closed launching terminal must not
@@ -95,7 +97,7 @@ impl FetchOptions {
     /// # Errors
     /// Reports process startup failures or a failed tool with a concise reason.
     pub(super) fn run_command(&self, command: &mut Command, label: &str) -> Result<()> {
-        self.run_command_with_fallback(command, std::iter::empty(), label)
+        self.run_command_with_fallback(command, std::iter::empty(), label, None)
     }
 
     /// Run a conversion tool, using the fallback only if process creation fails.
@@ -104,6 +106,7 @@ impl FetchOptions {
     /// * `command` - Preferred converter or quantizer command.
     /// * `fallbacks` - Other commands to try when an earlier one cannot start.
     /// * `label` - Short description shown while the command runs.
+    /// * `cancelled` - Optional stop signal for a daemon-owned quantizer.
     ///
     /// # Returns
     /// Success when the launched tool exits successfully.
@@ -115,6 +118,7 @@ impl FetchOptions {
         command: &mut Command,
         mut fallbacks: impl Iterator<Item = Command>,
         label: &str,
+        cancelled: Option<&dyn Fn() -> bool>,
     ) -> Result<()> {
         let verbose = self.verbose && !self.quiet;
         let _progress = if verbose {
@@ -128,34 +132,54 @@ impl FetchOptions {
         };
         let spawn = |command: &mut Command| {
             if !verbose {
+                let stdout = if cancelled.is_some() {
+                    Stdio::null()
+                } else {
+                    Stdio::piped()
+                };
                 command
                     .stdin(Stdio::null())
-                    .stdout(Stdio::piped())
+                    .stdout(stdout)
                     .stderr(Stdio::piped());
             }
             command.spawn()
         };
+        let check_stop = || {
+            anyhow::ensure!(
+                !cancelled.is_some_and(|stop| stop()),
+                "model quantization cancelled by daemon stop"
+            );
+            Ok(())
+        };
+        check_stop()?;
         let mut launched = spawn(command);
         while launched.is_err() {
             let Some(mut fallback) = fallbacks.next() else {
                 break;
             };
+            check_stop()?;
             launched = spawn(&mut fallback);
         }
         let mut child = launched.with_context(|| format!("{label}: could not start tool"))?;
         let wait_context = || format!("{label}: could not wait for tool");
+        let (status, stderr) = if let Some(cancelled) = cancelled {
+            wait_for_quantizer(child, cancelled)?
+        } else if verbose {
+            (child.wait().with_context(wait_context)?, Vec::new())
+        } else {
+            let output = child.wait_with_output().with_context(wait_context)?;
+            (output.status, output.stderr)
+        };
         if verbose {
-            let status = child.wait().with_context(wait_context)?;
             if !status.success() {
                 bail!("{label} failed with status {status}");
             }
             return Ok(());
         }
-        let output = child.wait_with_output().with_context(wait_context)?;
-        if output.status.success() {
+        if status.success() {
             return Ok(());
         }
-        let diagnostics = String::from_utf8_lossy(&output.stderr);
+        let diagnostics = String::from_utf8_lossy(&stderr);
         let reason = failure_summary(&diagnostics);
         bail!(
             "{label} failed{}{}. Rerun with --verbose for details",
@@ -163,6 +187,50 @@ impl FetchOptions {
             reason
         );
     }
+}
+
+fn wait_for_quantizer(
+    mut child: Child,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(ExitStatus, Vec<u8>)> {
+    let result = (|| {
+        // Drain diagnostics while the child runs so a full pipe cannot stall it.
+        let stderr = child
+            .stderr
+            .take()
+            .map(|mut pipe| {
+                thread::Builder::new()
+                    .name("quantizer-stderr".into())
+                    .spawn(move || {
+                        let mut bytes = Vec::new();
+                        pipe.read_to_end(&mut bytes).map(|_| bytes)
+                    })
+            })
+            .transpose()
+            .context("start quantizer diagnostics reader")?;
+        loop {
+            anyhow::ensure!(!cancelled(), "model quantization cancelled by daemon stop");
+            if let Some(status) = child.try_wait().context("wait for model quantizer")? {
+                if stderr.as_ref().is_none_or(|reader| reader.is_finished()) {
+                    let bytes = match stderr {
+                        Some(reader) => reader
+                            .join()
+                            .expect("quantizer diagnostics reader panicked")?,
+                        None => Vec::new(),
+                    };
+                    return Ok((status, bytes));
+                }
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    })();
+    if result.is_err() {
+        // Reap the writer before the caller cleans its staging file. A
+        // converter that just exited may already have been reaped by try_wait.
+        let _ = child.kill();
+        child.wait().context("reap stopped model quantizer")?;
+    }
+    result
 }
 
 fn failure_summary(stderr: &str) -> String {

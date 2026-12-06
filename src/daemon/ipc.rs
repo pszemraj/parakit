@@ -455,6 +455,16 @@ impl SharedState {
         Ok(StartupQuantization(&self.process))
     }
 
+    /// Check whether an IPC thread owns process teardown during startup.
+    ///
+    /// # Returns
+    ///
+    /// True after accepting a stop or restart request.
+    #[cfg(any(unix, target_os = "windows"))]
+    pub(crate) fn shutdown_accepted(&self) -> bool {
+        self.process.lock().shutdown_accepted()
+    }
+
     /// Publish session residency without changing history or daemon phase.
     pub(crate) fn set_model_status(&self, status: super::model_lifecycle::ModelStatus) {
         self.inner.lock().model_status = Some(status);

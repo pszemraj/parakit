@@ -69,6 +69,15 @@ impl ProcessControl {
         self.quantizing = false;
     }
 
+    /// Return whether an IPC thread has accepted ownership of process teardown.
+    ///
+    /// # Returns
+    ///
+    /// True after accepting a stop or restart request.
+    pub(super) fn shutdown_accepted(&self) -> bool {
+        self.pending.is_some()
+    }
+
     /// Accept one shutdown request and indicate whether to exit after replying.
     ///
     /// # Returns

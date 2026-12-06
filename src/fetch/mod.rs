@@ -128,7 +128,14 @@ pub fn ensure_preset_model_with_verbosity(
     quiet: bool,
     verbose: bool,
 ) -> Result<PathBuf> {
-    ensure_preset_model_with_quantization_guard(preset, quantization, quiet, verbose, || Ok(()))
+    ensure_preset_model_with_quantization_guard(
+        preset,
+        quantization,
+        quiet,
+        verbose,
+        || Ok(()),
+        None,
+    )
 }
 
 /// Acquire a model, holding a caller-provided guard while quantizing locally.
@@ -141,6 +148,7 @@ pub fn ensure_preset_model_with_verbosity(
 /// * `verbose` - Print cache-hit diagnostics when an existing model is used.
 /// * `begin_quantization` - Produce the guard before running the quantizer.
 ///   It is dropped after the quantized file is published or preparation fails.
+/// * `cancelled` - Optional stop signal that terminates an in-flight quantizer.
 ///
 /// # Returns
 ///
@@ -155,6 +163,7 @@ pub fn ensure_preset_model_with_quantization_guard<G>(
     quiet: bool,
     verbose: bool,
     begin_quantization: impl FnOnce() -> Result<G>,
+    cancelled: Option<&dyn Fn() -> bool>,
 ) -> Result<PathBuf> {
     acquire(
         &FetchOptions {
@@ -167,6 +176,7 @@ pub fn ensure_preset_model_with_quantization_guard<G>(
             },
         },
         begin_quantization,
+        cancelled,
     )
 }
 
@@ -185,7 +195,7 @@ pub fn ensure_preset_model_with_quantization_guard<G>(
 /// Returns an error if the model cannot be looked up, downloaded, verified,
 /// converted, quantized, or written into the platform cache directory.
 pub fn run(options: FetchOptions) -> Result<PathBuf> {
-    let path = acquire(&options, || Ok(()))?;
+    let path = acquire(&options, || Ok(()), None)?;
     options.ready(&path);
     Ok(path)
 }
@@ -193,6 +203,7 @@ pub fn run(options: FetchOptions) -> Result<PathBuf> {
 fn acquire<G>(
     options: &FetchOptions,
     begin_quantization: impl FnOnce() -> Result<G>,
+    cancelled: Option<&dyn Fn() -> bool>,
 ) -> Result<PathBuf> {
     let endpoint = net::resolve_endpoint();
     let token = net::resolve_token();
@@ -218,6 +229,7 @@ fn acquire<G>(
             *preset,
             &models_dir()?,
             begin_quantization,
+            cancelled,
         ),
         FetchSource::PresetSource {
             preset,
@@ -359,6 +371,7 @@ fn run_preset_q6<G>(
     preset: ModelPreset,
     models_dir: &Path,
     begin_quantization: impl FnOnce() -> Result<G>,
+    cancelled: Option<&dyn Fn() -> bool>,
 ) -> Result<PathBuf> {
     let q6 = preset_q6_cache_path(models_dir, preset);
     let dir = q6.parent().expect("preset cache parent");
@@ -394,7 +407,7 @@ fn run_preset_q6<G>(
         &temporary_f16
     };
     let _quantization = begin_quantization()?;
-    quantize_gguf(source, &q6, &quantizers, "q6_k", options)?;
+    quantize_gguf(source, &q6, &quantizers, "q6_k", options, cancelled)?;
     if source == &temporary_f16 {
         remove_if_exists(&temporary_f16)?;
     }
@@ -704,7 +717,7 @@ fn convert_f16(
 }
 
 fn ensure_q8(f16: &Path, q8: &Path, quantizers: &[PathBuf], options: &FetchOptions) -> Result<()> {
-    quantize_gguf(f16, q8, quantizers, "q8_0", options)
+    quantize_gguf(f16, q8, quantizers, "q8_0", options, None)
 }
 
 fn quantize_gguf(
@@ -713,6 +726,7 @@ fn quantize_gguf(
     quantizers: &[PathBuf],
     quant: &str,
     options: &FetchOptions,
+    cancelled: Option<&dyn Fn() -> bool>,
 ) -> Result<()> {
     let staging = dest.with_extension("gguf.quantizing");
     remove_if_exists(&staging)?;
@@ -731,6 +745,7 @@ fn quantize_gguf(
         &mut primary,
         commands,
         &format!("preparing {} model", quant.to_ascii_uppercase()),
+        cancelled,
     ) {
         let _ = remove_if_exists(&staging);
         return Err(err);
@@ -818,9 +833,8 @@ fn quantizer_is_executable(path: &Path) -> bool {
             return false;
         };
         // SAFETY: path is a live NUL-terminated string and the remaining arguments are constants.
-        let access = unsafe {
-            libc::faccessat(libc::AT_FDCWD, path.as_ptr(), libc::X_OK, libc::AT_EACCESS)
-        };
+        let access =
+            unsafe { libc::faccessat(libc::AT_FDCWD, path.as_ptr(), libc::X_OK, libc::AT_EACCESS) };
         access == 0
     }
     #[cfg(not(unix))]

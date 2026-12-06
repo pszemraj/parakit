@@ -190,7 +190,7 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
             std::fs::write(&q6, b"old Q6").unwrap();
         }
         assert_eq!(
-            run_preset_q6(&options, &endpoint, None, preset, &dir, || Ok(())).unwrap(),
+            run_preset_q6(&options, &endpoint, None, preset, &dir, || Ok(()), None).unwrap(),
             q6
         );
         if let Some(server) = server {
@@ -228,6 +228,7 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
                 preset,
                 &dir,
                 || -> Result<()> { panic!("cached Q6_K should not start quantization") },
+                None,
             )
             .unwrap(),
             q6
@@ -296,6 +297,7 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
                 preset,
                 &dir,
                 || -> Result<()> { panic!("cached Q6_K should not start quantization") },
+                None,
             )
             .unwrap(),
             q6
@@ -374,7 +376,6 @@ fn main() {
 fn failed_q6_quantization_preserves_completed_model_and_cleans_staging() {
     let dir = crate::test_support::fixture_root("parakit-fetch-tests", "q6-failure");
     let quantizer = dir.join("quantizer");
-    crate::test_support::write_script_fixture(&quantizer, "#!/bin/sh\n[ \"$3\" = q6_k ] && [ \"$CRISPASR_QWEN3ASR_QUANT_AUDIO\" = 0 ] || exit 2\nprintf partial > \"$2\"\nexit 1\n");
     let f16 = dir.join("f16.gguf");
     let q6 = dir.join("q6.gguf");
     std::fs::write(&f16, b"source").unwrap();
@@ -385,13 +386,34 @@ fn failed_q6_quantization_preserves_completed_model_and_cleans_staging() {
         verbose: false,
         source: FetchSource::PresetQ6(ModelPreset::Qwen3Asr06b),
     };
-    let error = quantize_gguf(&f16, &q6, &[quantizer], "q6_k", &options).unwrap_err();
-    assert!(
-        format!("{error:#}").contains("preparing Q6_K model failed"),
-        "{error:#}"
-    );
-    assert_eq!(std::fs::read(&q6).unwrap(), b"completed");
-    assert!(!q6.with_extension("gguf.quantizing").exists());
+    let staging = q6.with_extension("gguf.quantizing");
+    for cancel in [false, true] {
+        let last_command = if cancel { "exec sleep 10" } else { "exit 1" };
+        crate::test_support::write_script_fixture(
+            &quantizer,
+            &format!(
+                "#!/bin/sh\n[ \"$3\" = q6_k ] && [ \"$CRISPASR_QWEN3ASR_QUANT_AUDIO\" = 0 ] || exit 2\nprintf partial > \"$2\"\n{last_command}\n"
+            ),
+        );
+        let cancelled = || cancel && staging.is_file();
+        let error = quantize_gguf(
+            &f16,
+            &q6,
+            std::slice::from_ref(&quantizer),
+            "q6_k",
+            &options,
+            cancel.then_some(&cancelled as &dyn Fn() -> bool),
+        )
+        .unwrap_err();
+        let expected = if cancel {
+            "model quantization cancelled by daemon stop"
+        } else {
+            "preparing Q6_K model failed"
+        };
+        assert!(format!("{error:#}").contains(expected), "{error:#}");
+        assert_eq!(std::fs::read(&q6).unwrap(), b"completed");
+        assert!(!staging.exists());
+    }
 }
 
 #[test]
@@ -431,12 +453,12 @@ fn quantizer_falls_back_only_after_failed_spawn() {
             source: FetchSource::PresetQ6(ModelPreset::ParakeetV3),
         };
         let quantizers = [broken.clone(), broken.clone(), fallback.clone()];
-        quantize_gguf(&f16, &q6, &quantizers, "q6_k", &options).unwrap();
+        quantize_gguf(&f16, &q6, &quantizers, "q6_k", &options, None).unwrap();
         assert_eq!(std::fs::read(&q6).unwrap(), b"unquantized model");
 
         std::fs::write(&q6, b"existing model").unwrap();
         let quantizers = [fails.clone(), fallback.clone()];
-        assert!(quantize_gguf(&f16, &q6, &quantizers, "q6_k", &options).is_err());
+        assert!(quantize_gguf(&f16, &q6, &quantizers, "q6_k", &options, None).is_err());
         assert_eq!(std::fs::read(&q6).unwrap(), b"existing model");
     }
 }
