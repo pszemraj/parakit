@@ -1,8 +1,9 @@
 //! Cargo install target for the pinned CrispASR command-line quantizer.
 
-#![no_main]
+#![cfg_attr(not(test), no_main)]
 
 // Use the native C++ entry point and the platform's argument handling.
+#[cfg(not(test))]
 #[link(
     name = "parakit_quantizer",
     kind = "static",
