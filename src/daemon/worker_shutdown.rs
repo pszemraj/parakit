@@ -234,7 +234,8 @@ mod tests {
                 drop(session);
                 drop(lifetime);
             });
-            crate::app::finish_hotkey_loop(Err(super::super::hotkey::HotkeyLoopFailed), &state);
+            let error = super::super::hotkey::HotkeyLoopFailed(anyhow::anyhow!("hotkey failed"));
+            crate::app::finish_hotkey_loop(Err(error), &state, false);
             panic!("fatal hotkey failure returned without exiting");
         }
 

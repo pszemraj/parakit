@@ -23,6 +23,58 @@ fn fresh_parakit(root: &Path) -> Command {
     command
 }
 
+#[cfg(unix)]
+#[test]
+fn replacement_attempts_a_desktop_notification_only_after_preflight_passes() {
+    use std::io::Read;
+
+    let root = common::fixture_root_with_files("first-run", "restart-notification", &["blocked"])
+        .canonicalize()
+        .unwrap();
+    let config = root.join("config.toml");
+    for (replacement, valid) in [(false, true), (true, false), (true, true)] {
+        std::fs::write(&config, if valid { "" } else { "[daemon" }).unwrap();
+        let (mut reply, writer) = std::io::pipe().unwrap();
+        let mut cmd = fresh_parakit(&root);
+        cmd.arg("start")
+            .env("PARAKIT_CONFIG_PATH", &config)
+            .env("XDG_SESSION_TYPE", "x11")
+            .env("DISPLAY", ":99")
+            // A regular file in the lock path fails startup after the checks.
+            .env("XDG_RUNTIME_DIR", root.join("blocked"))
+            .env("XDG_CACHE_HOME", root.join("blocked"))
+            // Make delivery fail without contacting the user's desktop on Linux or macOS.
+            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null")
+            .env("PATH", &root)
+            .env_remove("PARAKIT_RESTART_WAIT_FOR_LOCK");
+        if replacement {
+            cmd.env("PARAKIT_RESTART_WAIT_FOR_LOCK", "preflight");
+        }
+        let output = cmd.stdin(writer).output().unwrap();
+        drop(cmd); // Close the parent's copy of the preflight writer.
+        let mut response = String::new();
+        reply.read_to_string(&mut response).unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        if valid {
+            assert!(stderr.contains("create daemon lock dir"), "{stderr}");
+        } else {
+            assert!(
+                response.contains("failed to parse config file"),
+                "{response}"
+            );
+        }
+        if replacement && valid {
+            assert_eq!(response.trim(), r#""Ready""#);
+        }
+        assert_eq!(
+            stderr.contains("desktop notification failed:"),
+            replacement && valid,
+            "{stderr}"
+        );
+    }
+}
+
 #[test]
 fn cached_fetch_confirms_success_and_prints_an_exact_start_command_offline() {
     let root = common::fixture_root_with_files(

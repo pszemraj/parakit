@@ -98,7 +98,7 @@ Use `parakit --verbose status` to inspect the running process, uptime, dictation
 
 `parakit restart` launches a replacement with the original arguments, working directory, and environment. The new process checks the configuration against those arguments and checks local model prerequisites before the original daemon shuts down. A failed check reports the error in the restart terminal and leaves the original daemon running. Once the checks pass, restart prints the replacement PID unless run with `--quiet`.
 
-The replacement uses the configuration it checked and starts a fresh in-memory history. Model downloads, model loading, and desktop initialization can continue after restart returns. Check `parakit --verbose status` for the new PID and readiness.
+The replacement uses the configuration it checked and starts a fresh in-memory history. Model downloads, model loading, and desktop initialization can continue after restart returns. If startup fails at this point, the replacement writes the error to its inherited stderr and attempts to show a desktop notification before exiting. Check `parakit --verbose status` for the new PID and readiness.
 
 The replacement inherits stdout and stderr and runs in a separate process group. Use `parakit stop` to end it. If restart reports active Q6_K quantization, let preparation finish and retry.
 

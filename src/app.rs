@@ -84,6 +84,14 @@ pub(crate) fn run(launch: LaunchMode) -> Result<()> {
     // `daemon.verbose = true` also takes effect.
     configure_native_logging(cli.verbose);
 
+    let launch_daemon = |start: &StartCli| {
+        let result = run_daemon(&cli, start, restarting, checked_config);
+        if restarting {
+            result.inspect_err(Notifier::replacement_failed)
+        } else {
+            result
+        }
+    };
     // Dispatch helper commands without loading config first. This lets users
     // control the daemon or repair a broken config file. Doctor and rules
     // load config themselves for the same effective values as the daemon.
@@ -137,8 +145,8 @@ pub(crate) fn run(launch: LaunchMode) -> Result<()> {
             cli.quiet,
             cli.verbose,
         ),
-        Some(Commands::Start(start)) => run_daemon(&cli, start, restarting, checked_config),
-        None => run_daemon(&cli, &StartCli::default(), restarting, checked_config),
+        Some(Commands::Start(start)) => launch_daemon(start),
+        None => launch_daemon(&StartCli::default()),
     }
 }
 
@@ -592,6 +600,9 @@ fn run_daemon(
         Ok(coordinator) => coordinator,
         Err(err) => {
             log.error(&format!("{err:#}"));
+            if restarting {
+                Notifier::replacement_failed(&err);
+            }
             ipc_state.shutdown.exit_after_worker(&ipc_state.activity, 1);
         }
     };
@@ -612,7 +623,7 @@ fn run_daemon(
         context_shortcut_enabled,
         Arc::clone(&log),
     );
-    finish_hotkey_loop(hotkey_result, &ipc_state);
+    finish_hotkey_loop(hotkey_result, &ipc_state, restarting);
 
     #[cfg(target_os = "linux")]
     if let Some(client) = &focus_source.client {
@@ -640,11 +651,16 @@ fn ensure_existing_daemon_responsive(responsive: bool) -> Result<()> {
 ///
 /// * `result` - Outcome of the blocking hotkey loop.
 /// * `state` - Shared daemon state used to coordinate worker shutdown.
+/// * `restarting` - Whether to notify the desktop before the replacement exits.
 pub(crate) fn finish_hotkey_loop(
     result: Result<(), daemon::hotkey::HotkeyLoopFailed>,
     state: &daemon::ipc::SharedState,
+    restarting: bool,
 ) {
-    if result.is_err() {
+    if let Err(error) = result {
+        if restarting {
+            Notifier::replacement_failed(&error.0);
+        }
         state.shutdown.exit_after_worker(&state.activity, 2);
     }
 }
