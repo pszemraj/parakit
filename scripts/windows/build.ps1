@@ -365,15 +365,16 @@ function Invoke-GitSubmoduleUpdate {
 Assert-NativeWindows
 
 $repo = (Resolve-Path (Join-Path $scriptDir "..\..")).Path
-Set-Location $repo
 if (-not $NoInstall) {
     if ([string]::IsNullOrWhiteSpace($InstallDir)) {
         $InstallDir = Get-DefaultInstallDir
     }
+    $InstallDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir)
     if ($QuantizerOnly) {
-        Assert-ExistingParakitInstall (Get-FullPath $InstallDir)
+        Assert-ExistingParakitInstall $InstallDir
     }
 }
+Set-Location $repo
 
 Require-Command "cargo" "Install Rust with rustup using the MSVC toolchain."
 Require-Command "rustc" "Install Rust with rustup using the MSVC toolchain."

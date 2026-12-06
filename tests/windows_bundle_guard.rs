@@ -165,14 +165,22 @@ fn cuda_path_bin_is_added_before_nvcc_validation() {
 #[test]
 fn quantizer_only_checks_the_install_before_looking_for_build_tools() {
     let root = common::fixture_root("windows-bundle-guard", "quantizer-missing-install");
+    std::fs::create_dir_all(&root).unwrap();
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let build = repo.join("scripts/windows/build.ps1");
+    let expected = repo.join(&root).join("missing");
     let output = run_powershell(&format!(
-        "$env:Path = ''; & ./scripts/windows/build.ps1 --quantizer-only --install-dir '{}'",
+        "$env:Path = ''; Set-Location -LiteralPath '{}'; try {{ & '{}' --quantizer-only --install-dir '.\\missing' }} catch {{ [Console]::Error.WriteLine($_.Exception.Message); exit 1 }}",
         quote_powershell_path(&root),
+        quote_powershell_path(&build),
     ));
     assert!(!output.status.success());
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(
-        error.contains("No Parakit installation found at"),
+        error.contains(&format!(
+            "No Parakit installation found at {}",
+            expected.display()
+        )),
         "{error}"
     );
     assert!(error.contains("--with-quantizer"), "{error}");
@@ -217,10 +225,13 @@ fn installer_adds_only_the_quantizer_to_an_existing_app() {
     fs::write(&runtime, b"installed runtime").unwrap();
     fs::write(bundle.join("crispasr-quantize.exe"), b"quantizer").unwrap();
 
-    let output = installer_command(&bundle, &install)
-        .arg("-QuantizerOnly")
-        .output()
-        .unwrap();
+    let installer =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/windows/install.ps1");
+    let output = run_powershell(&format!(
+        "Set-Location -LiteralPath '{}'; & '{}' -BundleDir '.\\bundle' -InstallDir '.\\install' -QuantizerOnly -NoUserPath",
+        quote_powershell_path(&root),
+        quote_powershell_path(&installer),
+    ));
     assert!(output.status.success(), "installer failed: {output:?}");
     assert_eq!(fs::read(&app).unwrap(), b"installed app");
     assert_eq!(fs::read(&runtime).unwrap(), b"installed runtime");

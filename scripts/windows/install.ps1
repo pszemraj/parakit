@@ -388,7 +388,7 @@ function Install-Bundle {
 Assert-NativeWindows "This installer"
 
 $bundleFull = (Resolve-Path -LiteralPath $BundleDir).Path
-$installFull = Get-FullPath $InstallDir
+$installFull = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir)
 Assert-InstallDir $installFull
 
 if ($QuantizerOnly) {
