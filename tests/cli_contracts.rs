@@ -7,12 +7,12 @@ use std::process::Command;
 #[allow(dead_code)]
 mod common;
 
-fn parakit() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_parakit"))
+fn isolated_parakit(root: &Path) -> Command {
+    isolated_parakit_from(root, Path::new(env!("CARGO_BIN_EXE_parakit")))
 }
 
-fn isolated_parakit(root: &Path) -> Command {
-    let mut command = parakit();
+fn isolated_parakit_from(root: &Path, exe: &Path) -> Command {
+    let mut command = Command::new(exe);
     command
         .env("XDG_RUNTIME_DIR", root.join("runtime"))
         .env("XDG_CACHE_HOME", root.join("cache"));
@@ -866,9 +866,16 @@ fn replacement_reports_startup_errors_through_preflight() {
     gguf.resize(gguf.len().next_multiple_of(32), 0);
     std::fs::write(root.join("parakeet.gguf"), gguf).unwrap();
 
-    #[cfg(feature = "bundled")]
+    const Q6_CONFIG: &str = "[daemon]\nmodel_preset = 'parakeet-ultra'\nquantize = 'q6_k'\n";
+    let missing_quantizer = format!(
+        "crispasr-quantize{} was not found as an executable beside Parakit or on PATH",
+        std::env::consts::EXE_SUFFIX,
+    );
     const GPU_CONFIG: &str = "[daemon]\ndevice = 'gpu'\n";
+    #[cfg(feature = "bundled")]
+    const NO_GPU: &str = "ggml reports no GPU or iGPU devices";
     let cases: &[(&str, &[&str], &str, &str)] = &[
+        (Q6_CONFIG, &[], "x11", &missing_quantizer),
         ("[daemon", &[], "x11", "failed to parse config file"),
         (
             "[daemon]\n",
@@ -938,22 +945,15 @@ fn replacement_reports_startup_errors_through_preflight() {
             "this build has no IBus support",
         ),
         #[cfg(feature = "bundled")]
-        (
-            GPU_CONFIG,
-            &[],
-            "x11",
-            "ggml reports no GPU or iGPU devices",
-        ),
+        (GPU_CONFIG, &[], "x11", NO_GPU),
     ];
-    for &(config, args, session, expected) in cases {
-        #[cfg(feature = "bundled")]
-        if config == GPU_CONFIG && parakit::gpu::has_gpu_device() {
-            continue;
-        }
-        std::fs::write(root.join("config.toml"), config).unwrap();
-        let (mut reader, writer) = std::io::pipe().unwrap();
-        let output = isolated_parakit(&root)
+    let (exe, path) =
+        common::copy_without_quantizer(&root, Path::new(env!("CARGO_BIN_EXE_parakit")));
+    let command = |session| {
+        let mut command = isolated_parakit_from(&root, &exe);
+        command
             .current_dir(&root)
+            .env("PATH", &path)
             .env("PARAKIT_CONFIG_PATH", "config.toml")
             .env("PARAKIT_MODELS_DIR", "models")
             .env("XDG_SESSION_TYPE", session)
@@ -961,7 +961,17 @@ fn replacement_reports_startup_errors_through_preflight() {
             .env(
                 "IBUS_ADDRESS",
                 format!("unix:path={}", root.join("ibus").display()),
-            )
+            );
+        command
+    };
+    for &(config, args, session, expected) in cases {
+        #[cfg(feature = "bundled")]
+        if config == GPU_CONFIG && parakit::gpu::has_gpu_device() {
+            continue;
+        }
+        std::fs::write(root.join("config.toml"), config).unwrap();
+        let (mut reader, writer) = std::io::pipe().unwrap();
+        let output = command(session)
             .env("PARAKIT_RESTART_WAIT_FOR_LOCK", "preflight")
             .arg("start")
             .args(args)
@@ -975,7 +985,18 @@ fn replacement_reports_startup_errors_through_preflight() {
         let reply: serde_json::Value = serde_json::from_str(&reply).unwrap();
         let failure = reply["Failed"].as_str().unwrap();
         assert!(failure.contains(expected), "{failure}");
+        if [Q6_CONFIG, GPU_CONFIG].contains(&config) {
+            let doctor = command(session).arg("doctor").output().unwrap();
+            assert_eq!(doctor.status.code(), Some(1), "{doctor:?}");
+            let stdout = String::from_utf8_lossy(&doctor.stdout);
+            let failed = stdout
+                .lines()
+                .find(|line| line.starts_with("  model/device FAIL"));
+            assert!(failed.unwrap_or_default().contains(expected), "{stdout}");
+        }
     }
+    assert!(!root.join("models").exists());
     #[cfg(unix)]
     assert!(!isolated_runtime_dir(&root).exists());
+    std::fs::remove_dir_all(root.join("bin")).unwrap();
 }
