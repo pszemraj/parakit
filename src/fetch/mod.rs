@@ -736,13 +736,7 @@ fn run_command(command: &mut Command, label: &str) -> Result<()> {
 }
 
 /// Move a completed download into place.
-///
-/// POSIX `rename` overwrites an existing destination atomically; Windows
-/// `rename` cannot, so the destination is removed first there.
 fn move_into_place(src: &Path, dst: &Path) -> Result<()> {
-    #[cfg(not(unix))]
-    remove_if_exists(dst)?;
-
     std::fs::rename(src, dst).with_context(|| {
         format!(
             "move completed model from {} to {}",

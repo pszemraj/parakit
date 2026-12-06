@@ -502,6 +502,29 @@ fn move_into_place_replaces_existing_file() {
     assert_eq!(std::fs::read(&dst).unwrap(), b"new");
 }
 
+#[cfg(windows)]
+#[test]
+fn failed_windows_model_replacement_preserves_existing_file() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let dir = crate::test_support::fixture_root("parakit-fetch-tests", "locked-staging");
+    let src = dir.join("model.gguf.part");
+    let dst = dir.join("model.gguf");
+    std::fs::write(&src, b"new").unwrap();
+    std::fs::write(&dst, b"old").unwrap();
+    let locked = OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&src)
+        .unwrap();
+
+    assert!(move_into_place(&src, &dst).is_err());
+    drop(locked);
+
+    assert_eq!(std::fs::read(&dst).unwrap(), b"old");
+    assert_eq!(std::fs::read(&src).unwrap(), b"new");
+}
+
 #[test]
 fn partial_path_uses_the_gguf_part_staging_convention() {
     assert_eq!(
