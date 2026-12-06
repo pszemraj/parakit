@@ -51,7 +51,7 @@ The v3 path downloads [NVIDIA's official `.nemo`](https://huggingface.co/nvidia/
 | `parakeet-ultra` | [moondream/parakeet-ultra](https://huggingface.co/moondream/parakeet-ultra) |
 | `parakeet-redux` | [moondream/parakeet-redux](https://huggingface.co/moondream/parakeet-redux) |
 
-Parakit retains downloaded Qwen and Moondream snapshots under `<model cache>/checkpoints/<preset-id>/<source-commit>/`. Each workflow converts to F16 and runs `crispasr-quantize` with `q8_0`. Pass `--keep-f16` to retain the intermediate GGUF beside the final Q8_0. Otherwise Parakit removes it when Q8_0 is ready, including on a cache hit. For v3, pass `--keep-nemo` to retain the original download.
+Parakit retains downloaded Qwen and Moondream snapshots under `<model cache>/checkpoints/<preset-id>/<source-commit>/`. Each workflow converts to F16 and runs `crispasr-quantize` with `q8_0`. Pass `--keep-f16` to retain the intermediate GGUF beside the final Q8_0. For v3, pass `--keep-nemo` to retain the original download. Otherwise `fetch --from-source` removes the intermediates when Q8_0 is ready, including on cache hits. If removal fails, it warns and returns the completed model.
 
 For an existing original Hugging Face snapshot, add `--checkpoint-dir`:
 

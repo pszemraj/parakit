@@ -60,6 +60,55 @@ fn cached_fetch_confirms_success_and_prints_an_exact_start_command_offline() {
     );
     assert!(String::from_utf8_lossy(&rebuilt.stdout)
         .contains("parakit start --model-preset parakeet-ultra --quantize q8_0"));
+    #[cfg(windows)]
+    {
+        use parakit::model::{F16_FILENAME, NEMO_FILENAME};
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let models = root.join("models");
+        let v3_f16 = models.join(F16_FILENAME);
+        common::touch(&v3_f16);
+        for (preset, input) in [
+            (
+                "parakeet-ultra",
+                ultra.with_file_name("parakeet-ultra-f16.gguf"),
+            ),
+            ("parakeet-v3", models.join(NEMO_FILENAME)),
+        ] {
+            common::touch(&input);
+            let held = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1) // FILE_SHARE_READ, without FILE_SHARE_DELETE
+                .open(&input)
+                .unwrap();
+            let fetch = || {
+                fresh_parakit(&root)
+                    .args(["fetch", "--from-source", "--model-preset", preset])
+                    .output()
+                    .unwrap()
+            };
+            let blocked = fetch();
+            assert!(blocked.status.success(), "{blocked:?}");
+            assert!(String::from_utf8_lossy(&blocked.stdout).contains("model ready:"));
+            assert!(
+                String::from_utf8_lossy(&blocked.stderr).contains("temporary input cleanup failed")
+            );
+            assert!(input.is_file());
+            if preset == "parakeet-v3" {
+                assert!(
+                    !v3_f16.exists(),
+                    "the other intermediate can still be removed"
+                );
+            }
+            drop(held);
+            let retry = fetch();
+            assert!(
+                retry.status.success() && retry.stderr.is_empty(),
+                "{retry:?}"
+            );
+            assert!(!input.exists());
+        }
+    }
     let legacy = fresh_parakit(&root)
         .args(["fetch", "--model-preset", "parakeet-v3"])
         .output()

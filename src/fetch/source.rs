@@ -1,8 +1,8 @@
 //! Original Hugging Face checkpoint conversion for the named model presets.
 
 use super::{
-    acquire_artifact_lock, convert_f16, ensure_q8, find_quantizers, preset_cache_path,
-    python_with_imports, remove_if_exists, run_command, tool_path, FetchOptions,
+    acquire_artifact_lock, clean_model_intermediate, convert_f16, ensure_q8, find_quantizers,
+    preset_cache_path, python_with_imports, run_command, tool_path, FetchOptions,
 };
 use crate::model::{ModelPreset, HF_ENDPOINT_ENV, HF_TOKEN_ENV};
 use anyhow::{bail, Context, Result};
@@ -56,7 +56,7 @@ pub(super) fn run(
             q8.display()
         ));
         if !keep_f16 {
-            remove_if_exists(&f16)?;
+            clean_model_intermediate(&f16);
         }
         return Ok(q8);
     }
@@ -113,7 +113,7 @@ pub(super) fn run(
     }
     ensure_q8(&f16, &q8, &quantizers, options)?;
     if !keep_f16 {
-        remove_if_exists(&f16)?;
+        clean_model_intermediate(&f16);
     }
     Ok(q8)
 }

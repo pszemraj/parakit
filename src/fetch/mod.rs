@@ -382,7 +382,7 @@ fn run_preset_q6<G>(
     // A custom Hub fetch may own the published F16 path; keep preparation private.
     let temporary_f16 = artifact_sidecar_path(&f16, ".q6-source");
     if !options.force && q6.is_file() {
-        clean_q6_source(&temporary_f16);
+        clean_model_intermediate(&temporary_f16);
         return Ok(q6);
     }
     let quantizers = find_quantizers()?;
@@ -409,15 +409,15 @@ fn run_preset_q6<G>(
     };
     let _quantization = begin_quantization()?;
     quantize_gguf(source, &q6, &quantizers, "q6_k", options, cancelled)?;
-    clean_q6_source(&temporary_f16);
+    clean_model_intermediate(&temporary_f16);
     Ok(q6)
 }
 
-fn clean_q6_source(temporary_f16: &Path) {
-    if let Err(error) = remove_if_exists(temporary_f16) {
+fn clean_model_intermediate(path: &Path) {
+    if let Err(error) = remove_if_exists(path) {
         let _ = writeln!(
             std::io::stderr(),
-            "parakit: warning: Q6_K model is ready, but temporary input cleanup failed: {error:#}"
+            "parakit: warning: model is ready, but temporary input cleanup failed: {error:#}"
         );
     }
 }
@@ -450,7 +450,7 @@ fn run_official_nemo_with_paths(
             "parakit: using cached model: {}",
             paths.q8.display()
         ));
-        cleanup_intermediates(&paths, keep_nemo, keep_f16)?;
+        cleanup_intermediates(&paths, keep_nemo, keep_f16);
         return Ok(paths.q8);
     }
 
@@ -485,7 +485,7 @@ fn run_official_nemo_with_paths(
     }
     ensure_q8(&paths.f16, &paths.q8, &quantizers, options)?;
 
-    cleanup_intermediates(&paths, keep_nemo, keep_f16)?;
+    cleanup_intermediates(&paths, keep_nemo, keep_f16);
     Ok(paths.q8)
 }
 
@@ -881,14 +881,13 @@ fn move_into_place(src: &Path, dst: &Path) -> Result<()> {
     })
 }
 
-fn cleanup_intermediates(paths: &FetchPaths, keep_nemo: bool, keep_f16: bool) -> Result<()> {
+fn cleanup_intermediates(paths: &FetchPaths, keep_nemo: bool, keep_f16: bool) {
     if !keep_nemo {
-        remove_if_exists(&paths.nemo)?;
+        clean_model_intermediate(&paths.nemo);
     }
     if !keep_f16 {
-        remove_if_exists(&paths.f16)?;
+        clean_model_intermediate(&paths.f16);
     }
-    Ok(())
 }
 
 fn remove_if_exists(path: &Path) -> Result<()> {
