@@ -180,7 +180,7 @@ ibus = ["daemon"]
 # library is not in the platform linker search path.
 bundled = []
 
-# Install the pinned CrispASR GGUF quantizer alongside Parakit.
+# The default Q8_0 presets are already quantized. Enable this helper for local conversion.
 quantizer = []
 
 # GPU backends are selected by Parakit's single native CMake build.
