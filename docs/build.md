@@ -43,6 +43,26 @@ cargo install --locked --path . --no-default-features --features bundled,daemon
 
 Move bundled executables with their `bin` directory, including installs created with `--root`. Native OS libraries, selected BLAS and OpenMP libraries, and GPU runtimes and drivers must be available on the destination. See [Windows runtime bundling](../scripts/windows/README.md#runtime-manifest) and [model preparation tools](dev/README.md#source-rebuild).
 
+### Install the Q6_K quantizer
+
+On macOS and Linux, add `--features quantizer` to install `crispasr-quantize` alongside Parakit. Combine it with your accelerator feature if needed, for example `--features metal,quantizer`.
+
+```bash
+cargo install --locked --git https://github.com/pszemraj/parakit.git parakit --features quantizer
+# From a checkout with submodules initialized:
+cargo install --locked --path . --features quantizer
+```
+
+To add the quantizer to an existing install, select just its binary. Use the same `--root` as your existing install if you set one.
+
+```bash
+cargo install --locked --git https://github.com/pszemraj/parakit.git parakit --no-default-features --features quantizer --bin crispasr-quantize
+# From a checkout:
+cargo install --locked --path . --no-default-features --features quantizer --bin crispasr-quantize
+```
+
+On Windows, use `--with-quantizer` for a full install or `--quantizer-only` to add the helper to an existing install. [Windows commands](../scripts/windows/README.md#install-the-q6_k-quantizer)
+
 ## Isolated Development Builds
 
 Use a separate Cargo target directory when validating changes alongside an installed daemon. Invoke the test binaries by path.

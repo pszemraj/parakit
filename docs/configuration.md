@@ -182,5 +182,5 @@ Read by the HTTP client library (reqwest's system-proxy support), in upper and l
 
 ### `PATH`
 
-`parakit fetch --from-source` searches it for `python3` or `python`, the model's converter (`convert-parakeet-to-gguf.py` or `convert-qwen3-asr-to-gguf.py`), and `download_asr_checkpoint.py` when downloading an original Hugging Face checkpoint. Both source rebuilds and Q6_K preparation require `crispasr-quantize` here (`crispasr-quantize.exe` on Windows).
+`parakit fetch --from-source` searches it for `python3` or `python`, the model's converter (`convert-parakeet-to-gguf.py` or `convert-qwen3-asr-to-gguf.py`), and `download_asr_checkpoint.py` when downloading an original Hugging Face checkpoint. Source rebuilds and Q6_K preparation use the [quantizer](build.md#install-the-q6_k-quantizer) beside the Parakit executable or on `PATH`.
 `parakit config edit` relies on it to find the editor program.

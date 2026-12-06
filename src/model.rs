@@ -13,7 +13,7 @@ pub enum ModelQuantization {
     #[value(name = "q8_0")]
     #[serde(rename = "q8_0")]
     Q8,
-    /// Generate and cache Q6_K locally from the provider's F16 artifact.
+    /// Generate and cache Q6_K locally from the provider's F16 artifact using crispasr-quantize.
     #[value(name = "q6_k")]
     #[serde(rename = "q6_k")]
     Q6K,

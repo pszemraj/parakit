@@ -163,6 +163,35 @@ fn cuda_path_bin_is_added_before_nvcc_validation() {
 
 #[cfg(windows)]
 #[test]
+fn installer_adds_only_the_quantizer_to_an_existing_app() {
+    use std::fs;
+
+    let root = common::fixture_root("windows-bundle-guard", "quantizer-only");
+    let bundle = root.join("bundle");
+    let install = root.join("install");
+    fs::create_dir_all(&bundle).unwrap();
+    fs::create_dir_all(&install).unwrap();
+    let app = install.join("parakit.exe");
+    let runtime = install.join("runtime.dll");
+    fs::write(&app, b"installed app").unwrap();
+    fs::write(&runtime, b"installed runtime").unwrap();
+    fs::write(bundle.join("crispasr-quantize.exe"), b"quantizer").unwrap();
+
+    let output = installer_command(&bundle, &install)
+        .arg("-QuantizerOnly")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "installer failed: {output:?}");
+    assert_eq!(fs::read(&app).unwrap(), b"installed app");
+    assert_eq!(fs::read(&runtime).unwrap(), b"installed runtime");
+    assert_eq!(
+        fs::read(install.join("crispasr-quantize.exe")).unwrap(),
+        b"quantizer"
+    );
+}
+
+#[cfg(windows)]
+#[test]
 fn installer_refuses_unmarked_custom_destination() {
     use std::fs;
 

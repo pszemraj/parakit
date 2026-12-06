@@ -22,6 +22,12 @@ name = "parakit-ibus"
 path = "src/ibus_main.rs"
 required-features = ["ibus"]
 
+[[bin]]
+name = "crispasr-quantize"
+path = "src/quantizer_main.rs"
+required-features = ["quantizer"]
+test = false
+
 [[example]]
 name = "transcribe-file"
 path = "examples/transcribe_file.rs"
@@ -173,6 +179,9 @@ ibus = ["daemon"]
 # against an existing libcrispasr installation. Set CRISPASR_LIB_DIR if the
 # library is not in the platform linker search path.
 bundled = []
+
+# Install the pinned CrispASR GGUF quantizer alongside Parakit.
+quantizer = []
 
 # GPU backends are selected by Parakit's single native CMake build.
 cuda    = ["bundled"]

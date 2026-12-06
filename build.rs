@@ -86,6 +86,9 @@ fn main() {
     ibus::build();
     native_link::emit_cpp_runtime();
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    if cargo_feature("quantizer") {
+        build_quantizer(&manifest_dir.join("vendor/CrispASR"));
+    }
     if bundled {
         native_link::build_device_shim(
             &locate_source(&manifest_dir),
@@ -195,6 +198,55 @@ fn main() {
     if target_is_windows() {
         windows_artifacts::prepare_windows_artifacts(&install_dir, &bin_dir, &blas, &accelerators);
     }
+}
+
+fn build_quantizer(src: &Path) {
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("quantizer");
+    let ggml = src.join("ggml");
+    let examples = src.join("examples");
+    let main = examples.join("crispasr-quantize/main.cpp");
+    let common = examples.join("common-ggml.cpp");
+    for input in [
+        main.clone(),
+        common.clone(),
+        examples.join("common.h"),
+        examples.join("common-ggml.h"),
+        ggml.join("CMakeLists.txt"),
+        ggml.join("include"),
+        ggml.join("src"),
+    ] {
+        println!("cargo:rerun-if-changed={}", input.display());
+    }
+
+    // The upstream quantizer only uses ggml-base. Build it independently of
+    // inference so the add-on works with any installed Parakit backend.
+    let mut cfg = cmake::Config::new(&ggml);
+    cfg.out_dir(&out)
+        .profile("Release")
+        .define("CMAKE_ARCHIVE_OUTPUT_DIRECTORY_RELEASE", &out)
+        .define("BUILD_SHARED_LIBS", "OFF")
+        .define("GGML_CPU", "OFF")
+        .define("GGML_OPENMP", "OFF")
+        .define("GGML_METAL", "OFF")
+        .define("GGML_BLAS", "OFF")
+        .define("GGML_CCACHE", "OFF")
+        .define("GGML_BUILD_EXAMPLES", "OFF")
+        .define("GGML_BUILD_TESTS", "OFF")
+        .build_target("ggml-base");
+    configure_windows_msvc_release(&mut cfg);
+    cfg.build();
+
+    cc::Build::new()
+        .cpp(true)
+        .std("c++17")
+        .include(ggml.join("include"))
+        .include(examples)
+        .file(main)
+        .file(common)
+        .out_dir(&out)
+        .cargo_metadata(false)
+        .compile("parakit_quantizer");
+    println!("cargo:rustc-link-search=native={}", out.display());
 }
 
 fn build_alsa_silencer(daemon_enabled: bool) {

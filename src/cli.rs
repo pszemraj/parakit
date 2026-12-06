@@ -160,7 +160,7 @@ pub(crate) struct StartCli {
     #[arg(long, value_enum)]
     pub(crate) model_preset: Option<ModelPreset>,
 
-    /// Preset precision: q8_0 (default) or locally cached q6_k. Acquire it automatically when missing.
+    /// Preset precision: q8_0 (default) or q6_k. First-time Q6_K preparation requires the optional crispasr-quantize tool.
     #[arg(long, value_enum, conflicts_with = "model")]
     pub(crate) quantize: Option<ModelQuantization>,
 
@@ -498,7 +498,7 @@ pub(crate) struct FetchCli {
     #[arg(long, value_enum, conflicts_with_all = ["source", "file", "sha256"])]
     pub(crate) model_preset: Option<ModelPreset>,
 
-    /// Acquire hosted q8_0 or cache local q6_k made from the preset's F16 GGUF.
+    /// Download hosted q8_0 or use the optional crispasr-quantize tool to prepare q6_k from the preset's F16 GGUF.
     #[arg(
         long,
         value_enum,

@@ -699,7 +699,19 @@ fn find_python() -> Result<PathBuf> {
 }
 
 fn quantize_bin_path() -> Result<PathBuf> {
-    tool_path(&exe_name("crispasr-quantize"))
+    let name = exe_name("crispasr-quantize");
+    let beside_parakit = env::current_exe()
+        .ok()
+        .map(|exe| exe.with_file_name(&name))
+        .filter(|path| path.is_file());
+    beside_parakit.or_else(|| find_on_path(&name)).with_context(|| {
+        let command = if cfg!(windows) {
+            "From a Parakit checkout, run .\\scripts\\windows\\build.bat --quantizer-only"
+        } else {
+            "Run cargo install --locked --git https://github.com/pszemraj/parakit.git parakit --no-default-features --features quantizer --bin crispasr-quantize"
+        };
+        format!("{name} was not found beside Parakit or on PATH. {command} to add it to an existing install.")
+    })
 }
 
 fn converter_script_path() -> Result<PathBuf> {
@@ -707,7 +719,7 @@ fn converter_script_path() -> Result<PathBuf> {
 }
 
 fn tool_path(name: &str) -> Result<PathBuf> {
-    find_on_path(name.to_string()).with_context(|| format!(
+    find_on_path(name).with_context(|| format!(
         "{name} was not found on PATH. Install the optional conversion tools described in docs/dev/README.md#source-rebuild. Hosted Q8_0 downloads do not need them."
     ))
 }
@@ -772,10 +784,10 @@ where
         .unwrap_or(false)
 }
 
-fn find_on_path(name: String) -> Option<PathBuf> {
+fn find_on_path(name: &str) -> Option<PathBuf> {
     let paths = env::var_os("PATH")?;
     env::split_paths(&paths)
-        .map(|dir| dir.join(&name))
+        .map(|dir| dir.join(name))
         .find(|path| path.is_file())
 }
 

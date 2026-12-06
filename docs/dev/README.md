@@ -8,25 +8,20 @@ The Parakeet converter, loader, and `crispasr-quantize` path are built around F1
 
 ## Source Rebuild
 
-Hosted Q8_0 downloads use the Parakit executable alone. Install `crispasr-quantize` (`crispasr-quantize.exe` on Windows) on `PATH` to prepare Q6_K or rebuild from source. A source rebuild also searches `PATH` for `python3` or `python`, the converter for the selected model, and `download_asr_checkpoint.py` when downloading Qwen or Moondream checkpoints. Parakit passes the scripts to Python, so they need only be readable.
+Install the [optional quantizer](../build.md#install-the-q6_k-quantizer) to prepare Q6_K or rebuild from source. A source rebuild also searches `PATH` for `python3` or `python`, the converter for the selected model, and `download_asr_checkpoint.py` when downloading Qwen or Moondream checkpoints. Parakit passes the scripts to Python, so they need only be readable.
 
-Build the quantizer from the pinned submodule and install the tools into a directory on `PATH`.
+Copy the Python scripts into a directory on `PATH`.
 
 ```bash
-cmake -S vendor/CrispASR -B target/conversion-tools \
-  -DBUILD_SHARED_LIBS=OFF -DCRISPASR_BUILD_TESTS=OFF \
-  -DCRISPASR_BUILD_EXAMPLES=ON -DCRISPASR_BUILD_SERVER=OFF
-cmake --build target/conversion-tools --config Release --target crispasr-quantize --parallel
 tool_prefix="$HOME/.local"
 mkdir -p "$tool_prefix/bin"
-cp target/conversion-tools/bin/crispasr-quantize "$tool_prefix/bin/"
 cp vendor/CrispASR/models/convert-parakeet-to-gguf.py \
   vendor/CrispASR/models/convert-qwen3-asr-to-gguf.py \
   scripts/download_asr_checkpoint.py "$tool_prefix/bin/"
 export PATH="$tool_prefix/bin:$PATH"
 ```
 
-On Windows, copy `crispasr-quantize.exe` and the Python scripts into a directory on `PATH`. With a multi-config generator, look under `bin/Release/` for the executable. Use the native prerequisites for the selected CrispASR build. The installed tools work independently of the checkout.
+On Windows, copy the same three scripts into a directory on `PATH`.
 
 Install the conversion dependencies in the Python environment used by `fetch`.
 

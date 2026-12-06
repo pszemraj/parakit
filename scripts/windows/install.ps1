@@ -7,7 +7,9 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$InstallDir,
 
-    [switch]$NoUserPath
+    [switch]$NoUserPath,
+
+    [switch]$QuantizerOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -381,9 +383,18 @@ Assert-NativeWindows "This installer"
 
 $bundleFull = (Resolve-Path -LiteralPath $BundleDir).Path
 $installFull = Get-FullPath $InstallDir
+Assert-InstallDir $installFull
+
+if ($QuantizerOnly) {
+    if (-not (Test-Path -LiteralPath (Join-Path $installFull "parakit.exe") -PathType Leaf)) {
+        throw "No Parakit installation found at $installFull. Use --with-quantizer for a full install, or pass --install-dir with the existing app directory."
+    }
+    Copy-Item -LiteralPath (Join-Path $bundleFull "crispasr-quantize.exe") -Destination $installFull -Force
+    Write-Host "Installed: $(Join-Path $installFull 'crispasr-quantize.exe')"
+    return
+}
 
 $manifest = Assert-Bundle $bundleFull
-Assert-InstallDir $installFull
 Assert-ExternalRuntimeDependencies -Manifest $manifest -BundleDir $bundleFull
 
 Install-Bundle -Source $bundleFull -Destination $installFull

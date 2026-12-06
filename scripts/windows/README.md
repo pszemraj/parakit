@@ -22,6 +22,8 @@ The script assembles the executable and runtime DLLs in `target\parakit-windows-
 | `--cpu` | Alias for `--backend cpu`. |
 | `--cuda` | Alias for `--backend cuda`. |
 | `--vulkan` | Alias for `--backend vulkan`. |
+| `--with-quantizer` | Includes `crispasr-quantize.exe` in the bundle and install. |
+| `--quantizer-only` | Builds and adds just the quantizer to an existing install. |
 | `--blas auto\|off\|openblas\|mkl\|generic` | Sets `PARAKIT_BLAS` for this build. Omit it for normal autodetection. |
 | `--openblas-root DIR` | Sets `PARAKIT_OPENBLAS_ROOT` with `--blas auto` or `--blas openblas`; ignored by other modes. See the [OpenBLAS layout](#blas). |
 | `--bundle-cuda-dlls` | CUDA only: copies `cudart64_*.dll`, `cublas64_*.dll`, and `cublasLt64_*.dll` into the bundle. |
@@ -35,6 +37,22 @@ The script assembles the executable and runtime DLLs in `target\parakit-windows-
 | `-h`, `--help` | Prints help. |
 
 Choose one backend per bundle.
+
+## Install the Q6_K quantizer
+
+Add `--with-quantizer` to a full install with your preferred backend.
+
+```bat
+scripts\windows\build.bat --backend cpu --with-quantizer
+```
+
+To add the quantizer to an existing app directory, run the helper-only install. Pass `--install-dir DIR` if you installed to a custom location.
+
+```bat
+scripts\windows\build.bat --quantizer-only
+```
+
+The add-on leaves `parakit.exe`, its runtime DLLs, and User `PATH` in place. It uses the base Windows build toolchain for any installed backend. With `--no-install`, the script prints the built executable's path.
 
 ## BLAS
 
