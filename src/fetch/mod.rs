@@ -128,15 +128,46 @@ pub fn ensure_preset_model_with_verbosity(
     quiet: bool,
     verbose: bool,
 ) -> Result<PathBuf> {
-    acquire(&FetchOptions {
-        force: false,
-        quiet,
-        verbose,
-        source: match quantization {
-            ModelQuantization::Q8 => FetchSource::Preset(preset),
-            ModelQuantization::Q6K => FetchSource::PresetQ6(preset),
+    ensure_preset_model_with_quantization_guard(preset, quantization, quiet, verbose, || Ok(()))
+}
+
+/// Acquire a model, holding a caller-provided guard while quantizing locally.
+///
+/// # Arguments
+///
+/// * `preset` - The named hosted model to use.
+/// * `quantization` - Hosted Q8_0 or locally generated Q6_K.
+/// * `quiet` - Suppress stdout status messages.
+/// * `verbose` - Print cache-hit diagnostics when an existing model is used.
+/// * `begin_quantization` - Produce the guard before running the quantizer.
+///   It is dropped after the quantized file is published or preparation fails.
+///
+/// # Returns
+///
+/// The preset's cached GGUF path.
+///
+/// # Errors
+///
+/// Returns an error if the guard rejects quantization or model acquisition fails.
+pub fn ensure_preset_model_with_quantization_guard<G>(
+    preset: ModelPreset,
+    quantization: ModelQuantization,
+    quiet: bool,
+    verbose: bool,
+    begin_quantization: impl FnOnce() -> Result<G>,
+) -> Result<PathBuf> {
+    acquire(
+        &FetchOptions {
+            force: false,
+            quiet,
+            verbose,
+            source: match quantization {
+                ModelQuantization::Q8 => FetchSource::Preset(preset),
+                ModelQuantization::Q6K => FetchSource::PresetQ6(preset),
+            },
         },
-    })
+        begin_quantization,
+    )
 }
 
 /// Run a model acquisition pipeline.
@@ -154,12 +185,15 @@ pub fn ensure_preset_model_with_verbosity(
 /// Returns an error if the model cannot be looked up, downloaded, verified,
 /// converted, quantized, or written into the platform cache directory.
 pub fn run(options: FetchOptions) -> Result<PathBuf> {
-    let path = acquire(&options)?;
+    let path = acquire(&options, || Ok(()))?;
     options.ready(&path);
     Ok(path)
 }
 
-fn acquire(options: &FetchOptions) -> Result<PathBuf> {
+fn acquire<G>(
+    options: &FetchOptions,
+    begin_quantization: impl FnOnce() -> Result<G>,
+) -> Result<PathBuf> {
     let endpoint = net::resolve_endpoint();
     let token = net::resolve_token();
     match &options.source {
@@ -183,6 +217,7 @@ fn acquire(options: &FetchOptions) -> Result<PathBuf> {
             token.as_deref(),
             *preset,
             &models_dir()?,
+            begin_quantization,
         ),
         FetchSource::PresetSource {
             preset,
@@ -270,12 +305,13 @@ fn run_preset(
     Ok(dest)
 }
 
-fn run_preset_q6(
+fn run_preset_q6<G>(
     options: &FetchOptions,
     endpoint: &str,
     token: Option<&str>,
     preset: ModelPreset,
     models_dir: &Path,
+    begin_quantization: impl FnOnce() -> Result<G>,
 ) -> Result<PathBuf> {
     let f16_filename = match preset {
         ModelPreset::ParakeetV2 => "parakeet-tdt-0.6b-v2.gguf",
@@ -322,6 +358,7 @@ fn run_preset_q6(
         )?;
         &temporary_f16
     };
+    let _quantization = begin_quantization()?;
     quantize_gguf(source, &q6, &quantizer, "q6_k", options)?;
     if source == &temporary_f16 {
         remove_if_exists(&temporary_f16)?;

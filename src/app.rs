@@ -397,7 +397,7 @@ fn run_daemon(cli: &Cli, start: &StartCli, restarting: bool) -> Result<()> {
         engine,
         device_summary,
         recipe,
-    } = open_cli_engine(start, &config, verbose, cli.quiet, &log)?;
+    } = open_cli_engine(start, &config, verbose, cli.quiet, &log, Some(&ipc_state))?;
     let model_dtype = model_dtype_label(&model_path);
     let context_shortcut_enabled = engine.qwen_options().is_some()
         && config
@@ -759,12 +759,23 @@ fn open_cli_engine(
     verbose: bool,
     fetch_quiet: bool,
     log: &Logger,
+    ipc_state: Option<&daemon::ipc::SharedState>,
 ) -> Result<OpenedEngine> {
     let engine_config = resolve_engine_config(
         start,
         config,
         |preset, quantization| {
-            fetch::ensure_preset_model_with_verbosity(preset, quantization, fetch_quiet, verbose)
+            fetch::ensure_preset_model_with_quantization_guard(
+                preset,
+                quantization,
+                fetch_quiet,
+                verbose,
+                || {
+                    ipc_state
+                        .map(daemon::ipc::SharedState::begin_quantization)
+                        .transpose()
+                },
+            )
         },
         log,
     )?;

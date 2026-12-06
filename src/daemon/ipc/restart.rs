@@ -16,6 +16,7 @@ pub(super) enum ShutdownRequest {
 pub(super) struct ProcessControl {
     launch: Result<Command>,
     pending: Option<ShutdownRequest>,
+    quantizing: bool,
 }
 
 impl ProcessControl {
@@ -28,7 +29,28 @@ impl ProcessControl {
         Self {
             launch: replacement_command(),
             pending: None,
+            quantizing: false,
         }
+    }
+
+    /// Record that startup is about to invoke the external quantizer.
+    ///
+    /// # Returns
+    ///
+    /// Success once restart is excluded.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the daemon has already accepted shutdown.
+    pub(super) fn begin_quantization(&mut self) -> Result<()> {
+        anyhow::ensure!(self.pending.is_none(), "daemon shutdown is already pending");
+        self.quantizing = true;
+        Ok(())
+    }
+
+    /// Record that the external quantizer and its output cleanup have finished.
+    pub(super) fn finish_quantization(&mut self) {
+        self.quantizing = false;
     }
 
     /// Accept one shutdown request and indicate whether to exit after replying.
@@ -39,7 +61,8 @@ impl ProcessControl {
     ///
     /// # Errors
     ///
-    /// Returns an error if shutdown is in progress or the replacement cannot start.
+    /// Returns an error if shutdown is in progress or restart is blocked by
+    /// active quantization or a failed replacement launch.
     pub(super) fn request(&mut self, request: ShutdownRequest) -> Result<CommandOutcome> {
         match self.pending {
             Some(ShutdownRequest::Stop) if request == ShutdownRequest::Stop => {
@@ -58,6 +81,10 @@ impl ProcessControl {
         let message = match request {
             ShutdownRequest::Stop => "stopping".to_string(),
             ShutdownRequest::Restart => {
+                anyhow::ensure!(
+                    !self.quantizing,
+                    "model quantization is in progress. Retry `parakit restart` when it finishes"
+                );
                 let child = self
                     .launch
                     .as_mut()
@@ -152,6 +179,7 @@ mod tests {
         let mut process = ProcessControl {
             launch: Ok(Command::new(root.join("missing-parakit"))),
             pending: None,
+            quantizing: false,
         };
 
         let restart = process.request(ShutdownRequest::Restart);
@@ -173,5 +201,34 @@ mod tests {
         );
         assert!(process.request(ShutdownRequest::Restart).is_err());
         std::fs::remove_dir(&root).unwrap();
+    }
+
+    #[test]
+    fn quantization_and_restart_exclude_each_other() {
+        let mut process = ProcessControl {
+            launch: Err(anyhow!("launch would use the replacement path")),
+            pending: None,
+            quantizing: false,
+        };
+
+        process.begin_quantization().unwrap();
+        assert!(process
+            .request(ShutdownRequest::Restart)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("model quantization is in progress"));
+        process.finish_quantization();
+        assert_eq!(
+            process
+                .request(ShutdownRequest::Restart)
+                .err()
+                .unwrap()
+                .to_string(),
+            "launch would use the replacement path"
+        );
+
+        process.pending = Some(ShutdownRequest::Restart);
+        assert!(process.begin_quantization().is_err());
     }
 }

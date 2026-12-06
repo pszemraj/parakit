@@ -134,7 +134,7 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
             std::fs::write(&q6, b"old Q6").unwrap();
         }
         assert_eq!(
-            run_preset_q6(&options, &endpoint, None, preset, &dir).unwrap(),
+            run_preset_q6(&options, &endpoint, None, preset, &dir, || Ok(())).unwrap(),
             q6
         );
         if let Some(server) = server {
@@ -170,7 +170,8 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
                 "https://example.invalid",
                 None,
                 preset,
-                &dir
+                &dir,
+                || -> Result<()> { panic!("cached Q6_K should not start quantization") },
             )
             .unwrap(),
             q6
@@ -225,7 +226,15 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
             source: FetchSource::PresetQ6(preset),
         };
         assert_eq!(
-            run_preset_q6(&options, "https://example.invalid", None, preset, &dir).unwrap(),
+            run_preset_q6(
+                &options,
+                "https://example.invalid",
+                None,
+                preset,
+                &dir,
+                || -> Result<()> { panic!("cached Q6_K should not start quantization") },
+            )
+            .unwrap(),
             q6
         );
         assert!(!parent.join(f16_name).exists());

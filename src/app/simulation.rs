@@ -52,7 +52,7 @@ pub(super) fn run_ptt_audio_simulation(
         wavs.len()
     ));
     let OpenedEngine { engine, recipe, .. } =
-        open_cli_engine(start, config, verbose, cli.quiet || !verbose, &log)?;
+        open_cli_engine(start, config, verbose, cli.quiet || !verbose, &log, None)?;
     let context_enabled = engine.qwen_options().is_some()
         && settings.context_on_default_hotkey
         && config

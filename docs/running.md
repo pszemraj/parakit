@@ -17,7 +17,7 @@ parakit doctor --deep
 
 `--verbose` and `--quiet` work before or after the command. `--quiet doctor` runs the same checks with the normal report suppressed. The deep insertion check depends on the desktop backend.
 
-Startup takes the lock and checks the hotkey and insertion backends before opening the microphone or acquiring a model. Once its control endpoint is up, the daemon accepts `status`, `stop`, and `restart` while it prepares and loads the model. The ready line appears after the model warms.
+Startup takes the lock and checks the hotkey and insertion backends before opening the microphone or acquiring a model. Once its control endpoint is up, the daemon accepts `status`, `stop`, and `restart` while it prepares and loads the model. If local Q6_K quantization is running, wait for it to finish before retrying `parakit restart`. The ready line appears after the model warms.
 
 Start with `parakit` once checks pass. The ready line shows the shortcut for your platform (`Ctrl+Space` on Linux and Windows, `Left Control+Space` on macOS). Hold the shortcut to speak and release to insert. Foreground dictation shows the raw and cleaned transcripts when cleaning changes the text. Use `--verbose` for audio formats, diagnostics, and timings.
 

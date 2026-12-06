@@ -345,6 +345,17 @@ pub(crate) struct SharedState {
     history_limit: usize,
 }
 
+/// Marks startup while the external model quantizer owns its output file.
+#[cfg(any(unix, target_os = "windows"))]
+pub(crate) struct StartupQuantization<'a>(&'a Mutex<restart::ProcessControl>);
+
+#[cfg(any(unix, target_os = "windows"))]
+impl Drop for StartupQuantization<'_> {
+    fn drop(&mut self) {
+        self.0.lock().finish_quantization();
+    }
+}
+
 struct StateSnapshot {
     next_transcript: u64,
     model_status: Option<super::model_lifecycle::ModelStatus>,
@@ -423,6 +434,21 @@ impl SharedState {
     /// Update the visible daemon phase.
     pub(crate) fn set_phase(&self, phase: impl Into<String>) {
         self.inner.lock().phase = phase.into();
+    }
+
+    /// Exclude a daemon restart until the external model quantizer finishes.
+    ///
+    /// # Returns
+    ///
+    /// A guard that makes restart available again when dropped.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the daemon has already accepted shutdown.
+    #[cfg(any(unix, target_os = "windows"))]
+    pub(crate) fn begin_quantization(&self) -> Result<StartupQuantization<'_>> {
+        self.process.lock().begin_quantization()?;
+        Ok(StartupQuantization(&self.process))
     }
 
     /// Publish session residency without changing history or daemon phase.
