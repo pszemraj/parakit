@@ -83,6 +83,12 @@ fn replacement_command() -> Result<Command> {
     command
         .args(env::args_os().skip(1))
         .current_dir(cwd)
+        .env_clear()
+        .envs(
+            crate::launch_environment()
+                .iter()
+                .map(|(key, value)| (key, value)),
+        )
         .env(RESTART_ENV, "1")
         .stdin(Stdio::null());
 
@@ -104,6 +110,41 @@ fn replacement_command() -> Result<Command> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn replacement_uses_the_original_environment() {
+        const ROLE: &str = "PARAKIT_TEST_RESTART_ENVIRONMENT";
+        match env::var(ROLE).as_deref() {
+            Ok("replacement") => {
+                assert_eq!(env::var("OMP_NUM_THREADS").as_deref(), Ok("2"));
+                assert!(env::var_os("OMP_WAIT_POLICY").is_none());
+                assert_eq!(env::var(RESTART_ENV).as_deref(), Ok("1"));
+            }
+            Ok("daemon") => {
+                let _ = crate::launch_environment();
+                env::set_var("OMP_NUM_THREADS", "8");
+                env::set_var("OMP_WAIT_POLICY", "PASSIVE");
+                let result = replacement_command()
+                    .unwrap()
+                    .env(ROLE, "replacement")
+                    .output()
+                    .unwrap();
+                assert!(result.status.success(), "{result:?}");
+            }
+            _ => {
+                let result = crate::test_support::exact_test_command(
+                    "daemon::ipc::restart::tests::replacement_uses_the_original_environment",
+                )
+                .env(ROLE, "daemon")
+                .env("OMP_NUM_THREADS", "2")
+                .env_remove("OMP_WAIT_POLICY")
+                .output()
+                .unwrap();
+                assert!(result.status.success(), "{result:?}");
+            }
+        }
+    }
 
     #[test]
     fn failed_relaunch_leaves_daemon_running_and_stoppable() {

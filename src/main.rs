@@ -27,16 +27,24 @@ mod ibus_command;
 #[cfg(test)]
 mod test_support;
 
+use std::ffi::OsString;
 use std::io::Write as _;
+use std::sync::OnceLock;
+
+fn launch_environment() -> &'static [(OsString, OsString)] {
+    static ENVIRONMENT: OnceLock<Vec<(OsString, OsString)>> = OnceLock::new();
+    ENVIRONMENT.get_or_init(|| std::env::vars_os().collect())
+}
 
 fn main() {
-    // Apply environment defaults before starting threads or opening a model.
-    unsafe { parakit::inference::initialize_crispasr_runtime_defaults() };
     let restarting = std::env::var_os(daemon::ipc::RESTART_ENV).is_some();
     if restarting {
         // No threads have started yet. Keep the marker local to this launch.
         std::env::remove_var(daemon::ipc::RESTART_ENV);
     }
+    // Capture the environment before applying native defaults or starting threads.
+    let _ = launch_environment();
+    unsafe { parakit::inference::initialize_crispasr_runtime_defaults() };
     if let Err(err) = app::run(restarting) {
         // A reader that stops early, as in `parakit status | head -1`, ends the
         // command normally.
