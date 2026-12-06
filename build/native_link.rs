@@ -76,7 +76,8 @@ pub(crate) fn configure_pcm_runtime(cfg: &mut cmake::Config, blas_enabled: bool)
 /// * `src_dir` - CrispASR source tree selected by the bundled build.
 /// * `shared` - Whether an external shared library supplies ggml.
 pub(crate) fn build_device_shim(src_dir: &Path, shared: bool) {
-    println!("cargo:rerun-if-changed=src/ggml_device_shim.cpp");
+    let shim = "build/native/ggml_device_shim.cpp";
+    println!("cargo:rerun-if-changed={shim}");
     for header in [
         "include/ggml.h",
         "include/ggml-backend.h",
@@ -96,6 +97,6 @@ pub(crate) fn build_device_shim(src_dir: &Path, shared: bool) {
         .std("c++17")
         .include(src_dir.join("ggml/include"))
         .include(src_dir.join("ggml/src"))
-        .file("src/ggml_device_shim.cpp")
+        .file(shim)
         .compile("parakit_ggml_device");
 }
