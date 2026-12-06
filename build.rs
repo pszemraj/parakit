@@ -74,6 +74,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build/native_correctness.rs");
     println!("cargo:rerun-if-changed=build/native_correctness.cmake");
     println!("cargo:rerun-if-changed=build/native/qwen_correctness.hpp");
+    println!("cargo:rerun-if-changed=build/native/gguf_loader_windows.cpp");
     println!("cargo:rerun-if-changed=build/openblas_roots.rs");
     println!("cargo:rerun-if-changed=build/unix_openblas.rs");
     println!("cargo:rerun-if-changed=build/windows_openblas.rs");
@@ -159,6 +160,16 @@ fn main() {
         .define("CMAKE_BUILD_WITH_INSTALL_RPATH", "OFF")
         .define("CMAKE_INSTALL_RPATH_USE_LINK_PATH", "OFF");
 
+    if target_is_windows() {
+        println!(
+            "cargo:rerun-if-changed={}",
+            src_dir.join("src/core/gguf_loader.cpp").display()
+        );
+        cfg.define(
+            "PARAKIT_WINDOWS_GGUF_LOADER_SOURCE",
+            manifest_dir.join("build/native/gguf_loader_windows.cpp"),
+        );
+    }
     configure_windows_msvc_release(&mut cfg);
     let accelerators = AcceleratorConfig::from_env();
 
@@ -236,12 +247,21 @@ fn build_quantizer(src: &Path) {
     configure_windows_msvc_release(&mut cfg);
     cfg.build();
 
+    let entry = if target_is_windows() && env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
+    {
+        let entry = "src/quantizer_windows.cpp";
+        println!("cargo:rerun-if-changed={entry}");
+        PathBuf::from(entry)
+    } else {
+        main
+    };
+
     cc::Build::new()
         .cpp(true)
         .std("c++17")
         .include(ggml.join("include"))
         .include(examples)
-        .file(main)
+        .file(entry)
         .file(common)
         .out_dir(&out)
         .cargo_metadata(false)

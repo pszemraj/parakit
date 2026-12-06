@@ -298,11 +298,11 @@ fn run_preset_q6(
     if !options.force && q6.is_file() {
         return Ok(q6);
     }
+    let quantizer = quantize_bin_path()?;
     let _ = writeln!(
         std::io::stderr(),
         "parakit: preparing {preset} Q6_K; a larger temporary download may be needed"
     );
-    let quantizer = quantize_bin_path()?;
     let f16 = dir.join(f16_filename);
     // A custom Hub fetch may own the published F16 path; keep preparation private.
     let temporary_f16 = artifact_sidecar_path(&f16, ".q6-source");
@@ -705,12 +705,12 @@ fn quantize_bin_path() -> Result<PathBuf> {
         .map(|exe| exe.with_file_name(&name))
         .filter(|path| path.is_file());
     beside_parakit.or_else(|| find_on_path(&name)).with_context(|| {
-        let command = if cfg!(windows) {
-            "From a Parakit checkout, run .\\scripts\\windows\\build.bat --quantizer-only"
+        let install = if cfg!(windows) {
+            "Run this from a Parakit checkout. For a custom app directory, add --install-dir DIR.\n  .\\scripts\\windows\\build.bat --quantizer-only"
         } else {
-            "Run cargo install --locked --git https://github.com/pszemraj/parakit.git parakit --no-default-features --features quantizer --bin crispasr-quantize"
+            "Add the quantizer to your Cargo install with this command.\n  cargo install --locked --git https://github.com/pszemraj/parakit.git parakit --no-default-features --features quantizer --bin crispasr-quantize"
         };
-        format!("{name} was not found beside Parakit or on PATH. {command} to add it to an existing install.")
+        format!("{name} was not found beside Parakit or on PATH. {install}")
     })
 }
 

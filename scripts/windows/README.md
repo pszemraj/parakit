@@ -54,6 +54,8 @@ scripts\windows\build.bat --quantizer-only
 
 The add-on leaves `parakit.exe`, its runtime DLLs, and User `PATH` in place. It uses the base Windows build toolchain for any installed backend. With `--no-install`, the script prints the built executable's path.
 
+A full reinstall or backend switch keeps the installed quantizer. Include `--with-quantizer` on a later build to update it with the pinned CrispASR version.
+
 ## BLAS
 
 An OpenBLAS prefix needs `cblas.h` under `include\` or `include\openblas\`, a runtime DLL under `bin\`, and an import library under `lib\` (`.lib` for MSVC or `.dll.a` for GNU). See the [BLAS search order](../../docs/build.md#blas-and-mkl).
@@ -114,6 +116,12 @@ Keep the full bundle together when copying it to another machine. Stop a running
 ```
 
 Substitute the copied bundle's path. The destination only needs its [runtime dependencies](#backend-requirements). Add `-NoUserPath` to skip the User `PATH` update.
+
+To add just the quantizer from a copied bundle built with `--with-quantizer`, use `-QuantizerOnly` with the existing app directory. This runs the installer on the destination without a build toolchain.
+
+```powershell
+.\scripts\windows\install.ps1 -BundleDir .\target\parakit-windows-x86_64-cpu -InstallDir "$env:LOCALAPPDATA\Programs\parakit" -QuantizerOnly
+```
 
 Install as your desktop user in a per-user directory. Installing needs no administrator rights or Developer Mode and leaves the system `PATH` unchanged. The installer refuses system paths and non-empty custom destinations without a `.parakit-install` marker. Reinstalling replaces the entire app directory so old accelerator DLLs are removed.
 

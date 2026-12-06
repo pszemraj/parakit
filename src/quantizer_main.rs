@@ -2,7 +2,7 @@
 
 #![no_main]
 
-// Keep the upstream C++ main and its native command-line argument handling.
+// Use the native C++ entry point and the platform's argument handling.
 #[link(
     name = "parakit_quantizer",
     kind = "static",

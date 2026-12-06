@@ -53,7 +53,7 @@ cargo install --locked --git https://github.com/pszemraj/parakit.git parakit --f
 cargo install --locked --path . --features quantizer
 ```
 
-To add the quantizer to an existing install, select just its binary. Use the same `--root` as your existing install if you set one.
+Cargo keeps the optional executable when you upgrade the daemon alone. To add or update just the quantizer in an existing install, select its binary and use the same `--root` if you set one.
 
 ```bash
 cargo install --locked --git https://github.com/pszemraj/parakit.git parakit --no-default-features --features quantizer --bin crispasr-quantize

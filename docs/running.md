@@ -170,7 +170,15 @@ For Q6_K, choose a preset and add `--quantize q6_k`. Start directly or prepare t
 
 ```bash
 parakit fetch --model-preset qwen3-asr-1.7b --quantize q6_k
-parakit start --model-preset qwen3-asr-1.7b --quantize q6_k --device gpu
+parakit start --model-preset qwen3-asr-1.7b --quantize q6_k
+```
+
+To use the preset every day, set these keys in your existing `[daemon]` section and start with `parakit`. [Configuration](configuration.md)
+
+```toml
+[daemon]
+model_preset = "qwen3-asr-1.7b"
+quantize = "q6_k"
 ```
 
 First-time Q6_K preparation needs the [optional quantizer](build.md#install-the-q6_k-quantizer). Parakit looks beside its executable and then on `PATH` for `crispasr-quantize` (`crispasr-quantize.exe` on Windows). Preparation uses the provider revision's F16 GGUF and prints a notice even in quiet mode. It reuses a user-fetched F16 or downloads its own intermediate, removing that file on success and retaining it on failure for retry. `fetch --force` rebuilds Q6_K from a fresh intermediate and preserves user-fetched F16 files. Cached Q6_K can start offline without the quantizer.

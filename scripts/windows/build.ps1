@@ -364,12 +364,21 @@ function Invoke-GitSubmoduleUpdate {
 
 Assert-NativeWindows
 
+$repo = (Resolve-Path (Join-Path $scriptDir "..\..")).Path
+Set-Location $repo
+if (-not $NoInstall) {
+    if ([string]::IsNullOrWhiteSpace($InstallDir)) {
+        $InstallDir = Get-DefaultInstallDir
+    }
+    if ($QuantizerOnly) {
+        Assert-ExistingParakitInstall (Get-FullPath $InstallDir)
+    }
+}
+
 Require-Command "cargo" "Install Rust with rustup using the MSVC toolchain."
 Require-Command "rustc" "Install Rust with rustup using the MSVC toolchain."
 Require-Command "cmake" "Install CMake and ensure it is on PATH."
 
-$repo = (Resolve-Path (Join-Path $scriptDir "..\..")).Path
-Set-Location $repo
 Set-BundleCargoTargetDir
 Assert-VulkanBuildPathLength
 
@@ -459,9 +468,6 @@ try {
 
 $profileDir = Join-Path $cargoTargetRoot $Profile
 $installer = Join-Path $repo "scripts\windows\install.ps1"
-if (-not $NoInstall -and [string]::IsNullOrWhiteSpace($InstallDir)) {
-    $InstallDir = Get-DefaultInstallDir
-}
 if ($QuantizerOnly) {
     if ($NoInstall) {
         Write-Host "Quantizer: $(Join-Path $profileDir 'crispasr-quantize.exe')"

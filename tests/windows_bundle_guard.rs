@@ -163,6 +163,46 @@ fn cuda_path_bin_is_added_before_nvcc_validation() {
 
 #[cfg(windows)]
 #[test]
+fn quantizer_only_checks_the_install_before_looking_for_build_tools() {
+    let root = common::fixture_root("windows-bundle-guard", "quantizer-missing-install");
+    let output = run_powershell(&format!(
+        "$env:Path = ''; & ./scripts/windows/build.ps1 --quantizer-only --install-dir '{}'",
+        quote_powershell_path(&root),
+    ));
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("No Parakit installation found at"),
+        "{error}"
+    );
+    assert!(error.contains("--with-quantizer"), "{error}");
+}
+
+#[cfg(all(windows, target_env = "msvc", feature = "quantizer"))]
+#[test]
+fn installed_quantizer_reads_and_writes_unicode_paths() {
+    let root = common::fixture_root("windows-bundle-guard", "quantizer-unicode");
+    std::fs::create_dir_all(&root).unwrap();
+    let input = root.join("模型-f16.gguf");
+    let output = root.join("模型-q6_k.gguf");
+
+    // An empty GGUF v3 still exercises both native file opens.
+    let mut header = [0; 24];
+    header[..8].copy_from_slice(b"GGUF\x03\0\0\0");
+    std::fs::write(&input, header).unwrap();
+
+    let result = std::process::Command::new(env!("CARGO_BIN_EXE_crispasr-quantize"))
+        .arg(&input)
+        .arg(&output)
+        .arg("q6_k")
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(std::fs::read(output).unwrap().starts_with(b"GGUF"));
+}
+
+#[cfg(windows)]
+#[test]
 fn installer_adds_only_the_quantizer_to_an_existing_app() {
     use std::fs;
 
@@ -259,6 +299,8 @@ fn installer_replaces_unmarked_default_bundle_and_removes_stale_backend_files() 
     .expect("installed manifest should be written");
     fs::write(install.join("ggml-cuda.dll"), b"stale")
         .expect("stale backend dll should be written");
+    let quantizer = install.join("crispasr-quantize.exe");
+    fs::write(&quantizer, b"existing add-on").unwrap();
 
     let output = installer_command(&bundle, &install)
         .env("LOCALAPPDATA", &local_app_data)
@@ -280,9 +322,18 @@ fn installer_replaces_unmarked_default_bundle_and_removes_stale_backend_files() 
     );
     assert!(install.join(".parakit-install").is_file());
     assert!(!install.join("ggml-cuda.dll").exists());
+    assert_eq!(fs::read(&quantizer).unwrap(), b"existing add-on");
     let manifest = fs::read_to_string(install.join("parakit-runtime-manifest.json"))
         .expect("installed manifest should be readable");
     assert!(manifest.contains(r#""accelerator":"vulkan""#));
+
+    fs::write(bundle.join("crispasr-quantize.exe"), b"bundled update").unwrap();
+    let output = installer_command(&bundle, &install)
+        .env("LOCALAPPDATA", &local_app_data)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read(quantizer).unwrap(), b"bundled update");
 }
 
 #[cfg(windows)]

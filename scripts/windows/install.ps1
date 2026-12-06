@@ -342,6 +342,12 @@ function Install-Bundle {
                 Copy-Item -LiteralPath $_.FullName -Destination $staging -Recurse -Force
             }
 
+        $installedQuantizer = Join-Path $Destination "crispasr-quantize.exe"
+        if ((Test-Path -LiteralPath $installedQuantizer -PathType Leaf) -and
+            -not (Test-Path -LiteralPath (Join-Path $staging "crispasr-quantize.exe"))) {
+            Copy-Item -LiteralPath $installedQuantizer -Destination $staging
+        }
+
         Set-Content -LiteralPath (Join-Path $staging ".parakit-install") -Value "parakit windows install" -Encoding ascii
         Invoke-InstallSmoke -Path $staging -SilentSuccess
 
@@ -386,9 +392,7 @@ $installFull = Get-FullPath $InstallDir
 Assert-InstallDir $installFull
 
 if ($QuantizerOnly) {
-    if (-not (Test-Path -LiteralPath (Join-Path $installFull "parakit.exe") -PathType Leaf)) {
-        throw "No Parakit installation found at $installFull. Use --with-quantizer for a full install, or pass --install-dir with the existing app directory."
-    }
+    Assert-ExistingParakitInstall $installFull
     Copy-Item -LiteralPath (Join-Path $bundleFull "crispasr-quantize.exe") -Destination $installFull -Force
     Write-Host "Installed: $(Join-Path $installFull 'crispasr-quantize.exe')"
     return
