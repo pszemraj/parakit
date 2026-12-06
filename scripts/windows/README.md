@@ -51,7 +51,7 @@ scripts\windows\build.bat --quantizer-only
 
 The add-on leaves `parakit.exe`, its runtime DLLs, and User `PATH` in place. It uses the base Windows build toolchain for any installed backend. With `--no-install`, the script prints the built executable's path. After installing, retry the [Q6_K preparation](../../docs/running.md#model-presets) that needed the helper.
 
-Parakit 0.5.6 and later find the quantizer in the app directory. With an older version, make sure the app directory is on `PATH` in the shell where you run Parakit, even if you invoke `parakit.exe` by its full path.
+[App-directory lookup](../../docs/build.md#install-the-q6_k-quantizer) requires Parakit 0.5.6 or newer. With an older version, put the app directory on `PATH` in the shell where you run Parakit, even if you invoke `parakit.exe` by its full path.
 
 A full reinstall or backend switch keeps the installed quantizer. Include `--with-quantizer` on a later build to update it with the pinned CrispASR version.
 
@@ -114,7 +114,7 @@ Keep the full bundle together when copying it to another machine. Stop a running
 .\scripts\windows\install.ps1 -BundleDir .\target\parakit-windows-x86_64-cpu -InstallDir "$env:LOCALAPPDATA\Programs\parakit"
 ```
 
-Substitute the copied bundle's path. The destination only needs its [runtime dependencies](#backend-requirements). Add `-NoUserPath` to skip the User `PATH` update.
+Substitute the copied bundle's path. The destination only needs its [runtime dependencies](#backend-requirements). Add `-NoUserPath` to skip the User `PATH` update. Relative install directories for `-InstallDir` and `--install-dir` are resolved from the calling shell's current directory.
 
 To add just the quantizer from a copied bundle built with `--with-quantizer`, use `-QuantizerOnly` with the existing app directory. This runs the installer on the destination without a build toolchain.
 

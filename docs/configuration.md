@@ -104,7 +104,7 @@ Inherit it from the desktop session. An XWayland DISPLAY never enables XTest ins
 
 ### `XDG_SESSION_TYPE`
 
-Linux. A case-insensitive `wayland` selects Wayland session handling. See [Linux desktop input](linux-desktop.md). An empty value counts as present for the `WAYLAND_DISPLAY` check.
+Linux. A case-insensitive `wayland` selects Wayland session handling. Any other set value, including an empty string, skips the `WAYLAND_DISPLAY` fallback. See [Linux desktop input](linux-desktop.md).
 
 ### `WAYLAND_DISPLAY`
 
@@ -182,4 +182,4 @@ Read by the HTTP client library (reqwest's system-proxy support), in upper and l
 
 ### `PATH`
 
-See [source rebuild tools](dev/README.md#source-rebuild), [quantizer lookup](running.md#model-presets), and [editor selection](#editor).
+See [source rebuild tools](dev/README.md#source-rebuild), [quantizer lookup](build.md#install-the-q6_k-quantizer), and [editor selection](#editor).

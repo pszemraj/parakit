@@ -2,9 +2,7 @@
 
 Run the matrix on each available native backend. Record the commit, OS, hardware, backend, command logs, and physical observations. Mark unavailable devices and unperformed physical checks as pending.
 
-Initialize the submodules. Obtain `laptop-fixtures.zip` from the validation owner and place it under `target/tmp/new-models/`. The archive contains the speech, resampling, boundary, silence, and noise fixtures, including public FLEURS clips. Preserve its README attribution. Keep models and test state inside the checkout.
-
-TODO: Provide an acquisition URL or construction recipe for `laptop-fixtures.zip`.
+Initialize the submodules and place `laptop-fixtures.zip` under `target/tmp/new-models/`. Use the copy in `local-scratch/` if available, or request the archive from the maintainer. It contains speech, resampling, boundary, silence, and noise fixtures, including public FLEURS clips. Preserve the attribution in its `README.txt`. Keep models and test state inside the checkout.
 
 ## Shared test matrix
 
@@ -30,7 +28,8 @@ printf '# Isolated native validation\n' > "$PARAKIT_CONFIG_PATH"
 git rev-parse HEAD > target/tmp/new-models/macos/commit.txt
 sw_vers > target/tmp/new-models/macos/os.txt
 system_profiler SPHardwareDataType SPDisplaysDataType > target/tmp/new-models/macos/hardware.txt
-cargo build --locked --release --features metal --bin parakit --example transcribe-file
+cargo build --locked --release --features metal,quantizer \
+  --bin parakit --bin crispasr-quantize --example transcribe-file
 BIN="$CARGO_TARGET_DIR/release/parakit"
 HELPER="$CARGO_TARGET_DIR/release/examples/transcribe-file"
 FIXTURES=target/tmp/new-models/fixtures

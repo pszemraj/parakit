@@ -2,7 +2,7 @@
 
 ## Model Artifacts
 
-Upload GGUFs at the model repository root under their [preset artifact names](../running.md#model-presets). Keep F16 source GGUFs, including `parakeet-tdt-0.6b-v3-F16.gguf`, for future re-quantization. Follow the [model comparison procedure](quality.md#recommended-ab-procedure) before publishing.
+Upload GGUFs at the root of the preset's Hugging Face model repository under their [preset artifact names](../running.md#model-presets). Keep F16 source GGUFs, including `parakeet-tdt-0.6b-v3-F16.gguf`, for future re-quantization. Follow the [model comparison procedure](quality.md#recommended-ab-procedure) before publishing.
 
 The Parakeet converter, loader, and `crispasr-quantize` path are built around F16/F32 tensors. Treat BF16 as future work until it has explicit support and validation.
 
@@ -42,7 +42,7 @@ parakit fetch --from-source --model-preset qwen3-asr-1.7b --keep-f16
 
 `parakeet-v2` has no source-rebuild path; use its hosted Q8_0 artifact or `--quantize q6_k` instead.
 
-The v3 path downloads [NVIDIA's official `.nemo`](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), converts it with `convert-parakeet-to-gguf.py`, then quantizes it with `crispasr-quantize`. Other source presets use these Hugging Face checkpoints:
+The v3 path downloads [NVIDIA's official `.nemo`](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) into the model cache root. It converts the checkpoint with `convert-parakeet-to-gguf.py`. The other supported presets use Hugging Face snapshots.
 
 | Preset | Original checkpoint |
 | --- | --- |
@@ -51,7 +51,7 @@ The v3 path downloads [NVIDIA's official `.nemo`](https://huggingface.co/nvidia/
 | `parakeet-ultra` | [moondream/parakeet-ultra](https://huggingface.co/moondream/parakeet-ultra) |
 | `parakeet-redux` | [moondream/parakeet-redux](https://huggingface.co/moondream/parakeet-redux) |
 
-The pipeline downloads and retains the original snapshot under `<model cache>/checkpoints/<preset-id>/<source-commit>/`, converts it to F16 with the installed model converter, then runs `crispasr-quantize` with `q8_0`. `--keep-f16` retains the intermediate GGUF beside the final Q8_0; without it the intermediate is removed once Q8_0 is ready, including on a completed Q8_0 cache hit. `--keep-nemo` applies only to the original Parakeet v3 path.
+Parakit retains downloaded Qwen and Moondream snapshots under `<model cache>/checkpoints/<preset-id>/<source-commit>/`. Each workflow converts to F16 and runs `crispasr-quantize` with `q8_0`. Pass `--keep-f16` to retain the intermediate GGUF beside the final Q8_0. Otherwise Parakit removes it when Q8_0 is ready, including on a cache hit. For v3, pass `--keep-nemo` to retain the original download.
 
 For an existing original Hugging Face snapshot, add `--checkpoint-dir`:
 
@@ -112,6 +112,6 @@ git add vendor/CrispASR native/crispasr/Cargo.toml native/crispasr-sys/Cargo.tom
 cargo check --locked
 ```
 
-The first `cargo check` refreshes `Cargo.lock` and the locked check verifies it. Review the source anchors in `build/native_correctness.rs` against the new native source. Keep each correction until upstream provides equivalent behavior. Build the new native library under the [ABI and header requirements](../build.md#crispasr-and-backends) and run the [Rust validation loop](quality.md#rust-validation-loop).
+The first `cargo check` refreshes `Cargo.lock` and the locked check verifies it. Review the generated-source corrections for the [inference runtime](../../build/native_correctness.rs) and [quantizer writer](../../build/quantizer.rs) against the new source. Keep each correction until upstream provides equivalent behavior. Build the native library under the [ABI and header requirements](../build.md#crispasr-and-backends) and run the [Rust validation loop](quality.md#rust-validation-loop).
 
 Check the PCM input contract, segment text, runtime defaults, and model preprocessing against the new pin. [Native model validation](model-validation.md)

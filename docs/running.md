@@ -96,7 +96,9 @@ Use `parakit --verbose status` to inspect the running process, uptime, dictation
 
 `parakit stop` allows up to five seconds for worker and insertion cleanup and reports success once the startup lock is released. If the endpoint is unavailable while the lock is held, `status` reports a daemon that may be starting or stopping. `stop` looks for the endpoint during startup and waits for the lock during shutdown. If it times out, identify the daemon with `pgrep -af parakit` on Unix-like systems or `Get-Process parakit` on Windows and end that process.
 
-`parakit restart` launches a new daemon process with the original arguments, working directory, and environment, then shuts down the old one. The new daemon reads configuration from disk and starts a fresh in-memory history. The command prints the new PID while startup continues in the background. Check `parakit --verbose status` for the new PID and readiness. If local Q6_K quantization is running, wait for it to finish before retrying.
+`parakit restart` launches a new daemon process with the original arguments, working directory, and environment, then shuts down the old one. The replacement reads configuration from disk and starts a fresh in-memory history. Unless run with `--quiet`, restart prints the new PID as soon as the process launches. Check `parakit --verbose status` for that PID and readiness, since startup can still fail.
+
+The replacement inherits stdout and stderr and runs in a separate process group. Use `parakit stop` to end it. If restart reports active Q6_K quantization, let preparation finish and retry.
 
 With the endpoint absent and the lock free, `status` and `stop` report that parakit is not running and exit successfully. `restart`, `history`, `copy-last`, and `test-paste` require a running daemon. If `start` finds a responsive daemon already running, it exits successfully and reports any startup options it could not apply. To change launch flags or environment variables, run `parakit stop` and then `parakit start` with the new settings.
 
@@ -134,7 +136,7 @@ For allocations that persist after offload, see [memory accounting](dev/memory.m
 
 ## Model Cache
 
-With no model selection, parakit uses the Parakeet Ultra Q8_0 preset. Startup acquires missing models automatically. Use `fetch` to download without starting the daemon. The command prints the cached path and startup command.
+With no model selection, parakit uses the Parakeet Ultra Q8_0 preset. Startup acquires missing models automatically. Use `fetch` to download without starting the daemon. It prints the cached filename and a startup command. Use `--verbose` to see the full cache path.
 
 ```bash
 parakit fetch
@@ -184,7 +186,7 @@ model_preset = "qwen3-asr-1.7b"
 quantize = "q6_k"
 ```
 
-Parakit looks beside its executable and then on `PATH` for `crispasr-quantize` (`crispasr-quantize.exe` on Windows). Preparation uses the provider revision's F16 GGUF and prints a notice even in quiet mode. It reuses a user-fetched F16 or downloads its own intermediate, removing that file on success and retaining it on failure for retry. `fetch --force` rebuilds Q6_K from a fresh intermediate and preserves user-fetched F16 files. Cached Q6_K can start offline without the quantizer.
+Preparation uses the provider revision's F16 GGUF and prints a notice even in quiet mode. It reuses a user-fetched F16 or downloads its own intermediate, removing that file on success and retaining it on failure for retry. `fetch --force` rebuilds Q6_K from a fresh intermediate and preserves user-fetched F16 files. A failed conversion leaves the previous Q6_K model in the cache. Cached Q6_K can start offline without the quantizer.
 
 Qwen Q6_K retains a Q8_0-or-higher audio encoder. Parakeet quantizes eligible encoder and decoder matrices to Q6_K. Unsupported tensors keep higher precision. The WAV helper accepts the same precision flag with a preset. For original checkpoints, use the separate [source rebuild workflow](dev/README.md#source-rebuild), which produces Q8_0. `fetch --quantize q6_k` conflicts with `--from-source`, a custom source, `--file`, and `--sha256`.
 

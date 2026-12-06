@@ -20,16 +20,25 @@ Follow the checks for [passive X11](linux-desktop.md#passive-x11-listen), [focus
 
 ## Text Does Not Insert
 
-1. With the daemon running, try [`test-paste`](running.md#daemon-control) against a disposable text field.
-2. Check `parakit doctor --deep` on [Linux](linux-desktop.md#deep-doctor-check), [macOS](macos-desktop.md#doctor---deep), or [Windows](windows-desktop.md#doctor---deep). The check depends on the selected insertion backend and mode.
-3. Inspect the target before retrying. Check the [logged outcome](logging.md#insertion-outcomes) and use [transcript recovery](running.md#clipboard-staging-and-restore) if needed.
-4. Check the [paste mode](running.md#insertion) and [focus checks](running.md#focus-changes) for your target. See [how to apply configuration or flag changes](configuration.md#validation-and-recovery).
+With the daemon running, start a delayed [`test-paste`](running.md#daemon-control) from a terminal, then focus an empty field in the target app before the delay ends. The request sends input to the focused field.
+
+```bash
+sleep 3 && parakit test-paste "hello from parakit"
+```
+
+```powershell
+Start-Sleep -Seconds 3; parakit test-paste "hello from parakit"
+```
+
+1. Inspect the target before retrying. Check the [logged outcome](logging.md#insertion-outcomes) and use [transcript recovery](running.md#clipboard-staging-and-restore) if needed.
+2. Compare the configured [paste mode](running.md#insertion) and [focus checks](running.md#focus-changes) with the target. See [how to apply configuration or flag changes](configuration.md#validation-and-recovery).
+3. For a diagnostic that uses its own probe, see `parakit doctor --deep` on [Linux](linux-desktop.md#deep-doctor-check), [macOS](macos-desktop.md#doctor---deep), or [Windows](windows-desktop.md#doctor---deep). The check depends on the insertion backend and mode.
 
 ## macOS Paste Could Not Be Confirmed
 
 Inspect the target first. If the transcript is missing and the notification says it was copied, press `Cmd+V`. If the notification says the clipboard changed, recover the transcript with `parakit copy-last` when history is enabled.
 
-For a recurring warning in one app, run `sleep 3 && parakit test-paste "hello from parakit"` in a terminal and focus an empty field in the app during the delay. If the text lands and [paste confirmation](macos-desktop.md#insertion) keeps timing out, try [direct mode](running.md#insertion).
+For recurring warnings in one app, use the [delayed paste test](#text-does-not-insert). If the text lands and [paste confirmation](macos-desktop.md#insertion) keeps timing out, try [direct mode](running.md#insertion).
 
 ## Wrong Microphone
 

@@ -93,9 +93,9 @@ Native IBus blocks an unknown target and any field marked as password, PIN, or p
 
 IBus can miss Space's release during an input-source switch. If the next shortcut does not start recording, release it fully and press again. Waiting for that release prevents held-key repeats from starting another dictation.
 
-The X11 route checks the active window. A detected focus change blocks paste, while a transient focus-query failure allows the paste to proceed. Parakit does not inspect fields with AT-SPI.
+The X11 route checks the active window, with input focus as a fallback when the active window is unavailable. A detected change blocks paste. If the focus query fails, clipboard paste can still proceed. Parakit does not inspect fields with AT-SPI.
 
-Direct typing waits up to two seconds for held modifiers, then rechecks focus and modifiers before each character. An unreadable modifier state blocks typing. A detected change can stop a transcript partway through. Tabs, newlines, and other control characters could navigate fields or submit text, so the check rejects them before typing. Use [daemon history](running.md#daemon-control) to recover the text.
+Direct typing waits up to two seconds for held modifiers, then checks modifiers and any recorded focus target before each character. An unreadable modifier state or a failed recheck of that target stops typing, possibly partway through the transcript. Tabs, newlines, and other control characters could navigate fields or submit text, so the check rejects them before typing. Use [daemon history](running.md#daemon-control) to recover the text.
 
 ## Passive X11 Listen
 

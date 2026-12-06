@@ -46,6 +46,8 @@ Move bundled executables with their `bin` directory, including installs created 
 
 Install `crispasr-quantize` for [Q6_K preparation](running.md#model-presets) or [rebuilding from source](dev/README.md#source-rebuild).
 
+Parakit tries the helper beside its executable first. If it cannot launch that copy, it tries matching files on `PATH` in order. Once a helper starts, Parakit reports its exit result without trying another copy. On Windows the helper is named `crispasr-quantize.exe`.
+
 #### macOS and Linux
 
 On macOS and Linux, add `--features quantizer` to install `crispasr-quantize` alongside Parakit. Combine it with your accelerator feature if needed, for example `--features metal,quantizer`.
@@ -84,7 +86,7 @@ For Linux IBus validation, also build the helper in the same directory.
 cargo build --locked --bin parakit-ibus
 ```
 
-Keep accelerator builds in a separate target directory. This RTX 5090 example requires a CUDA Toolkit that supports architecture 120.
+Keep accelerator builds in a separate target directory. This Linux example for an RTX 5090 requires a CUDA Toolkit that supports architecture 120.
 
 ```bash
 export CARGO_TARGET_DIR="$PWD/target/tmp/validation/cargo-gpu"
@@ -145,7 +147,9 @@ The [native build hook](../build/native_correctness.cmake) substitutes patched s
 
 `CRISPASR_LIB_DIR` selects prebuilt shared libraries and skips the bundled source patches. Match the pinned C ABI, including `crispasr_session_open_with_params`. With the `bundled` feature, supply matching ggml headers and libraries exporting the device registry used by `doctor` and GPU preflight. For Qwen, the external library also needs the language and token setters, equivalent correctness fixes, and free-form context routing through `CRISPASR_QWEN3_HOTWORDS_AS_CONTEXT=1`.
 
-`CRISPASR_SRC_DIR` selects a native source tree containing `CMakeLists.txt`. It must match the pinned ABI and provide the source anchors used by the corrections. The Rust bindings still come from the submodule.
+`CRISPASR_SRC_DIR` selects the bundled inference source tree containing `CMakeLists.txt`. It must match the pinned ABI and provide the source anchors used by the corrections. The Rust bindings come from the submodule.
+
+The [optional quantizer](../build/quantizer.rs) uses the pinned submodule even when the daemon builds against a different source tree or library. Its separate GGML archive uses CrispASR's tensor-name limit. The build compiles a generated copy of the upstream writer that reports incomplete GGUF writes as errors.
 
 For CUDA builds, set `PARAKIT_CUDA_ARCHS` to override ggml's native architecture selection. It passes a nonblank value to `CMAKE_CUDA_ARCHITECTURES` and accepts values such as `89-real` or semicolon-separated lists.
 

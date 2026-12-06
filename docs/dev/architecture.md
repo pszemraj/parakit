@@ -15,7 +15,7 @@ worker thread                owns optional Engine, reload/offload, transcribe ->
 optional sound thread        opens rodio output only while playing cue tones
 notification thread          delivers desktop notifications from a bounded queue
 IPC listener thread          accepts local control connections
-IPC client threads           handle status, stop, copy-last, history, and test-paste
+IPC client threads           handle local control commands
 Linux IBus client thread     watches the helper and sends guarded native commits through GDBus
 Windows clipboard thread     observes clipboard-history acknowledgement when available
 ```
@@ -43,6 +43,8 @@ The worker owns [model residency](../running.md#idle-model-offload). A shared ac
 Without `--verbose`, startup discards process-wide stderr during model opening. Reload filters only Parakeet's two informational loader lines, leaving native errors and concurrent diagnostics visible.
 
 IPC stop wakes the worker and waits for its engine to be destroyed before running native process teardown. The lifetime guard is registered before IPC startup and transferred with the engine. Stop shares a bounded budget with insertion completion, without holding the insertion mutex while waiting for the worker. If the budget expires, immediate process termination avoids racing C++ static destructors with live native buffers. A failed hotkey backend returns to the daemon owner, which uses the same handshake before exiting with status 2.
+
+The main thread saves the launch environment before setting native runtime defaults. On restart, the replacement waits for the singleton lock while the old daemon completes the shutdown handshake. One mutex serializes stop and restart decisions with startup quantization. The quantization guard covers the external process and cache publication. It rejects restart while held, and an accepted shutdown prevents startup from acquiring it. [Daemon control](../running.md#daemon-control)
 
 Live capture drains callback audio through a bounded single-producer/single-consumer ring buffer. Recording uses a session epoch so stale drained samples from a stopped utterance cannot append into the next utterance. Platform stream and pre-roll policies are in [microphone behavior](../running.md#microphone).
 
@@ -89,7 +91,7 @@ Give each rule a stable name, activation, regression coverage, and per-rule hit 
 | `src/ibus_command.rs`, `src/bin/parakit-ibus.rs` | Linux IBus registration, removal, read-only setup status, and the standalone engine executable. |
 | `src/daemon/desktop/ibus/` | Native IBus engine/factory, daemon GDBus client, target lifetimes, and submission evidence. |
 | `src/daemon/desktop/linux_insertion.rs` | Linux insertion-backend selection and recording target capture independent of clipboard paste mode. |
-| `src/daemon/ipc.rs`, `src/daemon/ipc/{client,unix_socket,windows_pipe}.rs` | Local IPC for `status`, `stop`, `copy-last`, `history`, and `test-paste`: shared protocol and in-memory transcript ring buffer, the control client, and the Unix-socket and Windows named-pipe transports. |
+| `src/daemon/ipc.rs`, `src/daemon/ipc/{client,restart,unix_socket,windows_pipe}.rs` | Local control protocol, transcript ring buffer, restart coordination, control client, and platform transports. |
 | `src/daemon/ipc/{history,history_picker}.rs` | Prior-context selection, full-text lookup/copy by daemon-session and entry reference, and the terminal picker. |
 | `src/daemon/desktop/windows_{clipboard_history,focus,input,paste_smoke,security}.rs` | Windows clipboard-history acknowledgement, foreground checks, `SendInput` helpers, deep paste smoke test, and privilege diagnostics. |
 | `src/daemon/{preflight,preflight_ibus,audio/alsa,desktop/session,desktop/wsl,desktop/x11,desktop/inject_smoke}.rs`, `src/daemon/audio/alsa_silence.c`, `src/daemon/macos.rs`, `src/daemon/macos/{permissions,focus,insertion_cgevent,cgevent_ffi,pasteboard,diagnostics}.rs` | Startup checks, macOS TCC/focus/insertion/acknowledgement helpers and event-tap FFI, the macOS and X11 deep paste smoke tests, ALSA stderr suppression, X11/Wayland session and WSL checks, and X11 helpers. |
@@ -114,7 +116,7 @@ Give each rule a stable name, activation, regression coverage, and per-rule hit 
 | `scripts/transcribe_nemo_parakeet.py` | NeMo reference transcription helper. |
 | `build.rs`, `build/{native_link,static_link,openblas_roots,unix_openblas,windows_openblas}.rs` | CrispASR CMake orchestration, accelerator selection, static archive linkage and external-library runtime paths, C++ runtime linkage and device-shim compilation, and cross-platform BLAS discovery. |
 | `build/ibus.rs` | Linux IBus C bridge compilation and target-specific system linkage. |
-| `src/bin/crispasr-quantize.rs`, `build/quantizer.rs`, `build/native/quantizer_windows.cpp` | Optional quantizer target, standalone native build, and Windows UTF-8 argument and path handling. |
+| `src/bin/crispasr-quantize.rs`, `build/quantizer.rs`, `build/native/quantizer_windows.cpp` | [Optional quantizer build](../build.md#crispasr-and-backends) and Windows UTF-8 argument and path handling. |
 | `build/native_correctness.{rs,cmake}`, `build/native/qwen_correctness.hpp` | [Bundled native corrections](../build.md#crispasr-and-backends) compiled from generated source copies. |
 | `build/windows_{artifacts,cuda,manifest}.rs`, `scripts/windows/{build,common,toolchains,install}.ps1` | Windows toolchain discovery, runtime-manifest generation, bundle assembly, and per-user installation. |
 

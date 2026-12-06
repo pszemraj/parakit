@@ -2,7 +2,7 @@
 
 ## Build
 
-Install from a native Apple Silicon terminal. See [installation and Metal builds](build.md#install).
+See [installation and Metal builds](build.md#install).
 
 ## Permissions
 
@@ -30,7 +30,7 @@ Run Parakit again to trigger the prompt, grant permission, and restart the termi
 Run `parakit doctor --deep` from an active GUI login with Accessibility already granted. In `standard` and `terminal` modes it runs two checks.
 
 1. A CoreGraphics event tap observes and suppresses a synthetic Cmd+V chord.
-2. A temporary window receives a unique paste, reads the text back, and verifies the complete restored clipboard payload. The check requires Accessibility acknowledgement when the probe exposes a focused element. On failure, cleanup preserves newer copies, including HTML with the same plain text.
+2. A temporary window receives a unique test string, reads the text back, and verifies the complete restored clipboard payload. The check requires Accessibility acknowledgement when the probe exposes a focused element. Cleanup retries restoration only while the plain-text test string is still on the clipboard. It leaves competing copies in place, including HTML with the same text.
 
 In `direct` mode the suppressed tap only checks for a Unicode key-down, with no probe window.
 
