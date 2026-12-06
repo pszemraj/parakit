@@ -334,7 +334,7 @@ fn run_preset_q6<G>(
     if !options.force && q6.is_file() {
         return Ok(q6);
     }
-    let quantizer = quantize_bin_path()?;
+    let quantizers = find_quantizers()?;
     let _ = writeln!(
         std::io::stderr(),
         "parakit: preparing {preset} Q6_K; a larger temporary download may be needed"
@@ -359,7 +359,7 @@ fn run_preset_q6<G>(
         &temporary_f16
     };
     let _quantization = begin_quantization()?;
-    quantize_gguf(source, &q6, &quantizer, "q6_k", options)?;
+    quantize_gguf(source, &q6, &quantizers, "q6_k", options)?;
     if source == &temporary_f16 {
         remove_if_exists(&temporary_f16)?;
     }
@@ -398,7 +398,7 @@ fn run_official_nemo_with_paths(
         return Ok(paths.q8);
     }
 
-    let quantize_bin = quantize_bin_path()?;
+    let quantizers = find_quantizers()?;
     let nemo_url = net::rewrite_pinned_url(OFFICIAL_NEMO_URL, endpoint);
     let conversion_tools = if options.force || !paths.f16.is_file() {
         Some((converter_script_path()?, python_with_converter_deps()?))
@@ -427,7 +427,7 @@ fn run_official_nemo_with_paths(
             paths.f16.display()
         ));
     }
-    ensure_q8(&paths.f16, &paths.q8, &quantize_bin, options)?;
+    ensure_q8(&paths.f16, &paths.q8, &quantizers, options)?;
 
     cleanup_intermediates(&paths, keep_nemo, keep_f16)?;
     Ok(paths.q8)
@@ -668,28 +668,33 @@ fn convert_f16(
     move_into_place(&staging, f16)
 }
 
-fn ensure_q8(f16: &Path, q8: &Path, quantize_bin: &Path, options: &FetchOptions) -> Result<()> {
-    quantize_gguf(f16, q8, quantize_bin, "q8_0", options)
+fn ensure_q8(f16: &Path, q8: &Path, quantizers: &[PathBuf], options: &FetchOptions) -> Result<()> {
+    quantize_gguf(f16, q8, quantizers, "q8_0", options)
 }
 
 fn quantize_gguf(
     f16: &Path,
     dest: &Path,
-    quantize_bin: &Path,
+    quantizers: &[PathBuf],
     quant: &str,
     options: &FetchOptions,
 ) -> Result<()> {
     let staging = dest.with_extension("gguf.quantizing");
     remove_if_exists(&staging)?;
     // Separately installed conversion tools inherit their own loader environment.
-    let mut command = Command::new(quantize_bin);
-    command
-        .arg(f16)
-        .arg(&staging)
-        .arg(quant)
-        .env("CRISPASR_QWEN3ASR_QUANT_AUDIO", "0");
-    if let Err(err) = options.run_command(
-        &mut command,
+    let mut commands = quantizers.iter().map(|executable| {
+        let mut command = Command::new(executable);
+        command
+            .arg(f16)
+            .arg(&staging)
+            .arg(quant)
+            .env("CRISPASR_QWEN3ASR_QUANT_AUDIO", "0");
+        command
+    });
+    let mut primary = commands.next().expect("at least one quantizer candidate");
+    if let Err(err) = options.run_command_with_fallback(
+        &mut primary,
+        commands,
         &format!("preparing {} model", quant.to_ascii_uppercase()),
     ) {
         let _ = remove_if_exists(&staging);
@@ -735,20 +740,30 @@ fn find_python() -> Result<PathBuf> {
     );
 }
 
-fn quantize_bin_path() -> Result<PathBuf> {
+fn find_quantizers() -> Result<Vec<PathBuf>> {
     let name = exe_name("crispasr-quantize");
     let beside_parakit = env::current_exe()
         .ok()
         .map(|exe| exe.with_file_name(&name))
         .filter(|path| path.is_file());
-    beside_parakit.or_else(|| find_on_path(&name)).with_context(|| {
+    let mut candidates: Vec<_> = beside_parakit.into_iter().collect();
+    if let Some(paths) = env::var_os("PATH") {
+        candidates.extend(
+            env::split_paths(&paths)
+                .map(|dir| dir.join(&name))
+                .filter(|path| path.is_file()),
+        );
+    }
+    candidates.dedup();
+    if candidates.is_empty() {
         let install = if cfg!(windows) {
             "Run this from a Parakit checkout. For a custom app directory, add --install-dir DIR.\n  .\\scripts\\windows\\build.bat --quantizer-only"
         } else {
             "Add the quantizer to your Cargo install with this command.\n  cargo install --locked --git https://github.com/pszemraj/parakit.git parakit --no-default-features --features quantizer --bin crispasr-quantize"
         };
-        format!("{name} was not found beside Parakit or on PATH. {install}")
-    })
+        bail!("{name} was not found beside Parakit or on PATH. {install}");
+    }
+    Ok(candidates)
 }
 
 fn converter_script_path() -> Result<PathBuf> {

@@ -263,7 +263,14 @@ fn main() {
             .output()
             .unwrap();
         assert!(compiled.status.success(), "{compiled:?}");
-        let mut paths = vec![bin];
+        let broken = dir.join("broken-bin");
+        std::fs::create_dir_all(&broken).unwrap();
+        std::fs::write(
+            broken.join(exe_name("crispasr-quantize")),
+            b"not executable",
+        )
+        .unwrap();
+        let mut paths = vec![broken, bin];
         if let Some(existing) = std::env::var_os("PATH") {
             paths.extend(std::env::split_paths(&existing));
         }
@@ -307,13 +314,60 @@ fn failed_q6_quantization_preserves_completed_model_and_cleans_staging() {
         verbose: false,
         source: FetchSource::PresetQ6(ModelPreset::Qwen3Asr06b),
     };
-    let error = quantize_gguf(&f16, &q6, &quantizer, "q6_k", &options).unwrap_err();
+    let error = quantize_gguf(&f16, &q6, &[quantizer], "q6_k", &options).unwrap_err();
     assert!(
         format!("{error:#}").contains("preparing Q6_K model failed"),
         "{error:#}"
     );
     assert_eq!(std::fs::read(&q6).unwrap(), b"completed");
     assert!(!q6.with_extension("gguf.quantizing").exists());
+}
+
+#[test]
+fn quantizer_falls_back_only_after_failed_spawn() {
+    let dir = crate::test_support::fixture_root("parakit-fetch-tests", "quantizer-fallback");
+    let f16 = dir.join("f16.gguf");
+    let q6 = dir.join("q6.gguf");
+    let broken = dir.join(exe_name("broken-quantizer"));
+    let (fails, fallback) = if cfg!(windows) {
+        (dir.join("fails.cmd"), dir.join("fallback.cmd"))
+    } else {
+        (dir.join("fails"), dir.join("fallback"))
+    };
+    std::fs::write(&f16, b"unquantized model").unwrap();
+    std::fs::write(&broken, b"not an executable").unwrap();
+    crate::test_support::write_script_fixture(
+        &fails,
+        if cfg!(windows) {
+            "@exit /b 1\r\n"
+        } else {
+            "#!/bin/sh\nexit 1\n"
+        },
+    );
+    crate::test_support::write_script_fixture(
+        &fallback,
+        if cfg!(windows) {
+            "@copy /Y /B \"%~1\" \"%~2\" >nul\r\n"
+        } else {
+            "#!/bin/sh\ncp \"$1\" \"$2\"\n"
+        },
+    );
+    for verbose in [false, true] {
+        let options = FetchOptions {
+            force: false,
+            quiet: false,
+            verbose,
+            source: FetchSource::PresetQ6(ModelPreset::ParakeetV3),
+        };
+        let quantizers = [broken.clone(), broken.clone(), fallback.clone()];
+        quantize_gguf(&f16, &q6, &quantizers, "q6_k", &options).unwrap();
+        assert_eq!(std::fs::read(&q6).unwrap(), b"unquantized model");
+
+        std::fs::write(&q6, b"existing model").unwrap();
+        let quantizers = [fails.clone(), fallback.clone()];
+        assert!(quantize_gguf(&f16, &q6, &quantizers, "q6_k", &options).is_err());
+        assert_eq!(std::fs::read(&q6).unwrap(), b"existing model");
+    }
 }
 
 #[test]

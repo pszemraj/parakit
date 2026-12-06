@@ -1,8 +1,8 @@
 //! Original Hugging Face checkpoint conversion for the named model presets.
 
 use super::{
-    acquire_artifact_lock, convert_f16, ensure_q8, preset_cache_path, python_with_imports,
-    quantize_bin_path, remove_if_exists, run_command, tool_path, FetchOptions,
+    acquire_artifact_lock, convert_f16, ensure_q8, find_quantizers, preset_cache_path,
+    python_with_imports, remove_if_exists, run_command, tool_path, FetchOptions,
 };
 use crate::model::{ModelPreset, HF_ENDPOINT_ENV, HF_TOKEN_ENV};
 use anyhow::{bail, Context, Result};
@@ -61,7 +61,7 @@ pub(super) fn run(
         return Ok(q8);
     }
 
-    let quantizer = quantize_bin_path()?;
+    let quantizers = find_quantizers()?;
     if options.force || !f16.is_file() {
         let revision = preset.source_revision().expect("source preset revision");
         let downloaded_dir = models_dir
@@ -111,7 +111,7 @@ pub(super) fn run(
             f16.display()
         ));
     }
-    ensure_q8(&f16, &q8, &quantizer, options)?;
+    ensure_q8(&f16, &q8, &quantizers, options)?;
     if !keep_f16 {
         remove_if_exists(&f16)?;
     }
@@ -314,7 +314,7 @@ mod tests {
         assert!(ensure_q8(
             &f16,
             &q8,
-            &quantizer,
+            &[quantizer],
             &options(ModelPreset::Qwen3Asr06b, true)
         )
         .is_err());

@@ -6,7 +6,7 @@ use crate::output::ProgressStage;
 use anyhow::{bail, Context, Result};
 use std::io::Write as _;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 impl FetchOptions {
     // Status writes are best-effort: a closed launching terminal must not
@@ -95,14 +95,63 @@ impl FetchOptions {
     /// # Errors
     /// Reports process startup failures or a failed tool with a concise reason.
     pub(super) fn run_command(&self, command: &mut Command, label: &str) -> Result<()> {
-        if self.verbose && !self.quiet {
+        self.run_command_with_fallback(command, std::iter::empty(), label)
+    }
+
+    /// Run a conversion tool, using the fallback only if process creation fails.
+    ///
+    /// # Arguments
+    /// * `command` - Preferred converter or quantizer command.
+    /// * `fallbacks` - Other commands to try when an earlier one cannot start.
+    /// * `label` - Short description shown while the command runs.
+    ///
+    /// # Returns
+    /// Success when the launched tool exits successfully.
+    ///
+    /// # Errors
+    /// Reports startup or completion errors from the tool.
+    pub(super) fn run_command_with_fallback(
+        &self,
+        command: &mut Command,
+        mut fallbacks: impl Iterator<Item = Command>,
+        label: &str,
+    ) -> Result<()> {
+        let verbose = self.verbose && !self.quiet;
+        let _progress = if verbose {
             self.status(format_args!("parakit: {label}..."));
-            return super::run_command(command, label);
+            None
+        } else {
+            Some(ProgressStage::new(
+                format!("parakit: {label}..."),
+                self.quiet,
+            ))
+        };
+        let spawn = |command: &mut Command| {
+            if !verbose {
+                command
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped());
+            }
+            command.spawn()
+        };
+        let mut launched = spawn(command);
+        while launched.is_err() {
+            let Some(mut fallback) = fallbacks.next() else {
+                break;
+            };
+            launched = spawn(&mut fallback);
         }
-        let _progress = ProgressStage::new(format!("parakit: {label}..."), self.quiet);
-        let output = command
-            .output()
-            .with_context(|| format!("{label}: could not start tool"))?;
+        let mut child = launched.with_context(|| format!("{label}: could not start tool"))?;
+        let wait_context = || format!("{label}: could not wait for tool");
+        if verbose {
+            let status = child.wait().with_context(wait_context)?;
+            if !status.success() {
+                bail!("{label} failed with status {status}");
+            }
+            return Ok(());
+        }
+        let output = child.wait_with_output().with_context(wait_context)?;
         if output.status.success() {
             return Ok(());
         }
