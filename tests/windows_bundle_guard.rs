@@ -213,6 +213,7 @@ fn installed_quantizer_reads_and_writes_unicode_paths() {
 #[test]
 fn installer_adds_only_the_quantizer_to_an_existing_app() {
     use std::fs;
+    use std::os::windows::fs::OpenOptionsExt;
 
     let root = common::fixture_root("windows-bundle-guard", "quantizer-only");
     let bundle = root.join("bundle");
@@ -221,24 +222,52 @@ fn installer_adds_only_the_quantizer_to_an_existing_app() {
     fs::create_dir_all(&install).unwrap();
     let app = install.join("parakit.exe");
     let runtime = install.join("runtime.dll");
+    let incoming = bundle.join("crispasr-quantize.exe");
+    let helper = install.join("crispasr-quantize.exe");
     fs::write(&app, b"installed app").unwrap();
     fs::write(&runtime, b"installed runtime").unwrap();
-    fs::write(bundle.join("crispasr-quantize.exe"), b"quantizer").unwrap();
+    fs::write(&incoming, b"quantizer").unwrap();
 
     let installer =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/windows/install.ps1");
-    let output = run_powershell(&format!(
+    let command = format!(
         "Set-Location -LiteralPath '{}'; & '{}' -BundleDir '.\\bundle' -InstallDir '.\\install' -QuantizerOnly -NoUserPath",
         quote_powershell_path(&root),
         quote_powershell_path(&installer),
-    ));
+    );
+    let output = run_powershell(&command);
     assert!(output.status.success(), "installer failed: {output:?}");
+    assert_eq!(fs::read(&helper).unwrap(), b"quantizer");
+
+    // A failed copy and a failed replacement both preserve the original.
+    const FILE_SHARE_NONE: u32 = 0;
+    const FILE_SHARE_READ: u32 = 1;
+    fs::write(&incoming, b"updated quantizer").unwrap();
+    for (path, share_mode) in [(&incoming, FILE_SHARE_NONE), (&helper, FILE_SHARE_READ)] {
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(share_mode)
+            .open(path)
+            .unwrap();
+        let output = run_powershell(&command);
+        drop(held);
+        assert!(!output.status.success(), "{output:?}");
+        assert_eq!(fs::read(&helper).unwrap(), b"quantizer");
+        assert_eq!(fs::read_dir(&install).unwrap().count(), 3);
+    }
+
+    let output = run_powershell(&command);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read(&helper).unwrap(), b"updated quantizer");
+    fs::remove_file(&incoming).unwrap();
+    fs::create_dir(&incoming).unwrap();
+    let output = run_powershell(&command);
+    assert!(!output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("missing the quantizer file"));
+    assert_eq!(fs::read(&helper).unwrap(), b"updated quantizer");
     assert_eq!(fs::read(&app).unwrap(), b"installed app");
     assert_eq!(fs::read(&runtime).unwrap(), b"installed runtime");
-    assert_eq!(
-        fs::read(install.join("crispasr-quantize.exe")).unwrap(),
-        b"quantizer"
-    );
+    assert_eq!(fs::read_dir(&install).unwrap().count(), 3);
 }
 
 #[cfg(windows)]
@@ -344,7 +373,18 @@ fn installer_replaces_unmarked_default_bundle_and_removes_stale_backend_files() 
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(fs::read(quantizer).unwrap(), b"bundled update");
+    assert_eq!(fs::read(&quantizer).unwrap(), b"bundled update");
+
+    let incoming = bundle.join("crispasr-quantize.exe");
+    fs::remove_file(&incoming).unwrap();
+    fs::create_dir(incoming).unwrap();
+    let output = installer_command(&bundle, &install)
+        .env("LOCALAPPDATA", &local_app_data)
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("quantizer must be a file"));
+    assert_eq!(fs::read(&quantizer).unwrap(), b"bundled update");
 }
 
 #[cfg(windows)]

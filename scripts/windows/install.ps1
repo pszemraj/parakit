@@ -58,6 +58,9 @@ function Assert-Bundle {
             throw "Bundle is missing required runtime file: $required"
         }
     }
+    if (Test-Path -LiteralPath (Join-Path $Path "crispasr-quantize.exe") -PathType Container) {
+        throw "Bundle quantizer must be a file: crispasr-quantize.exe"
+    }
 
     return $manifest
 }
@@ -399,8 +402,25 @@ Assert-InstallDir $installFull
 
 if ($QuantizerOnly) {
     Assert-ExistingParakitInstall $installFull
-    Copy-Item -LiteralPath (Join-Path $bundleFull "crispasr-quantize.exe") -Destination $installFull -Force
-    Write-Host "Installed: $(Join-Path $installFull 'crispasr-quantize.exe')"
+    $source = Join-Path $bundleFull "crispasr-quantize.exe"
+    if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+        throw "Bundle is missing the quantizer file: $source"
+    }
+    $destination = Join-Path $installFull "crispasr-quantize.exe"
+    $nonce = [System.Guid]::NewGuid().ToString("N")
+    $staging = Join-Path $installFull ".crispasr-quantize.installing-$nonce"
+    try {
+        # Finish the copy before replacing a working helper.
+        [System.IO.File]::Copy($source, $staging)
+        if (Test-Path -LiteralPath $destination -PathType Leaf) {
+            [System.IO.File]::Replace($staging, $destination, [NullString]::Value)
+        } else {
+            [System.IO.File]::Move($staging, $destination)
+        }
+    } finally {
+        [System.IO.File]::Delete($staging)
+    }
+    Write-Host "Installed: $destination"
     return
 }
 
