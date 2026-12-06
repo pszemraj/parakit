@@ -4,6 +4,8 @@
 
 Build with the [Windows bundle scripts](../scripts/windows/README.md) or [install an existing bundle](../scripts/windows/README.md#install-an-existing-bundle). Run the daemon from a native Windows terminal for desktop input. See [first run](running.md#first-run).
 
+For local Q6_K preparation, include the helper in the original build or [add just the quantizer to an existing install](../scripts/windows/README.md#install-the-q6_k-quantizer).
+
 ## Microphone Permissions
 
 In Windows 11, open Settings > Privacy & security > Microphone and enable microphone access for desktop apps. On Windows 10, use Settings > Privacy > Microphone. See [Microsoft's permission instructions](https://support.microsoft.com/en-us/windows/privacy/turn-on-app-permissions-for-your-microphone-in-windows), then rerun `parakit doctor`.

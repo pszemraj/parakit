@@ -23,7 +23,7 @@ parakit rules test "Try QUAN, quandary, rust and RUST"
 
 With default cleaning settings, the `Clean:` line reads `Try Qwen, quandary, Rust and RUST`. Sentence capitalization runs before exact-case matching, so lowercase `rust` at the start of a sentence can arrive as `Rust`. A correction cannot trigger another correction in the same pass. For example, `quan = "Qwen"` produces `Qwen` even if a separate entry maps `qwen` to `qwen3`.
 
-Apply the changes with the [configuration restart workflow](configuration.md#validation-and-recovery). Find individual corrections by name, such as `replace-word:quan`, in the [rule list](#inspect-and-test) and [transcription logs](logging.md#transcription-record-fields). Use [regex rules](#user-rules) for phrases and patterns.
+Use `parakit restart` to apply [validated changes](configuration.md#validation-and-recovery) to a running daemon. Find individual corrections by name, such as `replace-word:quan`, in the [rule list](#inspect-and-test) and [transcription logs](logging.md#transcription-record-fields). Use [regex rules](#user-rules) for phrases and patterns.
 
 ## Profiles
 
@@ -219,7 +219,7 @@ The [reference](config_reference.toml) defines the regex syntax and the position
 
 ### Edit Rules Without Rebuilding
 
-Follow the [edit, validation, and restart workflow](configuration.md#validation-and-recovery). User rules need no Cargo build, model download, or conversion.
+[Validate the file](configuration.md#validation-and-recovery), then use `parakit restart` to apply the changes to a running daemon. User rules need no Cargo build, model download, or conversion.
 
 A built-in rule can be replaced by disabling it and adding a differently named regex rule. Behavior such as numeric parsing and sentence capitalization is implemented by [built-in passes](dev/architecture.md#cleaner-rules).
 

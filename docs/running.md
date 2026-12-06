@@ -17,7 +17,7 @@ parakit doctor --deep
 
 `--verbose` and `--quiet` work before or after the command. `--quiet doctor` runs the same checks with the normal report suppressed. The deep insertion check depends on the desktop backend.
 
-Startup takes the lock and checks the hotkey and insertion backends before opening the microphone or acquiring a model. Once its control endpoint is up, the daemon accepts `status` and `stop` while it prepares and loads the model. The ready line appears after the model warms.
+Startup takes the lock and checks the hotkey and insertion backends before opening the microphone or acquiring a model. Once its control endpoint is up, the daemon accepts `status`, `stop`, and `restart` while it prepares and loads the model. The ready line appears after the model warms.
 
 Start with `parakit` once checks pass. The ready line shows the shortcut for your platform (`Ctrl+Space` on Linux and Windows, `Left Control+Space` on macOS). Hold the shortcut to speak and release to insert. Foreground dictation shows the raw and cleaned transcripts when cleaning changes the text. Use `--verbose` for audio formats, diagnostics, and timings.
 
@@ -72,7 +72,7 @@ mkdir -p "$HOME/.local/state/parakit"
 nohup parakit --quiet >/dev/null 2>>"$HOME/.local/state/parakit/parakit.err" &
 ```
 
-Stop it with [`parakit stop`](#daemon-control).
+Apply saved config edits with [`parakit restart`](#daemon-control). End the session with `parakit stop`.
 
 ## Daemon Control
 
@@ -90,7 +90,7 @@ parakit history --text N
 parakit test-paste "hello from parakit"
 ```
 
-`parakit status` reports the current phase, last transcript size, package versions, and cleaner revisions. `parakit --version` identifies the CLI binary launched by your shell. Installing a new binary at the same path leaves the old daemon running until you restart it. When upgrading from a daemon older than 0.5.6, run `parakit stop` and start again with your usual options once.
+`parakit status` reports the current phase, last transcript size, package versions, and cleaner revisions. `parakit --version` identifies the CLI binary launched by your shell. After upgrading the daemon binary at its original path, use `parakit restart` to load the new version. If the running daemon predates 0.5.6, or the new binary is at a different path, run `parakit stop` and then start the new binary with your usual options.
 
 Use `parakit --verbose status` to inspect the running process, uptime, dictation count, microphone, model filename, compute device, and effective settings. Preset and Qwen details appear when applicable. Linux also reports its hotkey and insertion backends. During startup these details may be unavailable. See [idle offload](#idle-model-offload) for residency and reload diagnostics.
 
@@ -98,7 +98,7 @@ Use `parakit --verbose status` to inspect the running process, uptime, dictation
 
 `parakit restart` launches a new daemon process with the original arguments, working directory, and environment, then shuts down the old one. The new daemon reads configuration from disk and starts a fresh in-memory history. The command prints the new PID while startup continues in the background. Check `parakit --verbose status` for the new PID and readiness, and use `parakit stop` to end the new process.
 
-With the endpoint absent and the lock free, `status` and `stop` report that parakit is not running and exit successfully. `restart`, `history`, `copy-last`, and `test-paste` require a running daemon. If `start` finds a responsive daemon already running, it exits successfully and reports any startup options it could not apply. To change those options, stop the daemon and start it again.
+With the endpoint absent and the lock free, `status` and `stop` report that parakit is not running and exit successfully. `restart`, `history`, `copy-last`, and `test-paste` require a running daemon. If `start` finds a responsive daemon already running, it exits successfully and reports any startup options it could not apply. To change launch flags or environment variables, run `parakit stop` and then `parakit start` with the new settings.
 
 History holds recent transcripts from the current daemon session, including those whose insertion was blocked or failed. Transcripts that sanitize to whitespace are discarded. `copy-last` copies the newest transcript. For example, `parakit copy-last 3` copies the third-newest. Configure the capacity or turn history off with `daemon.transcript_history` in the [configuration reference](config_reference.toml).
 
@@ -169,14 +169,14 @@ The experimental [Qwen3-ASR presets](models/qwen3-asr.md) add language controls 
 
 Parakeet v3 follows the provider's `main` revision and stores Q8_0 at the cache root. The other Q8_0 presets use pinned provider commits and [revision-specific cache paths](#other-gguf-builds). `fetch --force` downloads the catalog's selected revision again.
 
-For Q6_K, choose a preset and add `--quantize q6_k`. Start directly or prepare the same cached artifact in advance.
+To prepare Q6_K for the first time, [install the optional quantizer](build.md#install-the-q6_k-quantizer). Then choose a preset and add `--quantize q6_k`. Start directly or prepare the same cached artifact in advance. If a command failed because the quantizer was missing, rerun it after installing the helper.
 
 ```bash
 parakit fetch --model-preset qwen3-asr-1.7b --quantize q6_k
 parakit start --model-preset qwen3-asr-1.7b --quantize q6_k
 ```
 
-To use the preset every day, set these keys in your existing `[daemon]` section and start with `parakit`. [Configuration](configuration.md)
+To use the preset every day, set these keys in your existing `[daemon]` section. Start with `parakit`, or use `parakit restart` if the running daemon takes its model selection from the file. [Configuration and CLI overrides](configuration.md#validation-and-recovery)
 
 ```toml
 [daemon]
@@ -184,7 +184,7 @@ model_preset = "qwen3-asr-1.7b"
 quantize = "q6_k"
 ```
 
-First-time Q6_K preparation needs the [optional quantizer](build.md#install-the-q6_k-quantizer). Parakit looks beside its executable and then on `PATH` for `crispasr-quantize` (`crispasr-quantize.exe` on Windows). Preparation uses the provider revision's F16 GGUF and prints a notice even in quiet mode. It reuses a user-fetched F16 or downloads its own intermediate, removing that file on success and retaining it on failure for retry. `fetch --force` rebuilds Q6_K from a fresh intermediate and preserves user-fetched F16 files. Cached Q6_K can start offline without the quantizer.
+Parakit looks beside its executable and then on `PATH` for `crispasr-quantize` (`crispasr-quantize.exe` on Windows). Preparation uses the provider revision's F16 GGUF and prints a notice even in quiet mode. It reuses a user-fetched F16 or downloads its own intermediate, removing that file on success and retaining it on failure for retry. `fetch --force` rebuilds Q6_K from a fresh intermediate and preserves user-fetched F16 files. Cached Q6_K can start offline without the quantizer.
 
 Qwen Q6_K retains a Q8_0-or-higher audio encoder. Parakeet quantizes eligible encoder and decoder matrices to Q6_K. Unsupported tensors keep higher precision. The WAV helper accepts the same precision flag with a preset. For original checkpoints, use the separate [source rebuild workflow](dev/README.md#source-rebuild), which produces Q8_0. `fetch --quantize q6_k` conflicts with `--from-source`, a custom source, `--file`, and `--sha256`.
 
@@ -281,4 +281,4 @@ parakit start --no-sounds
 
 ## Configuration
 
-To keep options across restarts, [edit the config file](configuration.md#validation-and-recovery). Look up accepted keys and values in the [configuration reference](config_reference.toml).
+[Edit and validate the config file](configuration.md#validation-and-recovery), then run `parakit restart` to apply the changes to a running daemon. Look up accepted keys and values in the [configuration reference](config_reference.toml).

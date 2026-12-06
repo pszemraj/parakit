@@ -16,7 +16,7 @@ Check readiness in the same terminal app you use to launch Parakit.
 parakit doctor
 ```
 
-`doctor` can trigger the Accessibility prompt. The first capture can trigger the Microphone prompt. Restart Parakit after granting access, then continue with the [first run](running.md#first-run).
+`doctor` can trigger the Accessibility prompt. The first capture can trigger the Microphone prompt. After granting access, use `parakit restart` if the daemon is running. If startup was blocked, retry the [first run](running.md#first-run).
 
 ### Recovering From a Denied Prompt
 
@@ -49,7 +49,7 @@ If the shortcut opens the input-source switcher or Parakit does not respond, che
 1. Open System Settings > Keyboard > Keyboard Shortcuts.
 2. Check Input Sources for shortcuts assigned to `Control+Space` or `Control+Option+Space`, and disable or change them.
 3. Check other shortcut categories for warning icons; macOS marks conflicting shortcuts there.
-4. Restart parakit and rerun `parakit doctor`.
+4. If the daemon is running, use `parakit restart`. If startup was blocked, rerun `parakit doctor` before starting it.
 
 ## Insertion
 

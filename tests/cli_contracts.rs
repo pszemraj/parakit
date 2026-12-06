@@ -155,7 +155,7 @@ fn status_distinguishes_cli_daemon_and_unreported_versions() {
             } else {
                 assert!(text.contains("daemon version: unreported"), "{text}");
                 assert!(
-                    text.contains("restart the daemon after upgrading"),
+                    text.contains("After upgrading, use `parakit stop` and start the new binary"),
                     "{text}"
                 );
             }
@@ -164,6 +164,7 @@ fn status_distinguishes_cli_daemon_and_unreported_versions() {
                 differs,
                 "{text}"
             );
+            assert_eq!(text.contains("use `parakit restart`"), differs, "{text}");
         }
     }
 }

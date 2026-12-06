@@ -32,7 +32,7 @@ pub(super) fn run_config_command(config_cli: &ConfigCli, quiet: bool) -> Result<
         ConfigCommand::Edit => {
             edit_config_file()?;
             if !quiet {
-                outln!("Changes apply on the next start.")?;
+                outln!("If the daemon is running, use `parakit restart` to apply your changes.")?;
             }
         }
     }

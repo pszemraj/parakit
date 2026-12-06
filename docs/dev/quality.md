@@ -184,7 +184,7 @@ Use the same executable and isolated configuration for worker simulation, `confi
 
 Run the pinned WAV with `--no-cleaning` to check recognition, then with `--cleaning --log-dir PATH` to check post-processing. Feed that run's exact JSONL `raw` text to `rules test`. Compare `Clean:` with JSONL `cleaned` and check rule names and order. Match the worker's effective cleaning overrides in the preview. [Rule preview options](../cleaning-rules.md#inspect-and-test)
 
-Restart with the same configuration and compare config read-back, `ruleset_id`, and `cleaner_version`. On a quiet run with a prepared model, verify empty stdout, record any stderr warnings, and check the JSONL for a cleaned transcript and a skipped insertion with no paste event. [Transcription and insertion fields](../logging.md)
+Rerun the simulation with the same configuration and compare config read-back, `ruleset_id`, and `cleaner_version`. On a quiet run with a prepared model, verify empty stdout, record any stderr warnings, and check the JSONL for a cleaned transcript and a skipped insertion with no paste event. [Transcription and insertion fields](../logging.md)
 
 ## NeMo Reference Helper
 
@@ -344,7 +344,7 @@ Check:
 - releasing Control before Space, and Space before Control, each stops recording once;
 - releasing Alt or Option during contextual recording preserves the press-time mode and recording;
 - an occupied optional context shortcut warns without disabling the original shortcut on registered backends;
-- enabling `qwen.context_on_default_hotkey` and restarting applies context to the original shortcut and leaves the extra shortcut unregistered; disabling it and restarting restores ordinary dictation and the extra shortcut;
+- enabling `qwen.context_on_default_hotkey` and running `parakit restart` applies context to the original shortcut and leaves the extra shortcut unregistered. Disable it and run `parakit restart` again to check that ordinary dictation and the extra shortcut return;
 - on Windows, `Ctrl+Right Alt+Space` and, on AltGr layouts, `AltGr+Space` are consumed without recording while the extra shortcut is registered;
 - focus changes do not paste into the new target;
 - short speech is padded and transcribed, with ordinary inference below one second; silence leaves history and the receiving application unchanged;

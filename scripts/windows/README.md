@@ -52,7 +52,7 @@ To add the quantizer to an existing app directory, run the helper-only install. 
 scripts\windows\build.bat --quantizer-only
 ```
 
-The add-on leaves `parakit.exe`, its runtime DLLs, and User `PATH` in place. It uses the base Windows build toolchain for any installed backend. With `--no-install`, the script prints the built executable's path.
+The add-on leaves `parakit.exe`, its runtime DLLs, and User `PATH` in place. It uses the base Windows build toolchain for any installed backend. With `--no-install`, the script prints the built executable's path. After installing, retry the [Q6_K preparation](../../docs/running.md#model-presets) that needed the helper.
 
 A full reinstall or backend switch keeps the installed quantizer. Include `--with-quantizer` on a later build to update it with the pinned CrispASR version.
 

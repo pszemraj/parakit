@@ -63,7 +63,7 @@ parakit rules test "A representative dictation to clean."
 parakit rules list
 ```
 
-Run [`parakit restart`](running.md#daemon-control) to load the edited configuration with your original startup arguments. To change [startup flags](running.md#background-use), stop the daemon and start it again. Startup checks the model file, device, desktop input, microphone, and permissions. [Logging](logging.md) checks its output directory when a record is ready to write.
+If the daemon is running, use [`parakit restart`](running.md#daemon-control) to load the edited file. The original startup flags still override file settings. To change those flags or the launch environment, run `parakit stop` and start Parakit with the new settings. Startup checks the model file, device, desktop input, microphone, and permissions. [Logging](logging.md) checks its output directory when a record is ready to write.
 
 `config show`, `doctor`, `rules`, daemon startup, and PTT simulation load the file. You can repair invalid TOML with `config edit` and stop a running daemon with `parakit stop`. The other config and daemon control commands, `fetch`, `cache`, and Linux `ibus` commands run independently of the file contents.
 
@@ -124,7 +124,7 @@ Windows. Each model open sets these to the effective daemon.threads count, 1, an
 
 ### Native Inference Controls
 
-These controls have no TOML keys or CLI flags. Parakit preserves existing values, including empty strings. Set overrides in the launching environment and restart after changes.
+These controls have no TOML keys or CLI flags. Parakit preserves existing values, including empty strings. To change an override, run `parakit stop`, then start Parakit from the shell with the updated environment.
 
 Every command defaults `CRISPASR_FC_PW_Q8` and `CRISPASR_FC_FUSED_QKV` to `0` at process start. The native library caches these two controls after the first read.
 

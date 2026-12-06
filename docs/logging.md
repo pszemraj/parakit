@@ -8,7 +8,7 @@ To log completed dictations for a daemon session, pass a directory at startup.
 parakit start --log-dir "$HOME/.parakit/logs"
 ```
 
-Set `logging.dir` in [config.toml](configuration.md) to keep logging across restarts. Logging is off by default. Files contain plaintext transcripts and insertion metadata. Audio and console output are excluded. Protect the directory and rotate or delete old files yourself.
+Set `logging.dir` in [config.toml](configuration.md) to retain the directory across sessions. Use `parakit restart` to apply the edit to a running daemon. Logging is off by default. Files contain plaintext transcripts and insertion metadata. Audio and console output are excluded. Protect the directory and rotate or delete old files yourself.
 
 The first write creates the directory. Both records append to `parakit-YYYY-MM-DD.jsonl` for the transcription's local date, even if insertion finishes after midnight. Each append and any rollback take an exclusive file lock. The worker flushes each line before continuing, without a filesystem sync guarantee. An interrupted write can leave a partial last line. Logging errors go to stderr when available. Dictation continues after a log or console write failure.
 

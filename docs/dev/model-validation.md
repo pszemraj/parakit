@@ -89,10 +89,10 @@ Get-CimInstance Win32_OperatingSystem | Out-File "target\tmp\new-models\windows\
 Get-CimInstance Win32_ComputerSystem | Out-File "target\tmp\new-models\windows\hardware.txt"
 Get-CimInstance Win32_VideoController | Out-File "target\tmp\new-models\windows\hardware.txt" -Append
 $Backends = @("cpu") # Add vulkan or cuda only when its SDK and supported device are available.
-foreach ($Backend in $Backends) { .\scripts\windows\build.ps1 --backend $Backend --no-install }
+foreach ($Backend in $Backends) { .\scripts\windows\build.ps1 --backend $Backend --with-quantizer --no-install }
 ~~~
 
-For each backend, extract a fresh bundle, add its DLL directory to the process PATH, and build its matching WAV helper. The script records the matrix and [Qwen sequence](#qwen-options-long-input-and-reload) separately for each backend. [Quantizer installation](README.md#source-rebuild)
+Use a fresh bundle for each backend, add its DLL directory to the process PATH, and build its matching WAV helper. The quantizer ships beside Parakit in these bundles. The script records the matrix and [Qwen sequence](#qwen-options-long-input-and-reload) separately for each backend. [Windows quantizer options](../../scripts/windows/README.md#install-the-q6_k-quantizer)
 
 ~~~powershell
 $Fixtures = Join-Path $PWD "target\tmp\new-models\fixtures"
@@ -183,7 +183,7 @@ Use `silence.wav` and `noise-only.wav` as synthetic controls for unwanted insert
 Use isolated configuration for the tested preset, precision, device, and Qwen options; leave installed settings intact. Check both Qwen sizes, both precisions, and one Parakeet preset on each available native device path. Follow the general [desktop smoke checks](quality.md#runtime-smoke-checks) as well.
 
 1. Dictate a sentence with a negation, number, and the word language. Confirm one insertion, inspect the transcript, and repeat with normal cleaning enabled.
-2. Stop and restart the isolated daemon without CLI overrides; confirm saved selection and Qwen options persist.
+2. Launch the isolated daemon without CLI overrides. Use `parakit restart`, then verify the new PID, saved selection, and Qwen options with `parakit --verbose status`.
 3. Record quiet speech, breathless speech, and nonspeech with real fan, keyboard, breathing, or microphone handling sounds. Record the environment and listen to disagreements. Do not add or assume a new VAD or rejection rule from these checks.
 
 Check status, history, logs, and inserted text after each run. Mark each item pass, fail, or pending with evidence. Listen to the actual recordings to adjudicate recognition; follow the [reference comparison procedure](quality.md#recommended-ab-procedure) when outputs disagree. VRAM-pressure tests and physical stop-to-insert p50/p95 measurements are separate runs.

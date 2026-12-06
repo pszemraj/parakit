@@ -124,10 +124,10 @@ fn print_status_versions(daemon_version: Option<&str>, daemon_cleaner: Option<u3
                 daemon_cleaner.map_or_else(|| "unreported".to_owned(), |value| value.to_string());
             outln!("daemon version: {version} (cleaner {cleaner})")?;
             if version != cli_version || daemon_cleaner.is_some_and(|value| value != cli_cleaner) {
-                outln!("parakit: CLI and daemon versions differ; run `parakit stop`, then start again with your usual options")?;
+                outln!("parakit: CLI and daemon versions differ. For an in-place upgrade from 0.5.6 or newer, use `parakit restart`. Otherwise use `parakit stop` and start the new binary with your usual options.")?;
             }
         }
-        None => outln!("daemon version: unreported (restart the daemon after upgrading)")?,
+        None => outln!("daemon version: unreported. After upgrading, use `parakit stop` and start the new binary with your usual options.")?,
     }
     Ok(())
 }

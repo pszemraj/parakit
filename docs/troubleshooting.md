@@ -23,13 +23,13 @@ Follow the checks for [passive X11](linux-desktop.md#passive-x11-listen), [focus
 1. Run `parakit test-paste "hello from parakit"` from a disposable text prompt with the daemon running. This exercises insertion without recording audio.
 2. Check `parakit doctor --deep` on [Linux](linux-desktop.md#deep-doctor-check), [macOS](macos-desktop.md#doctor---deep), or [Windows](windows-desktop.md#doctor---deep). The check depends on the selected insertion backend and mode.
 3. Inspect the target before retrying. For an unconfirmed paste, check the [logged outcome](logging.md#insertion-outcomes) and recover the transcript from [daemon history](running.md#daemon-control) or an enabled clipboard history manager.
-4. If the shortcut is wrong for the target, stop the daemon and restart with [the appropriate paste mode](running.md#insertion). For a target switch, focus rejection, or elevated Windows application, see [focus changes](running.md#focus-changes).
+4. If the shortcut is wrong for the target, set `daemon.paste_mode` to the [appropriate paste mode](running.md#insertion) and run `parakit restart`. If you set the mode with `--paste-mode`, use `parakit stop` and start with the new flag value. For a target switch, focus rejection, or elevated Windows application, see [focus changes](running.md#focus-changes).
 
 ## macOS Paste Could Not Be Confirmed
 
 Inspect the target first. If the transcript is missing and the notification says it was copied, press `Cmd+V`. If the notification says the clipboard changed, recover the transcript with `parakit copy-last` when history is enabled.
 
-For a recurring warning in one app, run `sleep 3 && parakit test-paste "hello from parakit"` in a terminal and focus an empty field in the app during the delay. If the text lands but [paste confirmation](macos-desktop.md#insertion) keeps timing out, stop the daemon and restart with `parakit start --paste-mode direct` for that application.
+For a recurring warning in one app, run `sleep 3 && parakit test-paste "hello from parakit"` in a terminal and focus an empty field in the app during the delay. If the text lands but [paste confirmation](macos-desktop.md#insertion) keeps timing out, try direct mode. Set `daemon.paste_mode = "direct"` and run `parakit restart`, or run `parakit stop` and start with `--paste-mode direct` to override the file for that session.
 
 ## Wrong Microphone
 
@@ -45,11 +45,13 @@ See [microphone switching](running.md#microphone) for Bluetooth and device chang
 
 ## Model Reload Fails After Idle
 
-Read `model error` and the model filename in `parakit --verbose status`. Locate a cached model with `parakit cache list`, or check the custom path supplied with `-m` or `daemon.model`. Use `parakit --verbose doctor` to inspect visible devices, then press the hotkey to retry. Restart after changing the model path or device setting. See [idle model offload](running.md#idle-model-offload) or, for high memory use after offload, [allocation ownership](dev/memory.md#allocation-ownership).
+Read `model error` and the model filename in `parakit --verbose status`. Locate a cached model with `parakit cache list`, or check the custom path supplied with `-m` or `daemon.model`. Use `parakit --verbose doctor` to inspect visible devices, then press the hotkey to retry. After changing the model path or device in the config file, run `parakit restart`. To change the corresponding launch flags, run `parakit stop` and start with the new flags. See [idle model offload](running.md#idle-model-offload) or, for high memory use after offload, [allocation ownership](dev/memory.md#allocation-ownership).
 
 ## Build And Model Issues
 
 For a missing CrispASR path dependency, follow [submodule setup](build.md#install). For missing headers or libraries, check [native dependencies](build.md#native-dependencies). For model paths, cache inspection, or a fresh download, see [model cache](running.md#model-cache).
+
+If `crispasr-quantize` or `crispasr-quantize.exe` is missing, [add the quantizer to your existing install](build.md#install-the-q6_k-quantizer) and retry the failed `fetch` or `start` command.
 
 ## Downloads Behind A Corporate Proxy
 

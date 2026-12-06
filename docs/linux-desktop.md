@@ -41,7 +41,7 @@ parakit --verbose status
 
 `ibus status` reports the registration file, build support, connection, engine discovery, and active engine. To verify delivery, focus a disposable field in the application and check that it receives the test text. See [`test-paste`](running.md#daemon-control).
 
-Upgrade `parakit` and `parakit-ibus` together and restart the daemon. If `Ctrl+Space` passes through after a protocol upgrade, log out and back in so IBus loads the new helper. Re-run `ibus install` when migrating from a component that launched `parakit ibus engine` or changing the executable path or layout.
+Upgrade `parakit` and `parakit-ibus` together, then [use `parakit restart` for an in-place upgrade](running.md#daemon-control). If `Ctrl+Space` passes through after a protocol upgrade, log out and back in so IBus loads the new helper. Re-run `ibus install` when migrating from a component that launched `parakit ibus engine` or changing the executable path or layout.
 
 To remove the integration, select another input source, remove Parakit from the desktop's source list, then run the uninstall command.
 

@@ -45,6 +45,10 @@ Move bundled executables with their `bin` directory, including installs created 
 
 ### Install the Q6_K quantizer
 
+The optional quantizer prepares new Q6_K models from GGUF. [Source rebuilds](dev/README.md#source-rebuild) also need Python and the model converters. Hosted Q8_0 downloads and cached Q6_K models work without the helper.
+
+#### macOS and Linux
+
 On macOS and Linux, add `--features quantizer` to install `crispasr-quantize` alongside Parakit. Combine it with your accelerator feature if needed, for example `--features metal,quantizer`.
 
 ```bash
@@ -53,7 +57,7 @@ cargo install --locked --git https://github.com/pszemraj/parakit.git parakit --f
 cargo install --locked --path . --features quantizer
 ```
 
-Cargo keeps the optional executable when you upgrade the daemon alone. To add or update just the quantizer in an existing install, select its binary and use the same `--root` if you set one.
+To add or update just the quantizer in an existing install, select its binary and use the same `--root` if you set one. Cargo keeps the helper when you upgrade the daemon alone.
 
 ```bash
 cargo install --locked --git https://github.com/pszemraj/parakit.git parakit --no-default-features --features quantizer --bin crispasr-quantize
@@ -61,7 +65,9 @@ cargo install --locked --git https://github.com/pszemraj/parakit.git parakit --n
 cargo install --locked --path . --no-default-features --features quantizer --bin crispasr-quantize
 ```
 
-On Windows, use `--with-quantizer` for a full install or `--quantizer-only` to add the helper to an existing install. [Windows commands](../scripts/windows/README.md#install-the-q6_k-quantizer)
+#### Windows
+
+From a Parakit checkout, add `--with-quantizer` to a full install with your preferred backend. For an existing installation, use `--quantizer-only` to add just the helper. [Windows build and bundle commands](../scripts/windows/README.md#install-the-q6_k-quantizer)
 
 ## Isolated Development Builds
 

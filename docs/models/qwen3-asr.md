@@ -22,7 +22,7 @@ model_preset = "qwen3-asr-1.7b"
 enabled = false
 ```
 
-These examples disable English transcript cleanup for multilingual speech.
+These examples disable English transcript cleanup for multilingual speech. After editing the file, run `parakit restart` if the daemon is running.
 
 `--qwen-language en` (or `English`) selects English as the source language. The default, `auto`, detects the language from audio. `--qwen-max-new-tokens N` sets the per-chunk generation budget. Both apply to Qwen presets and local GGUF files loaded by the Qwen backend. See `[qwen]` in the [configuration reference](../config_reference.toml) for other languages, bounds, and defaults.
 
@@ -35,11 +35,11 @@ Use the context shortcut when continuing a topic or reusing names and terms from
 | Ordinary dictation, ignoring prior context | `Ctrl+Space` | `Left Control+Space` |
 | Request prior-dictation context | `Ctrl+Left Alt+Space` | `Left Control+Left Option+Space` |
 
-Set `qwen.context_on_default_hotkey = true` to request context with the original shortcut and leave the extra shortcut unregistered.
+Set `qwen.context_on_default_hotkey = true` and run `parakit restart` to request context with the original shortcut and leave the extra shortcut unregistered.
 
 Context intent is fixed when Space is pressed, so releasing Alt or Option while speaking does not change it or stop recording. Releasing Control or Space stops recording.
 
-On AltGr layouts, Windows reports Right Alt as Left Control plus Right Alt. Registering the context shortcut consumes `Ctrl+Right Alt+Space` and `AltGr+Space` without starting recording. To preserve `AltGr+Space`, set `context_on_default_hotkey = true` or disable context with `qwen.context_dictations = 0`, then restart.
+On AltGr layouts, Windows reports Right Alt as Left Control plus Right Alt. Registering the context shortcut consumes `Ctrl+Right Alt+Space` and `AltGr+Space` without starting recording. To preserve `AltGr+Space`, set `qwen.context_on_default_hotkey = true` or disable context with `qwen.context_dictations = 0`, then run `parakit restart`.
 
 Context comes from [daemon history](../running.md#daemon-control) across all apps, within the configured count and age limits. Parakit orders the selected dictations oldest first and keeps the newest 1,500 Unicode characters, including newline separators. Age includes time spent suspended. This uses the stored cleaned transcript, or raw text when cleaning is disabled. Setting `qwen.context_dictations` or `daemon.transcript_history` to zero disables context and its extra shortcut.
 
