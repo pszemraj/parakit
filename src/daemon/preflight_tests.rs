@@ -97,7 +97,7 @@ fn macos_hotkey_readiness_requires_accessibility_only() {
 }
 
 #[test]
-fn doctor_ready_requires_free_daemon_lock() {
+fn doctor_ready_requires_model_prerequisites_and_free_daemon_lock() {
     let report = HotkeyReport {
         blocking: false,
         status: "ready".to_string(),
@@ -116,10 +116,20 @@ fn doctor_ready_requires_free_daemon_lock() {
     let insertion = Ok(());
 
     let free_lock = Ok(());
-    assert!(doctor_ready(&report, &free_lock, &mic, &insertion));
+    let model = Ok(());
+    assert!(doctor_ready(&report, &free_lock, &mic, &insertion, &model));
 
     let held_lock: Result<()> = Err(anyhow::anyhow!("already running"));
-    assert!(!doctor_ready(&report, &held_lock, &mic, &insertion));
+    assert!(!doctor_ready(&report, &held_lock, &mic, &insertion, &model));
+
+    let missing_helper = Err(anyhow::anyhow!("quantizer missing"));
+    assert!(!doctor_ready(
+        &report,
+        &free_lock,
+        &mic,
+        &insertion,
+        &missing_helper
+    ));
 }
 
 #[test]

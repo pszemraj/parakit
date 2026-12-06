@@ -137,7 +137,7 @@ pub(crate) fn run(restarting: bool) -> Result<()> {
 /// Run the `doctor` preflight checks.
 ///
 /// Loads config itself (unlike most other subcommands) because it reports
-/// the same effective hotkey/paste-mode values the daemon would use.
+/// the same model and desktop settings the daemon would use.
 ///
 /// # Errors
 ///
@@ -145,6 +145,7 @@ pub(crate) fn run(restarting: bool) -> Result<()> {
 fn run_doctor(cli: &Cli, doctor_cli: &DoctorCli) -> Result<()> {
     let config = config::load()?;
     configure_native_logging(cli.effective_verbose(&config));
+    let model = ensure_model_prerequisites(&StartCli::default(), &config);
     let paste_mode = doctor_cli.desktop.effective_paste_mode(&config);
     #[cfg(target_os = "linux")]
     let hotkey_backend = doctor_cli.desktop.effective_hotkey_backend(&config);
@@ -168,11 +169,40 @@ fn run_doctor(cli: &Cli, doctor_cli: &DoctorCli) -> Result<()> {
         doctor_cli.deep,
         hotkey_backend,
         &focus_source,
+        &model,
     );
     if ok {
         return Ok(());
     }
     std::process::exit(1);
+}
+
+fn ensure_model_prerequisites(start: &StartCli, config: &ConfigFile) -> Result<()> {
+    match resolve_start_model_selection(start, config)? {
+        ModelSelection::Local(path) => model::validate_model_file(&path),
+        ModelSelection::Preset(preset) => {
+            let models_dir = model::models_dir()?;
+            if start.effective_quantization(config) == ModelQuantization::Q6K {
+                fetch::ensure_q6_quantizer(&models_dir, preset)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn resolve_start_model_selection(start: &StartCli, config: &ConfigFile) -> Result<ModelSelection> {
+    let selection = start.effective_model_selection(config)?;
+    if matches!(selection, ModelSelection::Local(_)) && start.quantize.is_some() {
+        anyhow::bail!(
+            "--quantize selects a preset's precision; use --model-preset to override daemon.model"
+        );
+    }
+    if start.has_qwen_controls()
+        && matches!(&selection, ModelSelection::Preset(preset) if preset.backend() != "qwen3")
+    {
+        anyhow::bail!("Qwen controls require a Qwen3-ASR model");
+    }
+    Ok(selection)
 }
 
 /// Run `rules list` or `rules test`, defaulting to `list` when no rules
@@ -846,18 +876,8 @@ where
 {
     let device_mode = start.effective_device(config);
     let qwen = start.effective_qwen_options(config)?;
-    let selection = start.effective_model_selection(config)?;
+    let selection = resolve_start_model_selection(start, config)?;
     let quantization = start.effective_quantization(config);
-    if matches!(selection, ModelSelection::Local(_)) && start.quantize.is_some() {
-        anyhow::bail!(
-            "--quantize selects a preset's precision; use --model-preset to override daemon.model"
-        );
-    }
-    if start.has_qwen_controls()
-        && matches!(&selection, ModelSelection::Preset(preset) if preset.backend() != "qwen3")
-    {
-        anyhow::bail!("Qwen controls require a Qwen3-ASR model");
-    }
     validate_device(device_mode)?;
     let model_preset = match &selection {
         ModelSelection::Preset(preset) => Some(*preset),

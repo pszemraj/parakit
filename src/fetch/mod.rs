@@ -305,6 +305,53 @@ fn run_preset(
     Ok(dest)
 }
 
+fn preset_f16_filename(preset: ModelPreset) -> &'static str {
+    match preset {
+        ModelPreset::ParakeetV2 => "parakeet-tdt-0.6b-v2.gguf",
+        ModelPreset::ParakeetV3 => F16_FILENAME,
+        ModelPreset::Qwen3Asr06b => "qwen3-asr-0.6b.gguf",
+        ModelPreset::Qwen3Asr17b => "qwen3-asr-1.7b-f16.gguf",
+        ModelPreset::ParakeetUltra => "parakeet-ultra-f16.gguf",
+        ModelPreset::ParakeetRedux => "parakeet-redux-f16.gguf",
+    }
+}
+
+fn preset_q6_cache_path(models_dir: &Path, preset: ModelPreset) -> PathBuf {
+    let (owner, repo) = preset.repo().split_once('/').expect("preset owner/repo");
+    hub::hub_cache_dir(
+        models_dir,
+        owner,
+        repo,
+        preset.revision(),
+        preset_f16_filename(preset),
+    )
+    .join(
+        preset
+            .filename()
+            .to_ascii_lowercase()
+            .replace("-q8_0.gguf", "-q6_k.gguf"),
+    )
+}
+
+/// Check offline whether a Q6_K preset needs a quantizer installed.
+///
+/// # Arguments
+/// * `models_dir` - Root model cache directory.
+/// * `preset` - Preset selected for local Q6_K preparation.
+///
+/// # Returns
+/// Success when the GGUF is already cached or a helper candidate exists.
+///
+/// # Errors
+/// Returns installation instructions if the preset is uncached and a helper
+/// cannot be found beside Parakit or on PATH.
+pub fn ensure_q6_quantizer(models_dir: &Path, preset: ModelPreset) -> Result<()> {
+    if !preset_q6_cache_path(models_dir, preset).is_file() {
+        find_quantizers()?;
+    }
+    Ok(())
+}
+
 fn run_preset_q6<G>(
     options: &FetchOptions,
     endpoint: &str,
@@ -313,23 +360,9 @@ fn run_preset_q6<G>(
     models_dir: &Path,
     begin_quantization: impl FnOnce() -> Result<G>,
 ) -> Result<PathBuf> {
-    let f16_filename = match preset {
-        ModelPreset::ParakeetV2 => "parakeet-tdt-0.6b-v2.gguf",
-        ModelPreset::ParakeetV3 => F16_FILENAME,
-        ModelPreset::Qwen3Asr06b => "qwen3-asr-0.6b.gguf",
-        ModelPreset::Qwen3Asr17b => "qwen3-asr-1.7b-f16.gguf",
-        ModelPreset::ParakeetUltra => "parakeet-ultra-f16.gguf",
-        ModelPreset::ParakeetRedux => "parakeet-redux-f16.gguf",
-    };
-    let (owner, repo) = preset.repo().split_once('/').expect("preset owner/repo");
-    let dir = hub::hub_cache_dir(models_dir, owner, repo, preset.revision(), f16_filename);
-    std::fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
-    let q6 = dir.join(
-        preset
-            .filename()
-            .to_ascii_lowercase()
-            .replace("-q8_0.gguf", "-q6_k.gguf"),
-    );
+    let q6 = preset_q6_cache_path(models_dir, preset);
+    let dir = q6.parent().expect("preset cache parent");
+    std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
     let _lock = acquire_artifact_lock(&q6)?;
     if !options.force && q6.is_file() {
         return Ok(q6);
@@ -339,12 +372,14 @@ fn run_preset_q6<G>(
         std::io::stderr(),
         "parakit: preparing {preset} Q6_K; a larger temporary download may be needed"
     );
+    let f16_filename = preset_f16_filename(preset);
     let f16 = dir.join(f16_filename);
     // A custom Hub fetch may own the published F16 path; keep preparation private.
     let temporary_f16 = artifact_sidecar_path(&f16, ".q6-source");
     let source = if !options.force && use_cached_download(options, &f16, None)? {
         &f16
     } else {
+        let (owner, repo) = preset.repo().split_once('/').expect("preset owner/repo");
         let url = hub::resolve_url(endpoint, owner, repo, preset.revision(), f16_filename);
         let client = net::build_client()?;
         options.downloading(&url);
@@ -742,19 +777,9 @@ fn find_python() -> Result<PathBuf> {
 
 fn find_quantizers() -> Result<Vec<PathBuf>> {
     let name = exe_name("crispasr-quantize");
-    let beside_parakit = env::current_exe()
-        .ok()
-        .map(|exe| exe.with_file_name(&name))
-        .filter(|path| path.is_file());
-    let mut candidates: Vec<_> = beside_parakit.into_iter().collect();
-    if let Some(paths) = env::var_os("PATH") {
-        candidates.extend(
-            env::split_paths(&paths)
-                .map(|dir| dir.join(&name))
-                .filter(|path| path.is_file()),
-        );
-    }
-    candidates.dedup();
+    let exe = env::current_exe().ok();
+    let paths = env::var_os("PATH");
+    let candidates = quantizer_candidates(&name, exe.as_deref(), paths.as_deref());
     if candidates.is_empty() {
         let install = if cfg!(windows) {
             "Run this from a Parakit checkout. For a custom app directory, add --install-dir DIR.\n  .\\scripts\\windows\\build.bat --quantizer-only"
@@ -764,6 +789,21 @@ fn find_quantizers() -> Result<Vec<PathBuf>> {
         bail!("{name} was not found beside Parakit or on PATH. {install}");
     }
     Ok(candidates)
+}
+
+fn quantizer_candidates(name: &str, exe: Option<&Path>, paths: Option<&OsStr>) -> Vec<PathBuf> {
+    let beside_parakit = exe.map(|exe| exe.with_file_name(name));
+    let from_path = paths
+        .into_iter()
+        .flat_map(env::split_paths)
+        .map(|dir| dir.join(name));
+    let mut candidates = Vec::new();
+    for path in beside_parakit.into_iter().chain(from_path) {
+        if !candidates.contains(&path) && path.is_file() {
+            candidates.push(path);
+        }
+    }
+    candidates
 }
 
 fn converter_script_path() -> Result<PathBuf> {

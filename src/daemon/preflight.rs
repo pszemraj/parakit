@@ -58,6 +58,7 @@ pub fn ensure_hotkey_ready(backend: HotkeyBackend) -> Result<()> {
 /// * `deep` - Run the platform insertion smoke test when true.
 /// * `backend` - Selected hotkey backend to validate.
 /// * `focus_source` - Resolved insertion transport and native connection.
+/// * `model` - Result of checking the local model prerequisites.
 ///
 /// # Returns
 ///
@@ -69,6 +70,7 @@ pub fn print_doctor(
     deep: bool,
     backend: HotkeyBackend,
     focus_source: &FocusSource,
+    model: &Result<()>,
 ) -> bool {
     #[cfg(target_os = "linux")]
     let native_probe = focus_source
@@ -110,7 +112,7 @@ pub fn print_doctor(
     } else {
         format!("{} preflight", paste_mode.label())
     };
-    let ok = doctor_ready(&report, &daemon_lock, &mic, &insertion);
+    let ok = doctor_ready(&report, &daemon_lock, &mic, &insertion, model);
 
     if quiet {
         return ok;
@@ -119,7 +121,14 @@ pub fn print_doctor(
     // Readiness decides the exit status; a closed stdout only cuts the report
     // short.
     let _ = if verbose {
-        print_doctor_details(&report, &daemon_lock, &mic, &insertion, &insertion_label)
+        print_doctor_details(
+            &report,
+            &daemon_lock,
+            &mic,
+            &insertion,
+            &insertion_label,
+            model,
+        )
     } else {
         print_doctor_summary(
             &report,
@@ -127,6 +136,7 @@ pub fn print_doctor(
             &mic,
             &insertion,
             &insertion_label,
+            model,
             ok,
         )
     };
@@ -154,6 +164,7 @@ fn print_doctor_summary(
     mic: &Result<super::audio::MicInfo>,
     insertion: &Result<()>,
     insertion_label: &str,
+    model: &Result<()>,
     ok: bool,
 ) -> Result<()> {
     outln!("parakit doctor: {}", if ok { "OK" } else { "FAIL" })?;
@@ -170,6 +181,7 @@ fn print_doctor_summary(
         Ok(()) => print_status_line("insertion", true, insertion_label)?,
         Err(err) => print_status_line("insertion", false, &format!("{err:#}"))?,
     }
+    print_model_status(model)?;
 
     if !ok {
         outln!("  details:   parakit --verbose doctor")?;
@@ -184,12 +196,20 @@ fn print_status_line(label: &str, ok: bool, detail: &str) -> Result<()> {
     )
 }
 
+fn print_model_status(model: &Result<()>) -> Result<()> {
+    match model {
+        Ok(()) => print_status_line("model", true, "local prerequisites"),
+        Err(err) => print_status_line("model", false, &format!("{err:#}")),
+    }
+}
+
 fn print_doctor_details(
     report: &HotkeyReport,
     daemon_lock: &Result<()>,
     mic: &Result<super::audio::MicInfo>,
     insertion: &Result<()>,
     insertion_label: &str,
+    model: &Result<()>,
 ) -> Result<()> {
     outln!("{}", report.details.trim_end())?;
     match daemon_lock {
@@ -213,6 +233,7 @@ fn print_doctor_details(
         Ok(()) => outln!("  insertion:     OK ({insertion_label})")?,
         Err(err) => outln!("  insertion:     FAIL ({err:#})")?,
     }
+    print_model_status(model)?;
     outln!("  build:")?;
     for line in build_info::diagnostic_lines() {
         outln!("    {line}")?;
@@ -256,8 +277,9 @@ fn doctor_ready(
     daemon_lock: &Result<()>,
     mic: &Result<super::audio::MicInfo>,
     insertion: &Result<()>,
+    model: &Result<()>,
 ) -> bool {
-    !report.blocking && daemon_lock.is_ok() && mic.is_ok() && insertion.is_ok()
+    !report.blocking && daemon_lock.is_ok() && mic.is_ok() && insertion.is_ok() && model.is_ok()
 }
 
 /// Acquire the per-user daemon lock.

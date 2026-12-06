@@ -8,7 +8,7 @@ The daemon runs in the foreground by default. Use `parakit start` when passing d
 parakit doctor
 ```
 
-`parakit doctor` checks hotkey access, the microphone, insertion support, and whether a daemon already holds the startup lock. It exits `0` when checks pass and `1` when a check blocks startup. It skips model path validation, downloads, and loading. Run it from the desktop session set up for [Linux](linux-desktop.md), [macOS](macos-desktop.md), or [Windows](windows-desktop.md).
+`parakit doctor` checks hotkey access, the microphone, insertion support, and whether a daemon already holds the startup lock. It checks that a configured local model path names a file and tells you how to install the [quantizer](build.md#install-the-q6_k-quantizer) if the configured Q6_K preset is uncached and the helper is missing. It neither downloads nor loads models. It exits `0` when checks pass and `1` when a check blocks startup. Run it from the desktop session set up for [Linux](linux-desktop.md), [macOS](macos-desktop.md), or [Windows](windows-desktop.md).
 
 ```bash
 parakit --verbose doctor

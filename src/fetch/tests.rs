@@ -106,10 +106,30 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
         let preset = ModelPreset::ParakeetV3;
         let (owner, repo) = preset.repo().split_once('/').unwrap();
         let parent = hub::hub_cache_dir(&dir, owner, repo, preset.revision(), F16_FILENAME);
+        let q6 = parent.join("parakeet-tdt-0.6b-v3-q6_k.gguf");
+        if case == "preflight" {
+            // Keep the original PATH until after the test process loads its DLLs.
+            env::set_var("PATH", dir.join("missing-bin"));
+            let error = ensure_q6_quantizer(&dir, preset).unwrap_err().to_string();
+            let install_flag = if cfg!(windows) {
+                "--quantizer-only"
+            } else {
+                "--features quantizer"
+            };
+            assert!(error.contains(install_flag), "{error}");
+            assert!(
+                !parent.exists(),
+                "preflight should leave the cache untouched"
+            );
+
+            std::fs::create_dir_all(&parent).unwrap();
+            std::fs::write(q6, b"cached Q6").unwrap();
+            ensure_q6_quantizer(&dir, preset).unwrap();
+            return;
+        }
         std::fs::create_dir_all(&parent).unwrap();
         let f16 = parent.join(F16_FILENAME);
         let private_f16 = artifact_sidecar_path(&f16, ".q6-source");
-        let q6 = parent.join("parakeet-tdt-0.6b-v3-q6_k.gguf");
         let q8 = preset_cache_path(&dir, preset);
         std::fs::write(&q8, b"existing Q8").unwrap();
         if case != "cold" {
@@ -178,6 +198,13 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
         );
         return;
     }
+    let output = crate::test_support::exact_test_command(
+        "fetch::tests::q6_acquisition_preserves_cached_models_and_reports_preparation",
+    )
+    .env(CASE, "preflight")
+    .output()
+    .unwrap();
+    assert!(output.status.success(), "preflight: {output:?}");
     let dir = crate::test_support::fixture_root("parakit-fetch-tests", "q6-cache");
     for (preset, f16_name, q6_name) in [
         (
@@ -265,11 +292,19 @@ fn main() {
         assert!(compiled.status.success(), "{compiled:?}");
         let broken = dir.join("broken-bin");
         std::fs::create_dir_all(&broken).unwrap();
-        std::fs::write(
-            broken.join(exe_name("crispasr-quantize")),
-            b"not executable",
-        )
-        .unwrap();
+        let name = exe_name("crispasr-quantize");
+        let sibling = broken.join(&name);
+        std::fs::write(&sibling, b"not executable").unwrap();
+        let search_path = env::join_paths([&bin, &broken, &bin]).unwrap();
+        assert_eq!(
+            quantizer_candidates(
+                &name,
+                Some(&broken.join(exe_name("parakit"))),
+                Some(&search_path)
+            ),
+            [sibling, quantizer]
+        );
+
         let mut paths = vec![broken, bin];
         if let Some(existing) = std::env::var_os("PATH") {
             paths.extend(std::env::split_paths(&existing));
