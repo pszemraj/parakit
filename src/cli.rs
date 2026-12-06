@@ -303,6 +303,33 @@ impl StartCli {
         )
     }
 
+    /// Resolve the model and check that it can use the supplied CLI options.
+    ///
+    /// # Returns
+    ///
+    /// The selected local model path or hosted preset.
+    ///
+    /// # Errors
+    ///
+    /// Reports conflicting model options or a preset that cannot use explicit Qwen controls.
+    pub(crate) fn checked_model_selection(
+        &self,
+        config: &ConfigFile,
+    ) -> anyhow::Result<ModelSelection> {
+        let selection = self.effective_model_selection(config)?;
+        if matches!(selection, ModelSelection::Local(_)) && self.quantize.is_some() {
+            anyhow::bail!(
+                "--quantize selects a preset's precision; use --model-preset to override daemon.model"
+            );
+        }
+        if self.has_qwen_controls()
+            && matches!(&selection, ModelSelection::Preset(preset) if preset.backend() != "qwen3")
+        {
+            anyhow::bail!("Qwen controls require a Qwen3-ASR model");
+        }
+        Ok(selection)
+    }
+
     /// Resolve and validate Qwen controls before model acquisition.
     ///
     /// # Returns

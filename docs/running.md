@@ -8,7 +8,7 @@ The daemon runs in the foreground by default. Use `parakit start` when passing d
 parakit doctor
 ```
 
-`parakit doctor` checks hotkey access, the microphone, insertion support, and whether a daemon already holds the startup lock. It checks that a configured local model path names a file and tells you how to install the [quantizer](build.md#install-the-q6_k-quantizer) if the configured Q6_K preset is uncached and the helper is missing. It neither downloads nor loads models. It exits `0` when checks pass and `1` when a check blocks startup. Run it from the desktop session set up for [Linux](linux-desktop.md), [macOS](macos-desktop.md), or [Windows](windows-desktop.md).
+`parakit doctor` checks hotkey access, the microphone, insertion support, and whether a daemon already holds the startup lock. It checks that a configured local model path names a file and tells you how to install the [quantizer](build.md#install-the-q6_k-quantizer) if the configured Q6_K preset is uncached and the helper is missing. Bundled builds also check whether an explicitly requested GPU is visible. Doctor skips model downloads and loading. It exits `0` when checks pass and `1` when a check blocks startup. Run it from the desktop session set up for [Linux](linux-desktop.md), [macOS](macos-desktop.md), or [Windows](windows-desktop.md).
 
 ```bash
 parakit --verbose doctor
@@ -96,7 +96,7 @@ Use `parakit --verbose status` to inspect the running process, uptime, dictation
 
 `parakit stop` allows up to five seconds for worker and insertion cleanup and reports success once the startup lock is released. It cancels any Q6_K conversion started by the daemon and removes the unfinished output. If the endpoint is unavailable while the lock is held, `status` reports a daemon that may be starting or stopping. `stop` looks for the endpoint during startup and waits for the lock during shutdown. If it times out, identify the daemon with `pgrep -af parakit` on Unix-like systems or `Get-Process parakit` on Windows and end that process.
 
-`parakit restart` launches a replacement with the original arguments, working directory, and environment. The new process checks the configuration and local model prerequisites before the original daemon shuts down. A failed check reports the error in the restart terminal and leaves the original daemon running. Once the checks pass, restart prints the replacement PID unless run with `--quiet`.
+`parakit restart` launches a replacement with the original arguments, working directory, and environment. The new process checks the configuration against those arguments and checks local model prerequisites before the original daemon shuts down. A failed check reports the error in the restart terminal and leaves the original daemon running. Once the checks pass, restart prints the replacement PID unless run with `--quiet`.
 
 The replacement uses the configuration it checked and starts a fresh in-memory history. Model downloads, model loading, and desktop initialization can continue after restart returns. Check `parakit --verbose status` for the new PID and readiness.
 

@@ -26,12 +26,13 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "linux")]
+use crate::cli::DesktopOptions;
 use crate::cli::{Cli, Commands, DoctorCli, FetchCli, RulesArgs, RulesCli, RulesCommand, StartCli};
 use crate::config::{self, ConfigFile};
 use crate::daemon;
 use crate::daemon::audio::AudioCapture;
-use crate::daemon::engine_runtime::{validate_device_request, EngineRecipe};
-#[cfg(not(target_os = "linux"))]
+use crate::daemon::engine_runtime::{check_device_request, validate_device_request, EngineRecipe};
 use crate::daemon::hotkey::HotkeyBackend;
 use crate::daemon::logging::{BannerInfo, LogLevel, Logger};
 use crate::daemon::notifications::Notifier;
@@ -150,6 +151,25 @@ fn check_restart() -> Result<(Cli, ConfigFile)> {
         _ => anyhow::bail!("replacement launch arguments must start a daemon"),
     };
     let config = config::load()?;
+    if !start.cleaning_overrides.disable_rule.is_empty() {
+        let user_rules = config.effective_user_rules()?;
+        for name in &start.cleaning_overrides.disable_rule {
+            rules::assert_rule_name_exists(name, &user_rules)?;
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let focus_source = checked_focus_source(
+            &start.desktop,
+            &config,
+            start.desktop.effective_hotkey_backend(&config),
+        )?;
+        if !cfg!(feature = "ibus")
+            && focus_source.hotkey_route == daemon::hotkey::LinuxHotkeyRoute::Ibus
+        {
+            anyhow::bail!("this build has no IBus support; rebuild with the ibus feature");
+        }
+    }
     ensure_model_prerequisites(start, &config)?;
     Ok((cli, config))
 }
@@ -172,14 +192,7 @@ fn run_doctor(cli: &Cli, doctor_cli: &DoctorCli) -> Result<()> {
     #[cfg(not(target_os = "linux"))]
     let hotkey_backend = HotkeyBackend::Auto;
     #[cfg(target_os = "linux")]
-    let focus_source = daemon::inject::FocusSource {
-        backend: doctor_cli.desktop.effective_insertion_backend(&config),
-        mode: paste_mode,
-        hotkey_route: hotkey_backend.linux_route(),
-        client: None,
-    };
-    #[cfg(target_os = "linux")]
-    focus_source.validate_options()?;
+    let focus_source = checked_focus_source(&doctor_cli.desktop, &config, hotkey_backend)?;
     #[cfg(not(target_os = "linux"))]
     let focus_source = daemon::inject::FocusSource::default();
     let ok = daemon::preflight::print_doctor(
@@ -198,31 +211,33 @@ fn run_doctor(cli: &Cli, doctor_cli: &DoctorCli) -> Result<()> {
 }
 
 fn ensure_model_prerequisites(start: &StartCli, config: &ConfigFile) -> Result<()> {
-    match resolve_start_model_selection(start, config)? {
-        ModelSelection::Local(path) => model::validate_model_file(&path),
+    match start.checked_model_selection(config)? {
+        ModelSelection::Local(path) if start.has_qwen_controls() => ensure_qwen_model(&path)?,
+        ModelSelection::Local(path) => model::validate_model_file(&path)?,
         ModelSelection::Preset(preset) => {
             let models_dir = model::models_dir()?;
             if start.effective_quantization(config) == ModelQuantization::Q6K {
                 fetch::ensure_q6_quantizer(&models_dir, preset)?;
             }
-            Ok(())
         }
-    }
+    };
+    check_device_request(start.effective_device(config))
 }
 
-fn resolve_start_model_selection(start: &StartCli, config: &ConfigFile) -> Result<ModelSelection> {
-    let selection = start.effective_model_selection(config)?;
-    if matches!(selection, ModelSelection::Local(_)) && start.quantize.is_some() {
-        anyhow::bail!(
-            "--quantize selects a preset's precision; use --model-preset to override daemon.model"
-        );
-    }
-    if start.has_qwen_controls()
-        && matches!(&selection, ModelSelection::Preset(preset) if preset.backend() != "qwen3")
-    {
-        anyhow::bail!("Qwen controls require a Qwen3-ASR model");
-    }
-    Ok(selection)
+#[cfg(target_os = "linux")]
+fn checked_focus_source(
+    desktop: &DesktopOptions,
+    config: &ConfigFile,
+    hotkey_backend: HotkeyBackend,
+) -> Result<daemon::inject::FocusSource> {
+    let source = daemon::inject::FocusSource {
+        backend: desktop.effective_insertion_backend(config),
+        mode: desktop.effective_paste_mode(config),
+        hotkey_route: hotkey_backend.linux_route(),
+        client: None,
+    };
+    source.validate_options()?;
+    Ok(source)
 }
 
 /// Run `rules list` or `rules test`, defaulting to `list` when no rules
@@ -388,15 +403,9 @@ fn run_daemon(
     }
 
     #[cfg(target_os = "linux")]
-    let mut focus_source = daemon::inject::FocusSource {
-        backend: start.desktop.effective_insertion_backend(&config),
-        mode: paste_mode,
-        hotkey_route: hotkey_backend.linux_route(),
-        client: None,
-    };
+    let mut focus_source = checked_focus_source(&start.desktop, &config, hotkey_backend)?;
     #[cfg(target_os = "linux")]
     {
-        focus_source.validate_options()?;
         if cfg!(feature = "ibus")
             && focus_source.hotkey_route == daemon::hotkey::LinuxHotkeyRoute::Ibus
         {
@@ -916,7 +925,7 @@ where
 {
     let device_mode = start.effective_device(config);
     let qwen = start.effective_qwen_options(config)?;
-    let selection = resolve_start_model_selection(start, config)?;
+    let selection = start.checked_model_selection(config)?;
     let quantization = start.effective_quantization(config);
     validate_device(device_mode)?;
     let model_preset = match &selection {
@@ -928,14 +937,7 @@ where
         ModelSelection::Preset(preset) => fetch_default_model(preset, quantization)?,
     };
     if start.has_qwen_controls() {
-        model::validate_model_file(&model_path)?;
-        let model_str = model_path
-            .to_str()
-            .context("model path is not valid UTF-8")?;
-        let backend = crispasr::Session::detect_backend(model_str).map_err(anyhow::Error::msg)?;
-        if backend != "qwen3" {
-            anyhow::bail!("Qwen controls require a Qwen3-ASR model (detected {backend})");
-        }
+        ensure_qwen_model(&model_path)?;
     }
     let threads = start
         .effective_threads(config)
@@ -948,6 +950,16 @@ where
         device_mode,
         qwen,
     })
+}
+
+fn ensure_qwen_model(path: &Path) -> Result<()> {
+    model::validate_model_file(path)?;
+    let path = path.to_str().context("model path is not valid UTF-8")?;
+    let backend = crispasr::Session::detect_backend(path).map_err(anyhow::Error::msg)?;
+    if backend != "qwen3" {
+        anyhow::bail!("Qwen controls require a Qwen3-ASR model (detected {backend})");
+    }
+    Ok(())
 }
 
 fn log_level(cli: &Cli, config: &ConfigFile) -> LogLevel {

@@ -846,24 +846,81 @@ fn closed_stdout_ends_output_commands_quietly() {
 }
 
 #[test]
-fn replacement_reports_config_and_model_errors_through_preflight() {
+fn replacement_reports_startup_errors_through_preflight() {
     use std::io::Read;
 
     let root =
         common::fixture_root_with_files("cli-contracts", "restart-preflight", &["config.toml"])
             .canonicalize()
             .unwrap();
-    for (config, expected) in [
-        ("[daemon", "failed to parse config file"),
-        ("[daemon]\n", "model path is not a file"),
-    ] {
+    // Metadata alone is enough to identify a local Parakeet model.
+    let mut gguf = b"GGUF".to_vec();
+    gguf.extend(3u32.to_le_bytes()); // Version
+    gguf.extend(0u64.to_le_bytes()); // Tensors
+    gguf.extend(1u64.to_le_bytes()); // Metadata entries
+    gguf.extend(20u64.to_le_bytes());
+    gguf.extend(b"general.architecture");
+    gguf.extend(8u32.to_le_bytes()); // String type
+    gguf.extend(12u64.to_le_bytes());
+    gguf.extend(b"parakeet-tdt");
+    gguf.resize(gguf.len().next_multiple_of(32), 0);
+    std::fs::write(root.join("parakeet.gguf"), gguf).unwrap();
+
+    #[cfg(feature = "bundled")]
+    const GPU_CONFIG: &str = "[daemon]\ndevice = 'gpu'\n";
+    let cases: &[(&str, &[&str], &str)] = &[
+        ("[daemon", &[], "failed to parse config file"),
+        (
+            "[daemon]\n",
+            &["--model", "missing relative model.gguf"],
+            "model path is not a file",
+        ),
+        (
+            "[daemon]\nmodel = 'parakeet.gguf'\n",
+            &["--qwen-language", "en"],
+            "Qwen controls require a Qwen3-ASR model (detected parakeet)",
+        ),
+        (
+            "[daemon]\n",
+            &["--disable-rule", "removed-user-rule"],
+            "no rule named 'removed-user-rule'",
+        ),
+        #[cfg(target_os = "linux")]
+        (
+            "[daemon]\npaste_mode = 'direct'\ninsertion_backend = 'ibus'\n",
+            &[],
+            "direct paste mode conflicts with the IBus insertion backend",
+        ),
+        #[cfg(target_os = "linux")]
+        (
+            "[daemon]\ninsertion_backend = 'ibus'\n",
+            &["--hotkey-backend", "x11-global-hotkey"],
+            "IBus insertion requires the IBus hotkey backend",
+        ),
+        #[cfg(all(target_os = "linux", not(feature = "ibus")))]
+        (
+            "[hotkey]\nbackend = 'ibus'\n",
+            &[],
+            "this build has no IBus support",
+        ),
+        #[cfg(feature = "bundled")]
+        (GPU_CONFIG, &[], "ggml reports no GPU or iGPU devices"),
+    ];
+    for &(config, args, expected) in cases {
+        #[cfg(feature = "bundled")]
+        if config == GPU_CONFIG && parakit::gpu::has_gpu_device() {
+            continue;
+        }
         std::fs::write(root.join("config.toml"), config).unwrap();
         let (mut reader, writer) = std::io::pipe().unwrap();
         let output = isolated_parakit(&root)
             .current_dir(&root)
             .env("PARAKIT_CONFIG_PATH", "config.toml")
+            .env("PARAKIT_MODELS_DIR", "models")
+            .env("XDG_SESSION_TYPE", "x11")
             .env("PARAKIT_RESTART_WAIT_FOR_LOCK", "preflight")
-            .args(["start", "--model", "missing relative model.gguf"])
+            .arg("start")
+            .args(args)
             .stdin(writer)
             .output()
             .unwrap();
