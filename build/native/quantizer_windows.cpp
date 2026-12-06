@@ -9,7 +9,7 @@
 // narrow file opens through the same UTF-8-aware ggml function.
 #define fopen ggml_fopen
 #define main crispasr_quantize_main
-#include "crispasr-quantize/main.cpp"
+#include "quantizer.cpp"
 #undef main
 #undef fopen
 

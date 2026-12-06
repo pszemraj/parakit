@@ -34,6 +34,42 @@ impl Drop for Scratch {
     }
 }
 
+#[cfg(all(target_os = "linux", feature = "quantizer"))]
+#[test]
+fn quantizer_fails_when_the_output_cannot_fit() {
+    let scratch = Scratch::new();
+    let input = scratch.0.join("input.gguf");
+    let output = scratch.0.join("output.gguf");
+
+    // One 256 x 128 F16 tensor with a name longer than ggml's default limit.
+    let name = b"model.audio_tower.encoder.layers.14.self_attn.projection.out_proj.weight";
+    let mut gguf = b"GGUF\x03\x00\x00\x00".to_vec();
+    gguf.extend(1_u64.to_le_bytes());
+    gguf.extend(0_u64.to_le_bytes());
+    gguf.extend((name.len() as u64).to_le_bytes());
+    gguf.extend(name);
+    gguf.extend(2_u32.to_le_bytes());
+    gguf.extend(256_u64.to_le_bytes());
+    gguf.extend(128_u64.to_le_bytes());
+    gguf.extend(1_u32.to_le_bytes());
+    gguf.extend(0_u64.to_le_bytes());
+    gguf.resize(gguf.len().next_multiple_of(32) + 256 * 128 * 2, 0);
+    fs::write(&input, gguf).unwrap();
+
+    let result = Command::new("sh")
+        // Let the writer receive EFBIG instead of terminating it with SIGXFSZ.
+        .args(["-c", r#"trap '' XFSZ && ulimit -f 2 && exec "$@""#, "sh"])
+        .arg(env!("CARGO_BIN_EXE_crispasr-quantize"))
+        .args([&input, &output])
+        .arg("q6_k")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert_eq!(result.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("failed to write output"), "{stderr}");
+    assert!(fs::metadata(output).unwrap().len() <= 2048);
+}
+
 #[test]
 fn pinned_source_uses_the_tested_helpers() {
     let patched = native_correctness::patch_source(SOURCE).unwrap();

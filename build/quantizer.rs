@@ -4,7 +4,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{configure_windows_msvc_release, target_is_windows};
+use super::{configure_windows_msvc_release, native_correctness::replace_once, target_is_windows};
 
 /// Build the quantizer and expose its archives to the Rust binary target.
 ///
@@ -56,13 +56,19 @@ pub(super) fn build(src: &Path) {
     configure_windows_msvc_release(&mut cfg);
     cfg.build();
 
+    let source = fs::read_to_string(&main).expect("read pinned quantizer source");
+    let patched = patch_quantizer_source(&source)
+        .unwrap_or_else(|err| panic!("could not prepare the quantizer output correction: {err}"));
+    let corrected_main = out.join("quantizer.cpp");
+    fs::write(&corrected_main, patched).expect("write corrected quantizer source");
+
     let msvc = target_is_windows() && env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
     let entry = if msvc {
         let entry = "build/native/quantizer_windows.cpp";
         println!("cargo:rerun-if-changed={entry}");
         PathBuf::from(entry)
     } else {
-        main
+        corrected_main
     };
 
     // Cargo publishes native search paths to every package target. Expose
@@ -82,6 +88,7 @@ pub(super) fn build(src: &Path) {
         .std("c++17")
         .define("GGML_MAX_NAME", Some(GGML_MAX_NAME))
         .include(ggml.join("include"))
+        .include(&out)
         .include(examples)
         .file(entry)
         .file(common)
@@ -89,4 +96,72 @@ pub(super) fn build(src: &Path) {
         .cargo_metadata(false)
         .compile("parakit_quantizer");
     println!("cargo:rustc-link-search=native={}", link_dir.display());
+}
+
+/// Backport output error propagation from CrispASR commit 586eb2b946.
+///
+/// # Errors
+///
+/// Reports missing or duplicate anchors in the pinned writer.
+fn patch_quantizer_source(source: &str) -> Result<String, String> {
+    let source = replace_once(
+        &source.replace("\r\n", "\n"),
+        "    fwrite(meta_data.data(), 1, meta_size, fout);",
+        "    const bool placeholder_written = fwrite(meta_data.data(), 1, meta_size, fout) == meta_size;",
+        "quantizer metadata placeholder",
+    )?;
+    let source = replace_once(
+        &source,
+        "    int n_quantized = 0;\n\n    for (int i = 0; i < n_tensors; i++) {",
+        "    int n_quantized = 0;\n\n    for (int i = 0; i < n_tensors && placeholder_written && !ferror(fout); i++) {",
+        "quantizer tensor writes",
+    )?;
+    let source = replace_once(
+        &source,
+        "    if (n_quantized == 0) {",
+        r#"    // A payload or padding write can fail before the final flush.
+    bool written = placeholder_written && !ferror(fout) && fflush(fout) == 0 &&
+                   fseek(fout, 0, SEEK_SET) == 0;
+    if (written) {
+        gguf_get_meta_data(ctx_out, meta_data.data());
+        written = fwrite(meta_data.data(), 1, meta_size, fout) == meta_size && !ferror(fout);
+    }
+    // fclose also flushes buffered metadata and consumes the stream on error.
+    if (fclose(fout) != 0)
+        written = false;
+    fclose(fin);
+    gguf_free(ctx_in);
+    gguf_free(ctx_out);
+    ggml_free(ctx_in_ggml);
+    ggml_free(ctx_scratch);
+    if (!written) {
+        fprintf(stderr, "%s: failed to write output '%s'\n", __func__, fname_out.c_str());
+        return false;
+    }
+
+    if (n_quantized == 0) {"#,
+        "quantizer check output before reporting success",
+    )?;
+    replace_once(
+        &source,
+        r#"    // Rewrite metadata header. Since tensor types were set correctly in
+    // the first pass (before gguf_add_tensor), meta_size should be stable.
+    fflush(fout);
+    fseek(fout, 0, SEEK_SET);
+    gguf_get_meta_data(ctx_out, meta_data.data());
+    size_t written = fwrite(meta_data.data(), 1, meta_size, fout);
+    fflush(fout);
+    printf("%s: metadata rewrite: %zu / %zu bytes at offset 0, magic=0x%08x\n", __func__, written, meta_size,
+           *(uint32_t*)meta_data.data());
+
+    fclose(fin);
+    fclose(fout);
+    gguf_free(ctx_in);
+    gguf_free(ctx_out);
+    ggml_free(ctx_in_ggml);
+    ggml_free(ctx_scratch);"#,
+        r#"    printf("%s: metadata rewrite: %zu / %zu bytes at offset 0, magic=0x%08x\n", __func__, meta_size, meta_size,
+           *(uint32_t*)meta_data.data());"#,
+        "quantizer metadata finalization",
+    )
 }
