@@ -408,7 +408,8 @@ pub(crate) const TEMPLATE: &str = r#"# parakit config.toml
 # model_preset = "qwen3-asr-1.7b"
 
 # Preset precision: q8_0 (default) or locally generated q6_k.
-# Missing models are prepared automatically at startup. Conflicts with model.
+# Startup fetches missing models. Uncached q6_k requires the optional crispasr-quantize helper.
+# Conflicts with model.
 # quantize = "q6_k"
 
 # Runtime compute device: "auto", "cpu", or "gpu".
