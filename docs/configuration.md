@@ -29,9 +29,9 @@ An absent file at the default location uses the built-in defaults. An empty `PAR
 | `parakit config show` | Validate the file and display resolved values. Bare `parakit config` does the same. |
 | `parakit config edit` | Open the file with the [configured editor](#editor), creating the template first if needed. |
 
-`config show` prints a summary of file settings merged with built-in defaults. Use `parakit --verbose status` to inspect the [running daemon's settings](running.md#daemon-control). On Linux, the config summary lists the configured [insertion and hotkey backends](linux-desktop.md#insertion-selection-and-recovery). With `daemon.model` set, it reports the preset as inapplicable and precision as `(from model file)`.
+`config show` prints a summary of file settings merged with built-in defaults. Use `parakit status --verbose` to inspect the [running daemon's settings](running.md#daemon-control). On Linux, the config summary lists the configured [insertion and hotkey backends](linux-desktop.md#insertion-selection-and-recovery). With `daemon.model` set, it reports the preset as inapplicable and precision as `(from model file)`.
 
-Use `parakit --quiet config show` to validate without stdout. The flag also suppresses normal stdout from `config path` and `config init`.
+Use `parakit config show --quiet` to validate without stdout. The flag also suppresses normal stdout from `config path` and `config init`.
 
 ### Editor
 
@@ -112,7 +112,7 @@ Linux. Consulted only when XDG_SESSION_TYPE is absent. A nonempty value is then 
 
 ### `XAUTHORITY`
 
-Linux. Only reported by `parakit --verbose doctor` and by startup failure messages. parakit makes no decision from it. The X11 libraries read it themselves.
+Linux. Only reported by `parakit doctor --verbose` and by startup failure messages. parakit makes no decision from it. The X11 libraries read it themselves.
 
 ### `USER`
 
@@ -161,7 +161,7 @@ The CUDA runtime accepts a comma-separated list of NVIDIA GPU indices or UUIDs. 
 
 ### `GGML_VK_VISIBLE_DEVICES`
 
-The Vulkan backend accepts a comma-separated list of physical-device indices in the GPU0, GPU1 order of `vulkaninfo --summary`. An empty value hides all Vulkan devices. An invalid index disables the Vulkan backend. The Vulkan0, Vulkan1 names in `parakit --verbose doctor` number only the visible devices, so they can differ from driver indices.
+The Vulkan backend accepts a comma-separated list of physical-device indices in the GPU0, GPU1 order of `vulkaninfo --summary`. An empty value hides all Vulkan devices. An invalid index disables the Vulkan backend. The Vulkan0, Vulkan1 names in `parakit doctor --verbose` number only the visible devices, so they can differ from driver indices.
 
 ### `HF_ENDPOINT`
 

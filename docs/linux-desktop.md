@@ -71,7 +71,7 @@ On GNOME/Ubuntu, check these settings.
 
 1. Open Settings > Keyboard > Keyboard Shortcuts.
 2. Check Typing or Input Sources for `Ctrl+Space` and, for Qwen context, `Ctrl+Alt+Space`.
-3. Disable or change a conflicting binding, then rerun `parakit --verbose doctor` to inspect both registrations on X11. See [Qwen shortcut availability](models/qwen3-asr.md#prior-dictation-context) for context-only conflicts.
+3. Disable or change a conflicting binding, then rerun `parakit doctor --verbose` to inspect both registrations on X11. See [Qwen shortcut availability](models/qwen3-asr.md#prior-dictation-context) for context-only conflicts.
 
 You can also inspect the configured bindings from a terminal.
 

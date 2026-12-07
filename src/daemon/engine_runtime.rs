@@ -344,7 +344,7 @@ fn gpu_reload_lacks_memory_message(free_mib: u64, needed_mib: u64) -> String {
 #[cfg(any(feature = "bundled", test))]
 fn no_gpu_device_message() -> String {
     format!(
-        "{GPU_DEVICE_REQUEST} requested, but ggml reports no GPU or iGPU devices; run `parakit --verbose doctor` for compute diagnostics"
+        "{GPU_DEVICE_REQUEST} requested, but ggml reports no GPU or iGPU devices; run `parakit doctor --verbose` for compute diagnostics"
     )
 }
 

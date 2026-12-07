@@ -84,7 +84,7 @@ pub(crate) fn registered_linux_failure_help() -> String {
     linux_failure_help(
         "Linux default hotkey capture registers Ctrl+Space with the X11 session.",
         &[
-            "parakit --verbose doctor",
+            "parakit doctor --verbose",
             "confirm no desktop shortcut or input method already owns Ctrl+Space",
         ],
         REGISTERED_LINUX_FIX,

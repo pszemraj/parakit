@@ -190,7 +190,7 @@ pub(crate) enum IpcResponse {
         /// Cleaner revision compiled into that daemon process.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cleaner_version: Option<u32>,
-        /// Extended runtime detail for `--verbose status`. `None` covers the
+        /// Extended runtime detail for `status --verbose`. `None` covers the
         /// startup window before
         /// [`SharedState::set_info`] has run. Boxed because `StatusDetail` is
         /// much larger than the other `IpcResponse` variants, and `Status` is

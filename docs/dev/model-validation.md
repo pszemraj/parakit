@@ -36,7 +36,7 @@ FIXTURES=target/tmp/new-models/fixtures
 FIXTURE_ZIP=target/tmp/new-models/laptop-fixtures.zip
 mkdir -p "$FIXTURES"
 unzip -o "$FIXTURE_ZIP" -d "$FIXTURES"
-"$BIN" --verbose doctor > target/tmp/new-models/macos/doctor.txt 2>&1
+"$BIN" doctor --verbose > target/tmp/new-models/macos/doctor.txt 2>&1
 ~~~
 
 Choose a short cache root for the [daemon control socket](../configuration.md#xdg_runtime_dir). The Metal cache override isolates the shader archive from the installed daemon's cache.
@@ -63,11 +63,11 @@ for preset in "${PRESETS[@]}"; do
     for device in "${DEVICES[@]}"; do
       OPTIONS=(--model-preset "$preset" --quantize "$quant" --device "$device" --threads 8)
       record "$device-file" "$HELPER" "${OPTIONS[@]}" --warmup --repeat 2 "${AUDIO[@]}"
-      record "$device-worker" "$BIN" --verbose start "${OPTIONS[@]}" --no-cleaning --no-sounds --model-idle-minutes 0 "${WORKER_AUDIO[@]}" --log-dir "$RUN/$device-jsonl"
+      record "$device-worker" "$BIN" start --verbose "${OPTIONS[@]}" --no-cleaning --no-sounds --model-idle-minutes 0 "${WORKER_AUDIO[@]}" --log-dir "$RUN/$device-jsonl"
       if [[ $preset == qwen3-asr-* ]]; then
         OPTIONS+=(--qwen-language en --qwen-max-new-tokens 4096)
         record "$device-sequence" "$HELPER" "${OPTIONS[@]}" --warmup --audio "$FIXTURES/short.wav" --audio "$FIXTURES/repeated-speech-270s.wav" --audio "$FIXTURES/short.wav"
-        record "$device-reload" "$BIN" --verbose start "${OPTIONS[@]}" --no-cleaning --no-sounds --model-idle-minutes 1 --simulate-ptt-repeat 2 --simulate-ptt-idle-seconds 63 --simulate-ptt-audio "$FIXTURES/short.wav" --log-dir "$RUN/$device-reload-jsonl"
+        record "$device-reload" "$BIN" start --verbose "${OPTIONS[@]}" --no-cleaning --no-sounds --model-idle-minutes 1 --simulate-ptt-repeat 2 --simulate-ptt-idle-seconds 63 --simulate-ptt-audio "$FIXTURES/short.wav" --log-dir "$RUN/$device-reload-jsonl"
       fi
     done
   done
@@ -124,7 +124,7 @@ foreach ($Backend in $Backends) {
     if ($Backend -ne "cpu") { $env:CMAKE_GENERATOR = "Ninja" }
     cargo build --locked --release @Features --example transcribe-file --target-dir $HelperTarget
     $env:CMAKE_GENERATOR = $OriginalGenerator
-    & $Bin --verbose doctor *> (Join-Path $Run "doctor.txt")
+    & $Bin doctor --verbose *> (Join-Path $Run "doctor.txt")
     $Device = if ($Backend -eq "cpu") { "cpu" } else { "gpu" }
     $Helper = Join-Path $HelperTarget "release\examples\transcribe-file.exe"
     foreach ($Preset in $Presets) {
@@ -134,13 +134,13 @@ foreach ($Backend in $Backends) {
             & $Bin fetch --model-preset $Preset --quantize $Quant *> (Join-Path $Case "fetch.txt"); $LASTEXITCODE | Out-File (Join-Path $Case "fetch.exit")
             $Options = @("--model-preset", $Preset, "--quantize", $Quant, "--device", $Device, "--threads", "8")
             & $Helper @Options --warmup --repeat 2 @Audio *> (Join-Path $Case "file.txt"); $LASTEXITCODE | Out-File (Join-Path $Case "file.exit")
-            & $Bin --verbose start @Options --no-cleaning --no-sounds --model-idle-minutes 0 @WorkerAudio --log-dir (Join-Path $Case "worker-jsonl") *> (Join-Path $Case "worker.txt"); $LASTEXITCODE | Out-File (Join-Path $Case "worker.exit")
+            & $Bin start --verbose @Options --no-cleaning --no-sounds --model-idle-minutes 0 @WorkerAudio --log-dir (Join-Path $Case "worker-jsonl") *> (Join-Path $Case "worker.txt"); $LASTEXITCODE | Out-File (Join-Path $Case "worker.exit")
             if ($Preset -like "qwen3-asr-*") {
                 $Case = Join-Path $Run "context-$Preset-$Quant"
                 New-Item -ItemType Directory -Force $Case | Out-Null
                 $Options += @("--qwen-language", "en", "--qwen-max-new-tokens", "4096")
                 & $Helper @Options --warmup --audio (Join-Path $Fixtures "short.wav") --audio (Join-Path $Fixtures "repeated-speech-270s.wav") --audio (Join-Path $Fixtures "short.wav") *> (Join-Path $Case "sequence.txt"); $LASTEXITCODE | Out-File (Join-Path $Case "sequence.exit")
-                & $Bin --verbose start @Options --no-cleaning --no-sounds --model-idle-minutes 1 --simulate-ptt-repeat 2 --simulate-ptt-idle-seconds 63 --simulate-ptt-audio (Join-Path $Fixtures "short.wav") --log-dir (Join-Path $Case "reload-jsonl") *> (Join-Path $Case "reload.txt"); $LASTEXITCODE | Out-File (Join-Path $Case "reload.exit")
+                & $Bin start --verbose @Options --no-cleaning --no-sounds --model-idle-minutes 1 --simulate-ptt-repeat 2 --simulate-ptt-idle-seconds 63 --simulate-ptt-audio (Join-Path $Fixtures "short.wav") --log-dir (Join-Path $Case "reload-jsonl") *> (Join-Path $Case "reload.txt"); $LASTEXITCODE | Out-File (Join-Path $Case "reload.exit")
             }
         }
     }
@@ -184,7 +184,7 @@ Use `silence.wav` and `noise-only.wav` as synthetic controls for unwanted insert
 Use isolated configuration for the tested preset, precision, device, and Qwen options; leave installed settings intact. Check both Qwen sizes, both precisions, and one Parakeet preset on each available native device path. Follow the general [desktop smoke checks](quality.md#runtime-smoke-checks) as well.
 
 1. Dictate a sentence with a negation, number, and the word language. Confirm one insertion, inspect the transcript, and repeat with normal cleaning enabled.
-2. Launch the isolated daemon without CLI overrides. Use `parakit restart`, then verify the new PID, saved selection, and Qwen options with `parakit --verbose status`.
+2. Launch the isolated daemon without CLI overrides. Use `parakit restart`, then verify the new PID, saved selection, and Qwen options with `parakit status --verbose`.
 3. Record quiet speech, breathless speech, and nonspeech with real fan, keyboard, breathing, or microphone handling sounds. Record the environment and listen to disagreements. Do not add or assume a new VAD or rejection rule from these checks.
 
 Check status, history, logs, and inserted text after each run. Mark each item pass, fail, or pending with evidence. Listen to the actual recordings to adjudicate recognition; follow the [reference comparison procedure](quality.md#recommended-ab-procedure) when outputs disagree. VRAM-pressure tests and physical stop-to-insert p50/p95 measurements are separate runs.

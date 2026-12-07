@@ -361,7 +361,7 @@ fn print_history(entries: &[HistoryEntry]) -> Result<()> {
     Ok(())
 }
 
-/// Print the `--verbose status` detail block.
+/// Print the `status --verbose` detail block.
 ///
 /// # Arguments
 ///

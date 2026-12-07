@@ -12,7 +12,7 @@ If the helper fails to attach or `Ctrl+Space` passes through after an upgrade, f
 
 ## Qwen Context Has No Effect
 
-Check the active model in `parakit --verbose status` and recent dictations in `parakit history --plain`. Follow the [context shortcut and history requirements](models/qwen3-asr.md#prior-dictation-context) and check shortcut registration on [Windows](windows-desktop.md#hotkey) or [X11](linux-desktop.md#shortcut-conflicts).
+Check the active model in `parakit status --verbose` and recent dictations in `parakit history --plain`. Follow the [context shortcut and history requirements](models/qwen3-asr.md#prior-dictation-context) and check shortcut registration on [Windows](windows-desktop.md#hotkey) or [X11](linux-desktop.md#shortcut-conflicts).
 
 ## Literal Space Appears
 
@@ -42,7 +42,7 @@ For recurring warnings in one app, use the [delayed paste test](#text-does-not-i
 
 ## Wrong Microphone
 
-If speaking triggers the error tone or `parakit: no speech detected`, check `mic` in `parakit doctor` or `parakit --verbose status`. Select the desired default input in desktop sound settings, macOS System Settings > Sound > Input, or Windows Settings > System > Sound. On PipeWire or PulseAudio, compare the default source with the available inputs.
+If speaking triggers the error tone or `parakit: no speech detected`, check `mic` in `parakit doctor` or `parakit status --verbose`. Select the desired default input in desktop sound settings, macOS System Settings > Sound > Input, or Windows Settings > System > Sound. On PipeWire or PulseAudio, compare the default source with the available inputs.
 
 ```bash
 pactl get-default-source
@@ -54,7 +54,7 @@ See [microphone switching](running.md#microphone) for Bluetooth and device chang
 
 ## Model Reload Fails After Idle
 
-Read `model error` and the model filename in `parakit --verbose status`. Check the [model path or cache](running.md#model-cache) and [device visibility](running.md#device-selection), then press the hotkey to retry. To change the model or device, follow [configuration and recovery](configuration.md#validation-and-recovery). See [idle model offload](running.md#idle-model-offload) and [allocation ownership](dev/memory.md#allocation-ownership) for high memory use after offload.
+Read `model error` and the model filename in `parakit status --verbose`. Check the [model path or cache](running.md#model-cache) and [device visibility](running.md#device-selection), then press the hotkey to retry. To change the model or device, follow [configuration and recovery](configuration.md#validation-and-recovery). See [idle model offload](running.md#idle-model-offload) and [allocation ownership](dev/memory.md#allocation-ownership) for high memory use after offload.
 
 ## Build And Model Issues
 

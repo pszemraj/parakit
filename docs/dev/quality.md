@@ -83,9 +83,9 @@ Check backend visibility before inference.
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 GGML_VK_VISIBLE_DEVICES= \
-  "$CARGO_TARGET_DIR/debug/parakit" --verbose doctor
+  "$CARGO_TARGET_DIR/debug/parakit" doctor --verbose
 env -u GGML_VK_VISIBLE_DEVICES CUDA_VISIBLE_DEVICES= \
-  "$CARGO_TARGET_DIR/debug/parakit" --verbose doctor
+  "$CARGO_TARGET_DIR/debug/parakit" doctor --verbose
 ```
 
 The first command exposes CUDA and hides Vulkan; the second hides CUDA and lets Vulkan select a discrete GPU. Check the device name in the native diagnostics. Use `GGML_VK_VISIBLE_DEVICES` to pin a Vulkan device when necessary, as described in [environment variables](../configuration.md#environment-variables). `--device gpu` alone does not distinguish CUDA from Vulkan in a build containing both.
@@ -101,7 +101,7 @@ CUDA_VISIBLE_DEVICES=0 GGML_VK_VISIBLE_DEVICES= \
   --audio local-scratch/juniper-voicememo-DO_NOT_DELETE.wav \
   --warmup --repeat 2
 CUDA_VISIBLE_DEVICES=0 GGML_VK_VISIBLE_DEVICES= \
-  "$CARGO_TARGET_DIR/debug/parakit" --verbose start \
+  "$CARGO_TARGET_DIR/debug/parakit" start --verbose \
   --model-preset qwen3-asr-0.6b --device gpu --threads 8 --no-cleaning \
   --simulate-ptt-audio local-scratch/juniper-voicememo-DO_NOT_DELETE.wav \
   --model-idle-minutes 1 --simulate-ptt-repeat 2 --simulate-ptt-idle-seconds 63 \

@@ -184,7 +184,7 @@ fn print_doctor_summary(
     print_model_device_status(model_device)?;
 
     if !ok {
-        outln!("  details:     parakit --verbose doctor")?;
+        outln!("  details:     parakit doctor --verbose")?;
     }
     Ok(())
 }

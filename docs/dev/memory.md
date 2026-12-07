@@ -2,7 +2,7 @@
 
 ## Allocation Ownership
 
-Session destruction releases owned weights, graph state, and backend buffers. Process allocators and GPU drivers may keep their caches. Check `parakit --verbose status` and compare memory before and after destruction to distinguish model residency from retained allocations. [Session lifecycle](architecture.md#state-machine)
+Session destruction releases owned weights, graph state, and backend buffers. Process allocators and GPU drivers may keep their caches. Check `parakit status --verbose` and compare memory before and after destruction to distinguish model residency from retained allocations. [Session lifecycle](architecture.md#state-machine)
 
 Loading, readiness, and inference have different allocation patterns. Working space can grow with audio length and generation settings, and GPU inference also uses host memory.
 

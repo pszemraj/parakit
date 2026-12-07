@@ -101,7 +101,7 @@ Set the architecture for your GPU and reuse the same profile, feature set, and n
 The bundled build enables ggml native CPU code, OpenMP when available, and CPU repacking. With GCC or Clang on Linux, `-march=native` specializes code for the build machine's CPU. Check the flags before moving a binary to a different machine.
 
 ```bash
-parakit --verbose doctor
+parakit doctor --verbose
 ```
 
 Benchmark different thread counts with the daemon-free [WAV quality target](dev/quality.md#wav-quality-target).
@@ -137,7 +137,7 @@ PARAKIT_BLAS=openblas cargo install --locked --path .
 
 Set `PARAKIT_OPENBLAS_ROOT` to point at a custom OpenBLAS prefix. Linux and Windows also check `OPENBLAS_ROOT`, `OpenBLAS_ROOT`, `OPENBLAS_HOME`, `CMAKE_PREFIX_PATH`, `CONDA_PREFIX`, and vcpkg prefixes. Linux checks `HOMEBREW_PREFIX` and standard system prefixes. Set both `BLAS_INCLUDE_DIRS` and `BLAS_LIBRARIES` to supply paths manually. See [the list of conventional prefixes](../build/openblas_roots.rs).
 
-When `PARAKIT_BLAS` is set, Cargo reports the requested and selected modes. The `cpu:` line in `parakit --verbose doctor` reports the selected mode.
+When `PARAKIT_BLAS` is set, Cargo reports the requested and selected modes. The `cpu:` line in `parakit doctor --verbose` reports the selected mode.
 
 ## CrispASR And Backends
 
