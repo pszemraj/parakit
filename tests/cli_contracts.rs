@@ -937,6 +937,13 @@ fn replacement_reports_startup_errors_through_preflight() {
             "wayland",
             "model path is not a file",
         ),
+        #[cfg(all(target_os = "linux", feature = "ibus"))]
+        (
+            "[hotkey]\nbackend = 'ibus'\n",
+            &[],
+            "wayland",
+            "IBus private bus unavailable",
+        ),
         #[cfg(all(target_os = "linux", not(feature = "ibus")))]
         (
             "[hotkey]\nbackend = 'ibus'\n",

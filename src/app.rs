@@ -166,12 +166,10 @@ fn check_restart() -> Result<(Cli, ConfigFile)> {
         }
     }
     #[cfg(target_os = "linux")]
+    let hotkey_backend = start.desktop.effective_hotkey_backend(&config);
+    #[cfg(target_os = "linux")]
     {
-        let focus_source = checked_focus_source(
-            &start.desktop,
-            &config,
-            start.desktop.effective_hotkey_backend(&config),
-        )?;
+        let focus_source = checked_focus_source(&start.desktop, &config, hotkey_backend)?;
         if !cfg!(feature = "ibus")
             && focus_source.hotkey_route == daemon::hotkey::LinuxHotkeyRoute::Ibus
         {
@@ -182,6 +180,14 @@ fn check_restart() -> Result<(Cli, ConfigFile)> {
         }
     }
     ensure_model_prerequisites(start, &config)?;
+    #[cfg(target_os = "linux")]
+    if matches!(
+        hotkey_backend.linux_route(),
+        daemon::hotkey::LinuxHotkeyRoute::Ibus | daemon::hotkey::LinuxHotkeyRoute::EvdevProxy
+    ) {
+        // These probes do not claim input while the original daemon is running.
+        daemon::preflight::ensure_hotkey_ready(hotkey_backend)?;
+    }
     Ok((cli, config))
 }
 
