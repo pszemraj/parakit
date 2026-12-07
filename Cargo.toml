@@ -42,7 +42,6 @@ path = "examples/audit_cleaning.rs"
 [dependencies]
 # CLI parsing
 clap = { version = "4.5", features = ["derive"] }
-directories = "6"
 anstream = "1.0"
 anstyle = "1.0"
 
@@ -124,6 +123,7 @@ evdev-rs = { version = "0.4", optional = true }
 x11rb = { version = "0.13", features = ["xtest"], optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+directories = "6"
 windows = { version = "0.62.2", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
