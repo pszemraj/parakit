@@ -88,7 +88,7 @@ Give each rule a stable name, activation, regression coverage, and per-rule hit 
 | `src/app/simulation.rs` | Acknowledged WAV dictations and configured idle/reload validation. |
 | `src/app/config_command.rs` | `parakit config` subcommands: show, path, init, and edit. |
 | `src/app/cache_command.rs` | `parakit cache` listing and directory commands. |
-| `src/ibus_command.rs`, `src/bin/parakit-ibus.rs` | Linux IBus registration, removal, read-only setup status, and the standalone engine executable. |
+| `src/ibus_command.rs`, `src/bin/parakit_ibus.rs` | Linux IBus registration, removal, read-only setup status, and the standalone engine executable. |
 | `src/daemon/desktop/ibus/` | Native IBus engine/factory, daemon GDBus client, target lifetimes, and submission evidence. |
 | `src/daemon/desktop/linux_insertion.rs` | Linux insertion-backend selection and recording target capture independent of clipboard paste mode. |
 | `src/daemon/ipc.rs`, `src/daemon/ipc/{client,restart,unix_socket,windows_pipe}.rs` | Local control protocol, transcript ring buffer, restart coordination, control client, and platform transports. |
@@ -116,7 +116,7 @@ Give each rule a stable name, activation, regression coverage, and per-rule hit 
 | `scripts/transcribe_nemo_parakeet.py` | NeMo reference transcription helper. |
 | `build.rs`, `build/{native_link,static_link,openblas_roots,unix_openblas,windows_openblas}.rs` | CrispASR CMake orchestration, accelerator selection, static archive linkage and external-library runtime paths, C++ runtime linkage and device-shim compilation, and cross-platform BLAS discovery. |
 | `build/ibus.rs` | Linux IBus C bridge compilation and target-specific system linkage. |
-| `src/bin/crispasr-quantize.rs`, `build/quantizer.rs`, `build/native/quantizer_windows.cpp` | [Optional quantizer build](../build.md#crispasr-and-backends) and Windows UTF-8 argument and path handling. |
+| `src/bin/crispasr_quantize.rs`, `build/quantizer.rs`, `build/native/quantizer_windows.cpp` | [Optional quantizer build](../build.md#crispasr-and-backends) and Windows UTF-8 argument and path handling. |
 | `build/native_correctness.{rs,cmake}`, `build/native/qwen_correctness.hpp` | [Bundled native corrections](../build.md#crispasr-and-backends) compiled from generated source copies. |
 | `build/windows_{artifacts,cuda,manifest}.rs`, `scripts/windows/{build,common,toolchains,install}.ps1` | Windows toolchain discovery, runtime-manifest generation, bundle assembly, and per-user installation. |
 

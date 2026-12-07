@@ -19,12 +19,12 @@ required-features = ["daemon"]
 
 [[bin]]
 name = "parakit-ibus"
-path = "src/bin/parakit-ibus.rs"
+path = "src/bin/parakit_ibus.rs"
 required-features = ["ibus"]
 
 [[bin]]
 name = "crispasr-quantize"
-path = "src/bin/crispasr-quantize.rs"
+path = "src/bin/crispasr_quantize.rs"
 required-features = ["quantizer"]
 test = false
 
