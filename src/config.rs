@@ -16,6 +16,7 @@
 //! fails with a diagnostic naming the config path.
 
 use anyhow::{bail, Context, Result};
+use parakit::cohere::{CohereOptions, TranscriptMode};
 use parakit::inference::{DeviceMode, InferenceOptions};
 use parakit::model::{ModelPreset, ModelQuantization};
 use parakit::qwen::QwenOptions;
@@ -46,6 +47,7 @@ pub(crate) struct ConfigFile {
     pub(crate) hotkey: HotkeyConfig,
     pub(crate) rules: RulesConfig,
     pub(crate) qwen: QwenConfig,
+    pub(crate) cohere: CohereConfig,
     /// Whole-word corrections with literal text and optional case sensitivity.
     pub(crate) replacements: BTreeMap<String, WordReplacement>,
 }
@@ -96,6 +98,7 @@ impl ConfigFile {
     pub(crate) fn inference_options(&self) -> InferenceOptions {
         InferenceOptions {
             qwen: self.qwen.options(),
+            cohere: self.cohere.options(),
         }
     }
 
@@ -162,6 +165,27 @@ pub(crate) struct DaemonConfig {
     /// Count of transcripts retained for `copy-last`, `history`, and Qwen context.
     /// Zero disables retention. History is in memory only and cleared on stop.
     pub(crate) transcript_history: Option<usize>,
+}
+
+/// `[cohere]` settings apply only to Cohere Transcribe 2 sessions.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct CohereConfig {
+    /// Supported source language code, or automatic detection.
+    pub(crate) language: Option<String>,
+    /// Native transcript style.
+    pub(crate) transcript_mode: TranscriptMode,
+}
+
+impl CohereConfig {
+    /// # Returns
+    /// The configured Cohere controls, including effective defaults.
+    pub(crate) fn options(&self) -> CohereOptions {
+        CohereOptions {
+            language: self.language.clone(),
+            transcript_mode: self.transcript_mode,
+        }
+    }
 }
 
 /// `[qwen]` settings apply only to Qwen3-ASR sessions.
@@ -411,12 +435,12 @@ pub(crate) const TEMPLATE: &str = r#"# parakit config.toml
 # model = "/path/to/model.gguf"
 
 # Model preset, mutually exclusive with model. Precision defaults to Q8_0.
-# Choices: parakeet-v2, parakeet-v3, qwen3-asr-0.6b, qwen3-asr-1.7b, parakeet-ultra, parakeet-redux.
+# Choices: parakeet-v2, parakeet-v3, qwen3-asr-0.6b, qwen3-asr-1.7b, parakeet-ultra, parakeet-redux, cohere-transcribe-2-nano, cohere-transcribe-2.
 # Unset: parakeet-ultra. Qwen presets are experimental; Redux is for testing only.
 # model_preset = "qwen3-asr-1.7b"
 
-# Preset precision: q8_0 (default) or locally generated q6_k.
-# Startup fetches missing models. Uncached q6_k requires the optional crispasr-quantize helper.
+# Preset precision: q8_0 (default) or q6_k.
+# Startup fetches missing models. Cohere downloads q6_k directly; other presets use the optional crispasr-quantize helper.
 # Conflicts with model.
 # quantize = "q6_k"
 
@@ -475,6 +499,14 @@ pub(crate) const TEMPLATE: &str = r#"# parakit config.toml
 
 # Maximum age of prior context in minutes; must be positive.
 # context_max_age_minutes = 10
+
+[cohere]
+# Source language: ar, de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi, zh, or auto.
+# Applies only to Cohere Transcribe 2. CLI --cohere-language overrides it.
+# language = "auto"
+
+# Native transcript style: clean or verbatim. CLI --cohere-transcript-mode overrides it.
+# transcript_mode = "clean"
 
 [cleaning]
 # Enable the text-cleaning pipeline.
@@ -603,7 +635,7 @@ fn xdg_config_base() -> Result<PathBuf> {
 /// # Errors
 ///
 /// Returns an error for an unresolved path, a missing explicit override,
-/// unreadable or invalid TOML, or unsupported daemon, Qwen, or cleaning settings.
+/// Unreadable or invalid TOML, or unsupported daemon, inference, or cleaning settings.
 /// Parse and validation errors are annotated with the config file path.
 pub(crate) fn load() -> Result<ConfigFile> {
     load_with_override(std::env::var_os(CONFIG_PATH_ENV))
@@ -690,6 +722,12 @@ pub(crate) fn load_from_path(path: &Path) -> Result<ConfigFile> {
             path.display()
         );
     }
+    config
+        .cohere
+        .options()
+        .validate()
+        .map_err(anyhow::Error::msg)
+        .with_context(|| format!("invalid config in {}", path.display()))?;
 
     // Checked here so the daemon never fetches or opens a model it would then refuse.
     if config

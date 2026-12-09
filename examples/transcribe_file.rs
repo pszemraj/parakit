@@ -7,6 +7,7 @@
 use anyhow::{Context, Result};
 use clap::Parser;
 use parakit::audio_file::prepare_wav_for_model;
+use parakit::cohere::{CohereOptions, TranscriptMode};
 use parakit::fetch;
 use parakit::gguf;
 use parakit::inference::{default_thread_count, DeviceMode, Engine, InferenceOptions};
@@ -31,7 +32,7 @@ struct Cli {
     #[arg(long, value_enum)]
     model_preset: Option<ModelPreset>,
 
-    /// Preset precision; missing Q6_K is generated and cached locally.
+    /// Preset precision: q8_0 (default) or q6_k. Cohere downloads Q6_K directly; other presets use crispasr-quantize.
     #[arg(long, value_enum, conflicts_with = "model")]
     quantize: Option<parakit::model::ModelQuantization>,
 
@@ -42,6 +43,14 @@ struct Cli {
     /// Qwen generation budget per chunk (1 to 4096; default 512).
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=4096))]
     qwen_max_new_tokens: Option<u32>,
+
+    /// Cohere source language code, or auto (default).
+    #[arg(long)]
+    cohere_language: Option<String>,
+
+    /// Cohere's native transcript style (default: clean).
+    #[arg(long, value_enum)]
+    cohere_transcript_mode: Option<TranscriptMode>,
 
     /// WAV input; repeat --audio to transcribe a sequence on one loaded engine.
     #[arg(short = 'a', long, required = true)]
@@ -83,12 +92,30 @@ fn main() -> Result<()> {
         max_new_tokens: cli.qwen_max_new_tokens.unwrap_or(512) as usize,
     };
     qwen.validate().map_err(anyhow::Error::msg)?;
-    let explicit_qwen = cli.qwen_language.is_some() || cli.qwen_max_new_tokens.is_some();
+    let cohere = CohereOptions {
+        language: cli.cohere_language.clone(),
+        transcript_mode: cli.cohere_transcript_mode.unwrap_or_default(),
+    };
+    cohere.validate().map_err(anyhow::Error::msg)?;
+    let controls = [
+        (
+            cli.qwen_language.is_some() || cli.qwen_max_new_tokens.is_some(),
+            BackendFamily::Qwen3,
+            "Qwen controls require a Qwen3-ASR model",
+        ),
+        (
+            cli.cohere_language.is_some() || cli.cohere_transcript_mode.is_some(),
+            BackendFamily::CohereV2,
+            "Cohere controls require a Cohere Transcribe 2 model",
+        ),
+    ];
     let selection = resolve_model_selection(cli.model.as_deref(), cli.model_preset, None, None)?;
-    if explicit_qwen
-        && matches!(&selection, ModelSelection::Preset(preset) if preset.backend() != BackendFamily::Qwen3)
-    {
-        anyhow::bail!("Qwen controls require a Qwen3-ASR model");
+    if let ModelSelection::Preset(preset) = &selection {
+        for (explicit, family, error) in controls {
+            if explicit && preset.backend() != family {
+                anyhow::bail!("{error}");
+            }
+        }
     }
 
     let wavs = cli
@@ -106,21 +133,23 @@ fn main() -> Result<()> {
             false,
         )?,
     };
-    if explicit_qwen {
+    if controls.iter().any(|(explicit, _, _)| *explicit) {
         parakit::model::validate_model_file(&model_path)?;
         let model_str = model_path
             .to_str()
             .context("model path is not valid UTF-8")?;
         let backend = crispasr::Session::detect_backend(model_str).map_err(anyhow::Error::msg)?;
-        if BackendFamily::from_crispasr_str(&backend) != Some(BackendFamily::Qwen3) {
-            anyhow::bail!("Qwen controls require a Qwen3-ASR model (detected {backend})");
+        for (explicit, family, error) in controls {
+            if explicit && BackendFamily::from_crispasr_str(&backend) != Some(family) {
+                anyhow::bail!("{error} (detected {backend})");
+            }
         }
     }
     let threads = cli
         .threads
         .map(NonZeroUsize::get)
         .unwrap_or_else(default_thread_count);
-    let options = InferenceOptions { qwen };
+    let options = InferenceOptions { qwen, cohere };
     let engine = Engine::open_with_options(&model_path, threads, cli.device, &options)
         .with_context(|| format!("could not open model {}", model_path.display()))?;
     let dtype = gguf::dtype_label(&model_path);

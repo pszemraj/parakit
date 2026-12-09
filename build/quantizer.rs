@@ -60,8 +60,7 @@ pub(super) fn build(src: &Path) {
     let patched = patch_quantizer_source(&source)
         .unwrap_or_else(|err| panic!("could not prepare the native quantizer: {err}"));
     let corrected_main = out.join("quantizer.cpp");
-    fs::write(&corrected_main, format!("#include <filesystem>\n{patched}"))
-        .expect("write corrected quantizer source");
+    fs::write(&corrected_main, patched).expect("write corrected quantizer source");
 
     let msvc = target_is_windows() && env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
     let entry = if msvc {
@@ -99,82 +98,22 @@ pub(super) fn build(src: &Path) {
     println!("cargo:rustc-link-search=native={}", link_dir.display());
 }
 
-/// Reject in-place quantization and backport output error handling from CrispASR 586eb2b946.
+/// Keep the file identity checks on the same UTF-8 paths used by ggml_fopen.
 ///
 /// # Errors
 ///
-/// Reports missing or duplicate anchors in the pinned writer.
+/// Reports missing or duplicate path checks in the pinned quantizer.
 fn patch_quantizer_source(source: &str) -> Result<String, String> {
     let source = replace_once(
-        &source.replace("\r\n", "\n"),
-        "    const std::string fname_out = pos[1];",
-        r#"    const std::string fname_out = pos[1];
-    std::error_code ec;
-    if (std::filesystem::equivalent(std::filesystem::u8path(fname_inp),
-                                    std::filesystem::u8path(fname_out), ec)) {
-        fprintf(stderr, "input and output refer to the same file; choose a different output path\n");
-        return 1;
-    }"#,
-        "quantizer input and output paths",
-    )?;
-    let source = replace_once(
-        &source,
-        "    fwrite(meta_data.data(), 1, meta_size, fout);",
-        "    const bool placeholder_written = fwrite(meta_data.data(), 1, meta_size, fout) == meta_size;",
-        "quantizer metadata placeholder",
-    )?;
-    let source = replace_once(
-        &source,
-        "    int n_quantized = 0;\n\n    for (int i = 0; i < n_tensors; i++) {",
-        "    int n_quantized = 0;\n\n    for (int i = 0; i < n_tensors && placeholder_written && !ferror(fout); i++) {",
-        "quantizer tensor writes",
-    )?;
-    let source = replace_once(
-        &source,
-        "    if (n_quantized == 0) {",
-        r#"    // A payload or padding write can fail before the final flush.
-    bool written = placeholder_written && !ferror(fout) && fflush(fout) == 0 &&
-                   fseek(fout, 0, SEEK_SET) == 0;
-    if (written) {
-        gguf_get_meta_data(ctx_out, meta_data.data());
-        written = fwrite(meta_data.data(), 1, meta_size, fout) == meta_size && !ferror(fout);
-    }
-    // fclose also flushes buffered metadata and consumes the stream on error.
-    if (fclose(fout) != 0)
-        written = false;
-    fclose(fin);
-    gguf_free(ctx_in);
-    gguf_free(ctx_out);
-    ggml_free(ctx_in_ggml);
-    ggml_free(ctx_scratch);
-    if (!written) {
-        fprintf(stderr, "%s: failed to write output '%s'\n", __func__, fname_out.c_str());
-        return false;
-    }
-
-    if (n_quantized == 0) {"#,
-        "quantizer check output before reporting success",
+        source,
+        "std::filesystem::exists(fname_out, path_error)",
+        "std::filesystem::exists(std::filesystem::u8path(fname_out), path_error)",
+        "quantizer output path",
     )?;
     replace_once(
         &source,
-        r#"    // Rewrite metadata header. Since tensor types were set correctly in
-    // the first pass (before gguf_add_tensor), meta_size should be stable.
-    fflush(fout);
-    fseek(fout, 0, SEEK_SET);
-    gguf_get_meta_data(ctx_out, meta_data.data());
-    size_t written = fwrite(meta_data.data(), 1, meta_size, fout);
-    fflush(fout);
-    printf("%s: metadata rewrite: %zu / %zu bytes at offset 0, magic=0x%08x\n", __func__, written, meta_size,
-           *(uint32_t*)meta_data.data());
-
-    fclose(fin);
-    fclose(fout);
-    gguf_free(ctx_in);
-    gguf_free(ctx_out);
-    ggml_free(ctx_in_ggml);
-    ggml_free(ctx_scratch);"#,
-        r#"    printf("%s: metadata rewrite: %zu / %zu bytes at offset 0, magic=0x%08x\n", __func__, meta_size, meta_size,
-           *(uint32_t*)meta_data.data());"#,
-        "quantizer metadata finalization",
+        "std::filesystem::equivalent(fname_inp, fname_out, path_error)",
+        "std::filesystem::equivalent(std::filesystem::u8path(fname_inp), std::filesystem::u8path(fname_out), path_error)",
+        "quantizer file identity comparison",
     )
 }

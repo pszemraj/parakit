@@ -192,7 +192,16 @@ pub(super) fn replace_once(
 const CHUNK_START: &str = r#"    auto* merged = new crispasr_session_result();
     for (const auto& range : ranges) {
         const size_t b = range.first, e = range.second;
+        const int saved_tokens = s->max_new_tokens;
+        if (s->max_new_tokens_per_second > 0.0f) {
+            session_apply_max_new_tokens(s, core_session::compute_piece_max_tokens(s->max_new_tokens_per_second,
+                                                                                   s->max_new_tokens_min, (int)(e - b),
+                                                                                   SR, saved_tokens));
+        }
         crispasr_session_result* part = transcribe_single(s, pcm + b, (int)(e - b), language);
+        if (s->max_new_tokens_per_second > 0.0f) {
+            session_apply_max_new_tokens(s, saved_tokens);
+        }
         if (!part)
             continue;"#;
 
@@ -200,7 +209,16 @@ const CHUNK_REPLACEMENT: &str = r#"    return parakit_asr::transcribe_chunks<cri
         ranges,
         [&](const auto& range) {
             const size_t b = range.first, e = range.second;
-            return transcribe_single(s, pcm + b, (int)(e - b), language);
+            const int saved_tokens = s->max_new_tokens;
+            if (s->max_new_tokens_per_second > 0.0f) {
+                session_apply_max_new_tokens(s, core_session::compute_piece_max_tokens(
+                    s->max_new_tokens_per_second, s->max_new_tokens_min, (int)(e - b), SR, saved_tokens));
+            }
+            auto* part = transcribe_single(s, pcm + b, (int)(e - b), language);
+            if (s->max_new_tokens_per_second > 0.0f) {
+                session_apply_max_new_tokens(s, saved_tokens);
+            }
+            return part;
         },
         [&](auto& merged_result, auto& part_result, const auto& range) {
         auto* merged = &merged_result;

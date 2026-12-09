@@ -276,7 +276,7 @@ struct FakeOptionSession {
     reject_budget: Option<i32>,
 }
 
-impl QwenOptionSession for FakeOptionSession {
+impl InferenceOptionSession for FakeOptionSession {
     fn set_source_language(&self, language: &str) -> Result<(), String> {
         self.log.borrow_mut().push(format!("language:{language}"));
         *self.language.borrow_mut() = language.into();
@@ -291,6 +291,91 @@ impl QwenOptionSession for FakeOptionSession {
         self.budget.set(budget);
         Ok(())
     }
+
+    fn set_transcript_mode(&self, mode: &str) -> Result<(), String> {
+        self.log.borrow_mut().push(format!("mode:{mode}"));
+        Ok(())
+    }
+
+    fn set_word_timestamps(&self, enabled: bool) -> Result<(), String> {
+        self.log.borrow_mut().push(format!("timestamps:{enabled}"));
+        Ok(())
+    }
+}
+
+#[test]
+fn cohere_session_controls_disable_alignment_and_select_language_and_mode() {
+    for (language, mode, expected_language) in [
+        (None, crate::cohere::TranscriptMode::Clean, ""),
+        (Some(" AUTO "), crate::cohere::TranscriptMode::Verbatim, ""),
+        (Some(" FR "), crate::cohere::TranscriptMode::Verbatim, "fr"),
+    ] {
+        let session = FakeOptionSession::default();
+        let options = InferenceOptions {
+            cohere: CohereOptions {
+                language: language.map(str::to_owned),
+                transcript_mode: mode,
+            },
+            ..InferenceOptions::default()
+        };
+        options
+            .validate_for_backend(Some(BackendFamily::CohereV2))
+            .unwrap();
+        configure_inference(&session, Some(BackendFamily::CohereV2), &options).unwrap();
+        assert_eq!(
+            *session.log.borrow(),
+            [
+                "timestamps:false".to_string(),
+                format!("language:{expected_language}"),
+                format!("mode:{}", mode.as_str())
+            ]
+        );
+    }
+}
+
+#[test]
+fn controls_are_dispatched_only_to_their_own_family() {
+    let mut options = InferenceOptions::default();
+    options.qwen.language = Some("unsupported".into());
+    assert!(options
+        .validate_for_backend(Some(BackendFamily::Qwen3))
+        .is_err());
+    assert!(options
+        .validate_for_backend(Some(BackendFamily::CohereV2))
+        .is_ok());
+    let session = FakeOptionSession::default();
+    configure_inference(&session, Some(BackendFamily::CohereV2), &options).unwrap();
+    options.cohere.language = Some("ru".into());
+    options.qwen = QwenOptions::default();
+    assert!(options
+        .validate_for_backend(Some(BackendFamily::CohereV2))
+        .is_err());
+    let session = FakeOptionSession::default();
+    configure_inference(&session, Some(BackendFamily::Qwen3), &options).unwrap();
+    assert_eq!(*session.log.borrow(), ["language:", "budget:512"]);
+    for family in [Some(BackendFamily::Parakeet), None] {
+        assert!(options.validate_for_backend(family).is_ok());
+        let session = FakeOptionSession::default();
+        configure_inference(&session, family, &options).unwrap();
+        assert!(session.log.borrow().is_empty());
+    }
+}
+
+#[test]
+fn cohere_ignores_prior_dictation_without_calling_hotwords() {
+    let session = FakeSession::with_outputs(&[Ok("new dictation")]);
+    let pcm = vec![0.0; MIN_INFERENCE_SAMPLES];
+    let (text, usage) = transcribe_scoped(
+        &session,
+        BackendFamily::CohereV2.supports_prior_context(),
+        true,
+        &pcm,
+        Some(PRIOR),
+    )
+    .unwrap();
+    assert_eq!(text, "new dictation");
+    assert_eq!(usage, ContextUsage::default());
+    assert_eq!(session.log(), ["infer"]);
 }
 
 fn user_qwen_options() -> QwenOptions {
@@ -384,6 +469,7 @@ fn loaded_qwen_restores_budget_and_recovers_after_incomplete_decode() {
     .samples;
     let options = InferenceOptions {
         qwen: user_qwen_options(),
+        ..InferenceOptions::default()
     };
     let engine = Engine::open_with_options(model, 8, DeviceMode::Cpu, &options).unwrap();
     assert_eq!(engine.backend(), "qwen3");

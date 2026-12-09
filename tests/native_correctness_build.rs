@@ -56,8 +56,8 @@ fn quantizer_input() -> Vec<u8> {
 #[test]
 fn quantizer_refuses_to_overwrite_its_input() {
     let scratch = Scratch::new();
-    let input = scratch.0.join("input.gguf");
-    let alias = scratch.0.join("alias.gguf");
+    let input = scratch.0.join("input-音声.gguf");
+    let alias = scratch.0.join("alias-別名.gguf");
     let model = quantizer_input();
     fs::write(&input, &model).unwrap();
     fs::hard_link(&input, &alias).unwrap();
@@ -91,7 +91,10 @@ fn quantizer_fails_when_the_output_cannot_fit() {
         .unwrap();
     let stderr = String::from_utf8_lossy(&result.stderr);
     assert_eq!(result.status.code(), Some(1), "{stderr}");
-    assert!(stderr.contains("failed to write output"), "{stderr}");
+    assert!(
+        stderr.contains("failed to ") && stderr.contains(" output '"),
+        "{stderr}"
+    );
     assert!(fs::metadata(output).unwrap().len() <= 2048);
 }
 
@@ -268,9 +271,9 @@ fn loaded_qwen_session_faults_discard_partial_text_and_recover() {
         .replace("qwen3_asr_embed_tokens", "parakit_test::embed")
         .replace("qwen3_asr_run_llm_kv", "parakit_test::forward")
         .replace("qwen3_asr_tokenize", "parakit_test::tokenize");
-    let call = "            return transcribe_single(s, pcm + b, (int)(e - b), language);";
+    let call = "            auto* part = transcribe_single(s, pcm + b, (int)(e - b), language);";
     assert_eq!(source.matches(call).count(), 1);
-    let source = source.replace(call, "            parakit_test::begin_chunk();\n            auto* part = transcribe_single(s, pcm + b, (int)(e - b), language);\n            parakit_test::end_chunk(part && !part->segments.empty() && !part->segments[0].text.empty());\n            return part;");
+    let source = source.replace(call, &format!("            parakit_test::begin_chunk();\n{call}\n            parakit_test::end_chunk(part && !part->segments.empty() && !part->segments[0].text.empty());"));
     fs::write(&api, format!("{LOADED_FAULT_DECLARATIONS}\n{source}")).unwrap();
     fs::write(
         scratch.0.join("project-hook.cmake"),

@@ -46,6 +46,7 @@ fn startup_options_are_recognized_as_settings_for_a_new_instance() {
         &["--threads", "2"],
         &["--no-sounds"],
         &["--qwen-language", "en"],
+        &["--cohere-transcript-mode", "verbatim"],
         &["--keep-trailing-period"],
         &["--quantize", "q6_k"],
     ] {
@@ -139,6 +140,46 @@ fn qwen_controls_prefer_cli_and_validate_before_acquisition() {
             Cli::try_parse_from(["parakit"].into_iter().chain(args.iter().copied())).is_err(),
             "{args:?}"
         );
+    }
+}
+
+#[test]
+fn cohere_controls_follow_cli_precedence_and_require_a_cohere_model() {
+    let mut config = ConfigFile::default();
+    config.daemon.model_preset = Some(ModelPreset::CohereTranscribe2Nano);
+    config.cohere.language = Some("de".to_owned());
+    config.cohere.transcript_mode = TranscriptMode::Verbatim;
+
+    let start = start_from(&[]);
+    let configured = start.effective_inference_options(&config).unwrap().cohere;
+    assert_eq!(
+        configured.normalized_language().unwrap().as_deref(),
+        Some("de")
+    );
+    assert_eq!(configured.transcript_mode, TranscriptMode::Verbatim);
+
+    let start = start_from(&[
+        "--cohere-language",
+        " AUTO ",
+        "--cohere-transcript-mode",
+        "clean",
+    ]);
+    assert_eq!(
+        start.checked_model_selection(&config).unwrap(),
+        ModelSelection::Preset(ModelPreset::CohereTranscribe2Nano)
+    );
+    let effective = start.effective_inference_options(&config).unwrap().cohere;
+    assert_eq!(effective.normalized_language().unwrap(), None);
+    assert_eq!(effective.transcript_mode, TranscriptMode::Clean);
+    assert!(start
+        .checked_model_selection(&ConfigFile::default())
+        .is_err());
+
+    for (flag, value) in [
+        ("--cohere-language", "en-US"),
+        ("--cohere-transcript-mode", "raw"),
+    ] {
+        assert!(Cli::try_parse_from(["parakit", "start", flag, value]).is_err());
     }
 }
 

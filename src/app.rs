@@ -228,8 +228,7 @@ fn run_doctor(cli: &Cli, doctor_cli: &DoctorCli) -> Result<()> {
 
 fn ensure_model_prerequisites(start: &StartCli, config: &ConfigFile) -> Result<()> {
     match start.checked_model_selection(config)? {
-        ModelSelection::Local(path) if start.has_qwen_controls() => ensure_qwen_model(&path)?,
-        ModelSelection::Local(path) => model::validate_model_file(&path)?,
+        ModelSelection::Local(path) => validate_model_controls(start, &path)?,
         ModelSelection::Preset(preset) => {
             let models_dir = model::models_dir()?;
             if start.effective_quantization(config) == ModelQuantization::Q6K {
@@ -318,7 +317,7 @@ fn resolve_fetch_source(cli: &FetchCli) -> Result<FetchSource> {
         }
         if preset == ModelPreset::ParakeetV3 {
             if cli.checkpoint_dir.is_some() {
-                anyhow::bail!("--checkpoint-dir requires a Qwen or Moondream model preset");
+                anyhow::bail!("--checkpoint-dir requires a Hugging Face checkpoint preset");
             }
             return Ok(FetchSource::OfficialNemo {
                 keep_nemo: cli.keep_nemo,
@@ -960,8 +959,8 @@ where
         ModelSelection::Local(path) => path,
         ModelSelection::Preset(preset) => fetch_default_model(preset, quantization)?,
     };
-    if start.has_qwen_controls() {
-        ensure_qwen_model(&model_path)?;
+    if start.has_backend_controls() {
+        validate_model_controls(start, &model_path)?;
     }
     let threads = start
         .effective_threads(config)
@@ -976,12 +975,12 @@ where
     })
 }
 
-fn ensure_qwen_model(path: &Path) -> Result<()> {
+fn validate_model_controls(start: &StartCli, path: &Path) -> Result<()> {
     model::validate_model_file(path)?;
-    let path = path.to_str().context("model path is not valid UTF-8")?;
-    let backend = crispasr::Session::detect_backend(path).map_err(anyhow::Error::msg)?;
-    if BackendFamily::from_crispasr_str(&backend) != Some(BackendFamily::Qwen3) {
-        anyhow::bail!("Qwen controls require a Qwen3-ASR model (detected {backend})");
+    if start.has_backend_controls() {
+        let path = path.to_str().context("model path is not valid UTF-8")?;
+        let backend = crispasr::Session::detect_backend(path).map_err(anyhow::Error::msg)?;
+        start.check_backend_controls(BackendFamily::from_crispasr_str(&backend), Some(&backend))?;
     }
     Ok(())
 }

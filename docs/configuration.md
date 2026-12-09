@@ -41,6 +41,12 @@ Use `parakit config show --quiet` to validate without stdout. The flag also supp
 
 See the [config reference](config_reference.toml) for precedence, validation errors, and the CLI overrides for each key. Empty CLI paths (`-m ""` and `--log-dir ""`) fail during argument parsing.
 
+## Cohere Transcription
+
+Select `cohere-transcribe-2-nano` (450M) or `cohere-transcribe-2` (2B) in `daemon.model_preset` or pass the name with `--model-preset` to [start](running.md#model-presets). Use `[cohere]` to set language and transcript style. The [config reference](config_reference.toml) lists accepted language codes and the corresponding CLI flags.
+
+Clean mode is the default for dictation. Verbatim mode asks the model to retain spoken fillers and repetitions. Parakit's [text cleaning](cleaning-rules.md) still runs unless you disable it with `--no-cleaning` or `cleaning.enabled = false`. Cohere uses the audio and language hint without prior dictations. Parakit disables native word timestamps for dictation.
+
 ## Preserving Repeated Words
 
 Add `repetition_exceptions` to your `[cleaning]` table to retain deliberate repeats such as `tomato tomato`.

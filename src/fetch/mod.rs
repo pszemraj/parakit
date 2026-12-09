@@ -1,4 +1,4 @@
-//! Model acquisition for `parakit fetch`: hosted Q8_0 presets, a
+//! Model acquisition for `parakit fetch`: hosted model presets, a
 //! source rebuild from original checkpoints, a Hugging Face repo (see [`hub`]),
 //! or a direct URL.
 
@@ -44,7 +44,7 @@ pub enum FetchSource {
     HostedQ8,
     /// Download the exact hosted Q8_0 artifact for a named model preset.
     Preset(ModelPreset),
-    /// Download a preset's F16 GGUF and cache a locally quantized Q6_K.
+    /// Download hosted Q6_K when available, or quantize the preset's F16 GGUF locally.
     PresetQ6(ModelPreset),
     /// Convert an original Hugging Face checkpoint and quantize it to Q8_0.
     PresetSource {
@@ -111,7 +111,7 @@ pub fn ensure_default_model_with_verbosity(quiet: bool, verbose: bool) -> Result
 /// # Arguments
 ///
 /// * `preset` - The named hosted model to use.
-/// * `quantization` - Hosted Q8_0 or locally generated Q6_K.
+/// * `quantization` - Q8_0 or Q6_K precision.
 /// * `quiet` - Suppress stdout status messages.
 /// * `verbose` - Print cache-hit diagnostics when an existing model is used.
 ///
@@ -143,7 +143,7 @@ pub fn ensure_preset_model_with_verbosity(
 /// # Arguments
 ///
 /// * `preset` - The named hosted model to use.
-/// * `quantization` - Hosted Q8_0 or locally generated Q6_K.
+/// * `quantization` - Q8_0 or Q6_K precision.
 /// * `quiet` - Suppress stdout status messages.
 /// * `verbose` - Print cache-hit diagnostics when an existing model is used.
 /// * `begin_quantization` - Produce the guard before running the quantizer.
@@ -188,7 +188,7 @@ pub fn ensure_preset_model_with_quantization_guard<G>(
 /// preset cache path for [`FetchSource::Preset`], [`FetchSource::PresetSource`], and
 /// [`FetchSource::HostedQ8`], original v3 Q8_0 path for [`FetchSource::OfficialNemo`], or the `hub/…`/`url/…` cache path for
 /// [`FetchSource::HubRepo`]/[`FetchSource::Url`]. [`FetchSource::PresetQ6`] returns
-/// a separate cached Q6_K path beside the preset's hosted F16 source.
+/// the hosted Q6_K artifact or the locally quantized Q6_K path.
 ///
 /// # Errors
 ///
@@ -213,6 +213,7 @@ fn acquire<G>(
             &endpoint,
             token.as_deref(),
             ModelPreset::default(),
+            ModelPreset::default().filename(),
             &models_dir()?,
         ),
         FetchSource::Preset(preset) => run_preset(
@@ -220,6 +221,7 @@ fn acquire<G>(
             &endpoint,
             token.as_deref(),
             *preset,
+            preset.filename(),
             &models_dir()?,
         ),
         FetchSource::PresetQ6(preset) => run_preset_q6(
@@ -278,18 +280,15 @@ fn acquire<G>(
 /// # Panics
 /// Panics if a built-in preset repository is missing its owner component.
 pub fn preset_cache_path(models_dir: &Path, preset: ModelPreset) -> PathBuf {
+    hosted_preset_cache_path(models_dir, preset, preset.filename())
+}
+
+fn hosted_preset_cache_path(models_dir: &Path, preset: ModelPreset, filename: &str) -> PathBuf {
     if preset == ModelPreset::ParakeetV3 {
         return models_dir.join(Q8_FILENAME);
     }
     let (owner, repo) = preset.repo().split_once('/').expect("preset owner/repo");
-    hub::hub_cache_dir(
-        models_dir,
-        owner,
-        repo,
-        preset.revision(),
-        preset.filename(),
-    )
-    .join(preset.filename())
+    hub::hub_cache_dir(models_dir, owner, repo, preset.revision(), filename).join(filename)
 }
 
 fn run_preset(
@@ -297,9 +296,10 @@ fn run_preset(
     endpoint: &str,
     token: Option<&str>,
     preset: ModelPreset,
+    filename: &str,
     models_dir: &Path,
 ) -> Result<PathBuf> {
-    let dest = preset_cache_path(models_dir, preset);
+    let dest = hosted_preset_cache_path(models_dir, preset, filename);
     let dest_dir = dest.parent().expect("preset cache parent");
     std::fs::create_dir_all(dest_dir).with_context(|| format!("create {}", dest_dir.display()))?;
 
@@ -308,7 +308,7 @@ fn run_preset(
     }
 
     let (owner, repo) = preset.repo().split_once('/').expect("preset owner/repo");
-    let url = hub::resolve_url(endpoint, owner, repo, preset.revision(), preset.filename());
+    let url = hub::resolve_url(endpoint, owner, repo, preset.revision(), filename);
     let client = net::build_client()?;
     let bearer = net::bearer_for(&url, endpoint, token);
     options.downloading(&url);
@@ -323,6 +323,8 @@ fn preset_f16_filename(preset: ModelPreset) -> &'static str {
         ModelPreset::ParakeetV3 => F16_FILENAME,
         ModelPreset::Qwen3Asr06b => "qwen3-asr-0.6b.gguf",
         ModelPreset::Qwen3Asr17b => "qwen3-asr-1.7b-f16.gguf",
+        ModelPreset::CohereTranscribe2Nano => "cohere-transcribe-2-nano-f16.gguf",
+        ModelPreset::CohereTranscribe2 => "cohere-transcribe-2-f16.gguf",
         ModelPreset::ParakeetUltra => "parakeet-ultra-f16.gguf",
         ModelPreset::ParakeetRedux => "parakeet-redux-f16.gguf",
     }
@@ -349,16 +351,17 @@ fn preset_q6_cache_path(models_dir: &Path, preset: ModelPreset) -> PathBuf {
 ///
 /// # Arguments
 /// * `models_dir` - Root model cache directory.
-/// * `preset` - Preset selected for local Q6_K preparation.
+/// * `preset` - Preset selected for Q6_K.
 ///
 /// # Returns
-/// Success when the GGUF is already cached or a helper candidate exists.
+/// Success when the GGUF is hosted, already cached, or a helper candidate exists.
 ///
 /// # Errors
-/// Returns installation instructions if the preset is uncached and a helper
-/// cannot be found beside Parakit or on PATH.
+/// Returns installation instructions if an uncached preset needs local
+/// quantization and a helper cannot be found beside Parakit or on PATH.
 pub fn ensure_q6_quantizer(models_dir: &Path, preset: ModelPreset) -> Result<()> {
-    if !preset_q6_cache_path(models_dir, preset).is_file() {
+    if preset.hosted_q6_filename().is_none() && !preset_q6_cache_path(models_dir, preset).is_file()
+    {
         find_quantizers()?;
     }
     Ok(())
@@ -373,6 +376,9 @@ fn run_preset_q6<G>(
     begin_quantization: impl FnOnce() -> Result<G>,
     cancelled: Option<&dyn Fn() -> bool>,
 ) -> Result<PathBuf> {
+    if let Some(filename) = preset.hosted_q6_filename() {
+        return run_preset(options, endpoint, token, preset, filename, models_dir);
+    }
     let q6 = preset_q6_cache_path(models_dir, preset);
     let dir = q6.parent().expect("preset cache parent");
     std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
@@ -855,7 +861,7 @@ fn converter_script_path() -> Result<PathBuf> {
 
 fn tool_path(name: &str) -> Result<PathBuf> {
     find_on_path(name).with_context(|| format!(
-        "{name} was not found on PATH. Install the optional conversion tools described in docs/dev/README.md#source-rebuild. Hosted Q8_0 downloads do not need them."
+        "{name} was not found on PATH. Install the optional conversion tools described in docs/dev/README.md#source-rebuild. Hosted downloads do not need them."
     ))
 }
 

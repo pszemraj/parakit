@@ -27,6 +27,7 @@ const PROBE_KEY: &str = "zz_probe";
 const TABLES: &[&str] = &[
     "daemon",
     "qwen",
+    "cohere",
     "cleaning",
     "logging",
     "hotkey",
@@ -323,6 +324,15 @@ fn effective_snapshot(config: &ConfigFile) -> BTreeMap<&'static str, String> {
         "qwen.context_max_age_minutes",
         config.qwen.context_max_age_minutes().to_string(),
     );
+    let cohere = config.cohere.options();
+    put(
+        "cohere.language",
+        format!("{:?}", cohere.normalized_language().unwrap()),
+    );
+    put(
+        "cohere.transcript_mode",
+        cohere.transcript_mode.as_str().to_owned(),
+    );
     put(
         "daemon.device",
         format!("{:?}", config.daemon.effective_device()),
@@ -480,7 +490,6 @@ fn template_documents_exactly_the_accepted_keys() {
     assert_documents_accepted_keys("config::TEMPLATE", TEMPLATE);
 
     assert_model_alternatives_load("template-uncommented", TEMPLATE);
-    assert!(TEMPLATE.contains("Uncached q6_k requires the optional crispasr-quantize helper"));
 }
 
 #[test]
@@ -597,6 +606,7 @@ fn closed_value_sets_are_fully_enumerated() {
     assert_values_listed("daemon.quantize", &variant_names::<ModelQuantization>());
     assert_values_listed("daemon.device", &variant_names::<DeviceMode>());
     assert_values_listed("daemon.paste_mode", &variant_names::<PasteMode>());
+    assert_values_listed("cohere.transcript_mode", &variant_names::<TranscriptMode>());
     #[cfg(target_os = "linux")]
     assert_values_listed(
         "daemon.insertion_backend",

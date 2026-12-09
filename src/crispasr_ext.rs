@@ -6,7 +6,20 @@
 
 use crate::ffi_util::c_string_lossy;
 use std::ffi::CString;
-use std::os::raw::{c_float, c_int};
+use std::os::raw::{c_char, c_float, c_int};
+
+// These session controls are exported by the pinned C API but have not yet
+// reached its Rust declarations. Keep their ABI aligned with crispasr_session.h.
+extern "C" {
+    fn crispasr_session_set_transcript_mode(
+        session: *mut crispasr_sys::CrispasrSession,
+        mode: *const c_char,
+    ) -> c_int;
+    fn crispasr_session_set_word_timestamps(
+        session: *mut crispasr_sys::CrispasrSession,
+        enabled: c_int,
+    ) -> c_int;
+}
 
 #[repr(C)]
 struct CrispAsrOpenParamsV1 {
@@ -129,6 +142,37 @@ impl OwnedSession {
         };
         if rc != 0 {
             return Err(format!("set_source_language failed (rc={rc})"));
+        }
+        Ok(())
+    }
+
+    /// Set Cohere's clean or verbatim transcript style.
+    ///
+    /// # Returns
+    /// Success after the native session accepts the mode.
+    ///
+    /// # Errors
+    /// Returns an error for an interior NUL or a native setter failure.
+    pub(crate) fn set_transcript_mode(&self, mode: &str) -> Result<(), String> {
+        let mode = CString::new(mode).map_err(|err| err.to_string())?;
+        let rc = unsafe { crispasr_session_set_transcript_mode(self.handle, mode.as_ptr()) };
+        if rc != 0 {
+            return Err(format!("set_transcript_mode failed (rc={rc})"));
+        }
+        Ok(())
+    }
+
+    /// Enable or disable native word alignment.
+    ///
+    /// # Returns
+    /// Success after the native session accepts the setting.
+    ///
+    /// # Errors
+    /// Returns an error when the native setter fails.
+    pub(crate) fn set_word_timestamps(&self, enabled: bool) -> Result<(), String> {
+        let rc = unsafe { crispasr_session_set_word_timestamps(self.handle, c_int::from(enabled)) };
+        if rc != 0 {
+            return Err(format!("set_word_timestamps failed (rc={rc})"));
         }
         Ok(())
     }

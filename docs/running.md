@@ -8,7 +8,7 @@ The daemon runs in the foreground by default. Use `parakit start` when passing d
 parakit doctor
 ```
 
-`parakit doctor` checks hotkey access, the microphone, insertion support, and whether a daemon already holds the startup lock. It checks that a configured local model path names a file and tells you how to install the [quantizer](build.md#install-the-q6_k-quantizer) if the configured Q6_K preset is uncached and the helper is missing. Bundled builds also check whether an explicitly requested GPU is visible. Doctor skips model downloads and loading. It exits `0` when checks pass and `1` when a check blocks startup. Run it from the desktop session set up for [Linux](linux-desktop.md), [macOS](macos-desktop.md), or [Windows](windows-desktop.md).
+`parakit doctor` checks hotkey access, the microphone, insertion support, and whether a daemon already holds the startup lock. It checks that a configured local model path names a file and tells you how to install the [quantizer](build.md#install-the-q6_k-quantizer) when an uncached preset needs local Q6_K preparation and the helper is missing. Bundled builds also check whether an explicitly requested GPU is visible. Doctor skips model downloads and loading. It exits `0` when checks pass and `1` when a check blocks startup. Run it from the desktop session set up for [Linux](linux-desktop.md), [macOS](macos-desktop.md), or [Windows](windows-desktop.md).
 
 ```bash
 parakit doctor --verbose
@@ -130,7 +130,7 @@ Before a bundled build reloads on a GPU, parakit checks free memory for the mode
 
 This check uses a snapshot of available memory. Later allocations can exhaust memory and abort the daemon. Set `model_idle_minutes = 0` to keep the session resident if reload delays are unwelcome or another workload could claim the GPU memory while the model is offloaded.
 
-Parakeet startup warms one second of synthetic audio on CPU or five seconds on GPU. Reload uses one second. Qwen startup and reload transcribe an embedded 11-second speech sample with automatic language and a fixed 512-token budget. Parakit discards that text and restores the user's language and token budget before dictation. A small configured budget can fail the dictation even when readiness succeeds. Longer dictations can allocate larger buffers and trigger backend compilation on the first use of a new shape.
+Parakeet and Cohere startup warm one second of synthetic audio on CPU or five seconds on GPU. Reload uses one second. Qwen startup and reload transcribe an embedded 11-second speech sample with automatic language and a fixed 512-token budget. Parakit discards that text and restores the user's language and token budget before dictation. A small configured budget can fail the dictation even when readiness succeeds. Longer dictations can allocate larger buffers and trigger backend compilation on the first use of a new shape.
 
 `parakit status --verbose` reports `loaded`, `loading`, or `offloaded`, the effective timeout, and the last reload error until a successful reload clears it. Residency is separate from the recording/transcribing phase. Queries never load the model. During startup, residency can be unavailable until the worker publishes its initial state.
 
@@ -168,16 +168,21 @@ Start with `parakit start --model-preset NAME` or set `daemon.model_preset`. To 
 | `qwen3-asr-1.7b` | [cstr/qwen3-asr-1.7b-GGUF](https://huggingface.co/cstr/qwen3-asr-1.7b-GGUF) | `qwen3-asr-1.7b-q8_0.gguf` |
 | `parakeet-ultra` (default) | [cstr/parakeet-ultra-GGUF](https://huggingface.co/cstr/parakeet-ultra-GGUF) | `parakeet-ultra-q8_0.gguf` |
 | `parakeet-redux` | [cstr/parakeet-redux-GGUF](https://huggingface.co/cstr/parakeet-redux-GGUF) | `parakeet-redux-q8_0.gguf` |
+| `cohere-transcribe-2-nano` (450M) | [cstr/cohere-transcribe-2.0-nano-GGUF](https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF) | `cohere-transcribe-2-nano-q8_0.gguf` |
+| `cohere-transcribe-2` (2B) | [cstr/cohere-transcribe-2.0-GGUF](https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF) | `cohere-transcribe-2-q8_0.gguf` |
 
 The experimental [Qwen3-ASR presets](models/qwen3-asr.md) add language controls and prior-dictation context. Redux is for checkpoint comparison. It uses the ordinary Parakeet backend with reconstructed weights, without packed ternary acceleration or Moondream's VAD head. Photon's 178 MB footprint, CPU performance, and pause-based segmentation therefore apply only to the original implementation. To compare presets on your machine, use the [CPU comparison procedure](dev/quality.md#parakeet-cpu-comparison).
 
+[Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) and [Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) support [language hints and clean or verbatim transcription](configuration.md#cohere-transcription).
+
 Parakeet v3 follows the provider's `main` revision and stores Q8_0 at the cache root. The other Q8_0 presets use pinned provider commits and [revision-specific cache paths](#other-gguf-builds). `fetch --force` downloads the catalog's selected revision again.
 
-To prepare Q6_K for the first time, [install the optional quantizer](build.md#install-the-q6_k-quantizer). Choose a preset and add `--quantize q6_k`. Start directly or prepare the same cached artifact in advance.
+Choose a preset and add `--quantize q6_k`. Cohere downloads Q6_K directly. For other presets, [install the optional quantizer](build.md#install-the-q6_k-quantizer) for the first preparation. Start directly or fetch the same cached artifact in advance.
 
 ```bash
 parakit fetch --model-preset qwen3-asr-1.7b --quantize q6_k
 parakit start --model-preset qwen3-asr-1.7b --quantize q6_k
+parakit fetch --model-preset cohere-transcribe-2-nano --quantize q6_k
 ```
 
 To make this your default model and precision, [edit the config file](configuration.md#validation-and-recovery) and set these keys in the `[daemon]` section.
@@ -188,9 +193,11 @@ model_preset = "qwen3-asr-1.7b"
 quantize = "q6_k"
 ```
 
-Preparation uses the provider revision's F16 GGUF and prints a notice even in quiet mode. It reuses a user-fetched F16 or downloads its own intermediate. Parakit keeps this intermediate if preparation fails. Once the Q6_K model is ready, Parakit removes its intermediate. If cleanup is blocked, it warns and tries again on the next cache hit. `fetch --force` rebuilds Q6_K from a fresh intermediate and preserves user-fetched F16 files. A failed conversion leaves the previous Q6_K model in the cache. Cached Q6_K can start offline without the quantizer.
+Local preparation uses the provider revision's F16 GGUF and prints a notice even in quiet mode. It reuses a user-fetched F16 or downloads its own intermediate. Parakit keeps this intermediate if preparation fails. Once the Q6_K model is ready, Parakit removes its intermediate. If cleanup is blocked, it warns and tries again on the next cache hit. `fetch --force` rebuilds local Q6_K from a fresh intermediate and preserves user-fetched F16 files. A failed conversion leaves the previous Q6_K model in the cache. Cached Q6_K can start offline without the quantizer.
 
 Qwen Q6_K retains a Q8_0-or-higher audio encoder. Parakeet quantizes eligible encoder and decoder matrices to Q6_K. Unsupported tensors keep higher precision. The WAV helper accepts the same precision flag with a preset. For original checkpoints, use the separate [source rebuild workflow](dev/README.md#source-rebuild), which produces Q8_0. `fetch --quantize q6_k` conflicts with `--from-source`, a custom source, `--file`, and `--sha256`.
+
+To use `--from-source` with a Cohere preset, include `vendor/CrispASR/models/convert-cohere-asr-v2-to-gguf.py` when copying the source rebuild tools to `PATH`. Use `--checkpoint-dir` to rebuild from a local Hugging Face snapshot.
 
 During interactive download, the transfer display shows speed and ETA when size is known, or bytes transferred when it is unknown. Quiet mode and redirected stderr hide the progress bar. Quantization is announced separately. Use `--verbose` for source URLs and native converter output.
 

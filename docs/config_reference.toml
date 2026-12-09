@@ -24,14 +24,14 @@
 # See: [file checks and reload paths](running.md#model-cache).
 # model = "/path/to/model.gguf"
 
-# "parakeet-v2" | "parakeet-v3" | "qwen3-asr-0.6b" | "qwen3-asr-1.7b" | "parakeet-ultra" | "parakeet-redux" (optional). Preset.
+# "parakeet-v2" | "parakeet-v3" | "qwen3-asr-0.6b" | "qwen3-asr-1.7b" | "parakeet-ultra" | "parakeet-redux" | "cohere-transcribe-2-nano" | "cohere-transcribe-2" (optional). Preset.
 # Unset: parakeet-ultra. `fetch` does not read this key.
 # Experimental: Qwen presets. Redux is for testing only. [Acquisition and revisions](running.md#model-presets).
 # model_preset = "qwen3-asr-1.7b"
 
 # "q8_0" | "q6_k" (optional). Preset precision, ignored with CLI -m/--model.
 # Unset: hosted q8_0.
-# Warning: preparing q6_k needs an external quantizer and may download a large F16 model. [Preparation](running.md#model-presets).
+# Cohere downloads q6_k directly. Other presets need a quantizer and may download a large F16 model. [Preparation](running.md#model-presets).
 # quantize = "q6_k"
 
 # "auto" | "cpu" | "gpu". Compute policy, reapplied on every model open.
@@ -98,6 +98,18 @@ context_dictations = 3
 
 # integer, 1 to 307445734561825860. Maximum context age in minutes, evaluated at inference (must fit in seconds).
 context_max_age_minutes = 10
+
+# ---------- Cohere ----------
+# Validated for every model but used only by Cohere Transcribe 2. Explicit Cohere CLI flags require a Cohere model.
+# --cohere-language and --cohere-transcript-mode override the respective keys.
+
+[cohere]
+# string. Source language code (ar, de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi, zh) or automatic detection (auto or empty).
+# Ignores case and surrounding whitespace.
+language = "auto"
+
+# "clean" | "verbatim". Native transcript style. See [Cohere transcription](configuration.md#cohere-transcription).
+transcript_mode = "clean"
 
 # ---------- Cleaning ----------
 # --cleaning/--no-cleaning override enabled. --cleaning-profile overrides profile (`rules --profile`).

@@ -44,7 +44,7 @@ Move bundled executables with their `bin` directory, including installs created 
 
 ### Install the Q6_K quantizer
 
-Install `crispasr-quantize` for [Q6_K preparation](running.md#model-presets) or [rebuilding from source](dev/README.md#source-rebuild).
+Install `crispasr-quantize` for [local Q6_K preparation](running.md#model-presets) or [rebuilding from source](dev/README.md#source-rebuild). Cohere's hosted Q6_K models download without it.
 
 Parakit tries the helper beside its executable first. If it cannot launch that copy, it tries matching files on `PATH` in order. Once a helper starts, Parakit reports its exit result without trying another copy. On Windows the helper is named `crispasr-quantize.exe`.
 
@@ -145,7 +145,7 @@ Parakit's [build script](../build.rs) obtains archives and runtime dependencies 
 
 The [native build hook](../build/native_correctness.cmake) substitutes patched session and orchestration sources generated under Cargo's `OUT_DIR`. The patches reject partial utterances on chunk failure, require Qwen to reach EOS, restrict language-metadata parsing to the output header, and retain recoverable quiet clauses around louder speech. Gap recovery stays quiet while native warnings such as the streamed-encoding fallback remain visible.
 
-`CRISPASR_LIB_DIR` selects prebuilt shared libraries and skips the bundled source patches. Match the pinned C ABI, including `crispasr_session_open_with_params`. With the `bundled` feature, supply matching ggml headers and libraries exporting the device registry used by `doctor` and GPU preflight. For Qwen, the external library also needs the language and token setters, equivalent correctness fixes, and free-form context routing through `CRISPASR_QWEN3_HOTWORDS_AS_CONTEXT=1`.
+`CRISPASR_LIB_DIR` selects prebuilt shared libraries and skips the bundled source patches. Match the pinned C ABI, including `crispasr_session_open_with_params`, `crispasr_session_set_transcript_mode`, and `crispasr_session_set_word_timestamps`. With the `bundled` feature, supply matching ggml headers and libraries exporting the device registry used by `doctor` and GPU preflight. For Qwen, the external library also needs the language and token setters, equivalent correctness fixes, and free-form context routing through `CRISPASR_QWEN3_HOTWORDS_AS_CONTEXT=1`.
 
 `CRISPASR_SRC_DIR` selects the bundled inference source tree containing `CMakeLists.txt`. It must match the pinned ABI and provide the source anchors used by the corrections. The Rust bindings come from the submodule.
 

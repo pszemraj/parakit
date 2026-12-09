@@ -19,7 +19,7 @@ from pathlib import Path
 PATTERNS = [
     "config.json", "*.safetensors", "*.safetensors.index.json", "tokenizer.json",
     "tokenizer_config.json", "vocab.json", "merges.txt", "ternary.json",
-    "preprocessor_config.json", "generation_config.json", "chat_template.json",
+    "preprocessor_config.json", "processor_config.json", "generation_config.json", "chat_template.json",
     "special_tokens_map.json",
 ]
 

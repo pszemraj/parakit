@@ -506,14 +506,7 @@ fn quantizer_falls_back_when_spawn_fails() {
 #[test]
 fn all_presets_reuse_cached_artifacts_without_network() {
     let dir = crate::test_support::fixture_root("parakit-fetch-tests", "preset-cache");
-    for preset in [
-        ModelPreset::ParakeetV2,
-        ModelPreset::ParakeetV3,
-        ModelPreset::Qwen3Asr06b,
-        ModelPreset::Qwen3Asr17b,
-        ModelPreset::ParakeetUltra,
-        ModelPreset::ParakeetRedux,
-    ] {
+    for &preset in <ModelPreset as clap::ValueEnum>::value_variants() {
         let dest = preset_cache_path(&dir, preset);
         std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
         std::fs::write(&dest, b"cached-model").unwrap();
@@ -524,7 +517,15 @@ fn all_presets_reuse_cached_artifacts_without_network() {
             source: FetchSource::Preset(preset),
         };
         assert_eq!(
-            run_preset(&options, "https://example.invalid", None, preset, &dir).unwrap(),
+            run_preset(
+                &options,
+                "https://example.invalid",
+                None,
+                preset,
+                preset.filename(),
+                &dir,
+            )
+            .unwrap(),
             dest
         );
         assert_eq!(std::fs::read(&dest).unwrap(), b"cached-model");
@@ -537,6 +538,57 @@ fn all_presets_reuse_cached_artifacts_without_network() {
                     .join(preset.filename());
             assert_eq!(dest, custom_hub_path);
         }
+    }
+}
+
+#[test]
+fn cohere_presets_fetch_pinned_hosted_q6_without_local_quantization() {
+    let dir = crate::test_support::fixture_root("parakit-fetch-tests", "cohere-q6");
+    for (preset, repo, revision, filename) in [
+        (
+            ModelPreset::CohereTranscribe2Nano,
+            "cohere-transcribe-2.0-nano-GGUF",
+            "e6ea048e799a67d0d41085ccb48d72f34a6aaecb",
+            "cohere-transcribe-2-nano-q6_k.gguf",
+        ),
+        (
+            ModelPreset::CohereTranscribe2,
+            "cohere-transcribe-2.0-GGUF",
+            "22225efed010d41d55c7b6e188111088fab07be4",
+            "cohere-transcribe-2-q6_k.gguf",
+        ),
+    ] {
+        let dest = hub::hub_cache_dir(&dir, "cstr", repo, revision, filename).join(filename);
+        assert!(!dest.exists());
+        ensure_q6_quantizer(&dir, preset).unwrap();
+        let options = FetchOptions {
+            force: false,
+            quiet: true,
+            verbose: false,
+            source: FetchSource::PresetQ6(preset),
+        };
+        let request_model = |endpoint: &str| {
+            run_preset_q6(
+                &options,
+                endpoint,
+                None,
+                preset,
+                &dir,
+                || -> Result<()> { panic!("hosted model must not run the local quantizer") },
+                None,
+            )
+            .unwrap()
+        };
+        let (url, server) = serve_model_once(b"hosted-cohere-q6");
+        assert_eq!(
+            request_model(url.strip_suffix("/model.gguf").unwrap()),
+            dest
+        );
+        let request = server.join().unwrap();
+        assert!(request.starts_with(&format!("GET /cstr/{repo}/resolve/{revision}/{filename} ")));
+        assert_eq!(std::fs::read(&dest).unwrap(), b"hosted-cohere-q6");
+        assert_eq!(request_model("https://example.invalid"), dest);
+        assert!(!preset_cache_path(&dir, preset).exists());
     }
 }
 
@@ -557,7 +609,15 @@ fn preset_force_fetches_exact_artifact_from_mirror_with_token() {
         source: FetchSource::Preset(preset),
     };
     assert_eq!(
-        run_preset(&options, endpoint, Some("preset-token"), preset, &dir).unwrap(),
+        run_preset(
+            &options,
+            endpoint,
+            Some("preset-token"),
+            preset,
+            preset.filename(),
+            &dir,
+        )
+        .unwrap(),
         dest
     );
     let request = server.join().unwrap();
@@ -598,7 +658,8 @@ fn failed_preset_download_never_publishes_or_replaces_a_model() {
             verbose: false,
             source: FetchSource::Preset(preset),
         };
-        let error = run_preset(&options, &endpoint, None, preset, &dir).unwrap_err();
+        let error =
+            run_preset(&options, &endpoint, None, preset, preset.filename(), &dir).unwrap_err();
         server.join().unwrap();
         assert!(format!("{error:#}").contains("404"), "{error:#}");
         if cached {

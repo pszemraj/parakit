@@ -202,6 +202,17 @@ fn print_config_show(quiet: bool) -> Result<()> {
         "    context_max_age_minutes: {}",
         config.qwen.context_max_age_minutes()
     )?;
+    let cohere = config.cohere.options();
+    outln!("  cohere:")?;
+    outln!(
+        "    language: {}",
+        cohere
+            .normalized_language()
+            .map_err(anyhow::Error::msg)?
+            .as_deref()
+            .unwrap_or("auto")
+    )?;
+    outln!("    transcript_mode: {}", cohere.transcript_mode.as_str())?;
     outln!("  cleaning:")?;
     outln!("    enabled: {}", config.cleaning.enabled())?;
     outln!("    profile: {}", config.cleaning.effective_profile())?;

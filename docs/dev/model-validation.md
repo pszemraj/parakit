@@ -6,7 +6,7 @@ Initialize the submodules and place `laptop-fixtures.zip` under `target/tmp/new-
 
 ## Shared test matrix
 
-Run Q8_0 and Q6_K for all six [presets](../running.md#model-presets) on each tested backend. Start with an empty isolated model directory to exercise first-time acquisition. Install the [quantizer](../build.md#install-the-q6_k-quantizer) for Q6_K preparation. Keep the command output and exit status for each case.
+Run Q8_0 and Q6_K for every [preset](../running.md#model-presets) on each tested backend. Start with an empty isolated model directory to exercise first-time acquisition. Install the [quantizer](../build.md#install-the-q6_k-quantizer) for local Q6_K preparation. Keep the command output and exit status for each case.
 
 Compare the [WAV helper](quality.md#wav-quality-target) and [worker simulation](quality.md#ptt-worker-simulation) on the same inputs. The 16 kHz `short.wav` bypasses resampling. Its upsampled derivatives cover 44.1 kHz mono, 48 kHz stereo downmix, and full and partial 1024-frame source blocks. Run `cargo test resampl` on each host to check chunk and tail drain, reset and reuse, callback parity, recording boundaries, and the 16 kHz bypass.
 
@@ -42,7 +42,7 @@ unzip -o "$FIXTURE_ZIP" -d "$FIXTURES"
 Choose a short cache root for the [daemon control socket](../configuration.md#xdg_runtime_dir). The Metal cache override isolates the shader archive from the installed daemon's cache.
 
 ~~~bash
-PRESETS=(parakeet-v2 parakeet-v3 parakeet-ultra parakeet-redux qwen3-asr-0.6b qwen3-asr-1.7b)
+PRESETS=(parakeet-v2 parakeet-v3 parakeet-ultra parakeet-redux qwen3-asr-0.6b qwen3-asr-1.7b cohere-transcribe-2-nano cohere-transcribe-2)
 QUANTS=(q8_0 q6_k)
 DEVICES=(gpu cpu)
 AUDIO=() WORKER_AUDIO=()
@@ -103,7 +103,7 @@ $Fixtures = Join-Path $PWD "target\tmp\new-models\fixtures"
 $FixtureZip = Join-Path $PWD "target\tmp\new-models\laptop-fixtures.zip"
 New-Item -ItemType Directory -Force $Fixtures | Out-Null
 Expand-Archive -Path $FixtureZip -DestinationPath $Fixtures -Force
-$Presets = @("parakeet-v2", "parakeet-v3", "parakeet-ultra", "parakeet-redux", "qwen3-asr-0.6b", "qwen3-asr-1.7b")
+$Presets = @("parakeet-v2", "parakeet-v3", "parakeet-ultra", "parakeet-redux", "qwen3-asr-0.6b", "qwen3-asr-1.7b", "cohere-transcribe-2-nano", "cohere-transcribe-2")
 $Quants = @("q8_0", "q6_k")
 $Files = @("short", "resample-44100-mono", "resample-48000-stereo", "resample-full-block-48000", "resample-partial-block-48000")
 $Audio = $Files | ForEach-Object { "--audio"; Join-Path $Fixtures "$_.wav" }
@@ -175,7 +175,7 @@ Run the [ordered-audio checks](quality.md#ordered-audio) on native hosts. Evalua
 
 For every preset and precision, also check representative longer speech, silence, repeats, and idle offload/reload through the helper and worker. Use the 29/30/31-second boundary fixtures for both Qwen sizes. A worker no-speech error on silence must leave history and insertion unchanged.
 
-For Q6_K, record first-time preparation with the quantizer available. Then repeat fetching and startup with the network disabled, F16 unavailable, and the helper removed from beside Parakit and from the process `PATH`.
+For Q6_K, record first-time acquisition. Include the quantizer for Parakeet and Qwen and omit it for Cohere's hosted artifacts. Then repeat fetching and startup with the network disabled, F16 unavailable, and the helper removed from beside Parakit and from the process `PATH`.
 
 Use `silence.wav` and `noise-only.wav` as synthetic controls for unwanted insertion and history changes. For `quiet-rms26-complete.wav`, `quiet-rms26-complete-lowgain.wav`, `human-speech-noise-tail.wav`, and `quiet-loud-quiet.wav`, use the fixture README to check expected opening and closing phrases and tail behavior. Listen when the transcripts disagree.
 

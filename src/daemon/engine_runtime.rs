@@ -156,41 +156,16 @@ impl EngineRecipe {
     }
 }
 
-/// Include the model registrations counted by the selected GPU's memory API.
-///
-/// # Arguments
-///
-/// * `backend` - Known speech backend identified at startup.
-/// * `model_bytes` - Size of the selected GGUF file.
-/// * `gpu_name` - Preferred ggml device name, such as Metal's `MTL0`.
-///
-/// # Returns
-///
-/// Model bytes plus workspace. Qwen's main model and shared audio tower each
-/// register a full-file mmap view on Metal, including the filtered tower load.
-/// Count both views in the same accounting domain as Metal's free-memory API.
-/// Longer audio can exceed the workspace allowance; see docs/dev/memory.md.
 #[cfg(feature = "bundled")]
 fn reload_gpu_required_bytes(
     backend: Option<BackendFamily>,
     model_bytes: u64,
     gpu_name: Option<&str>,
 ) -> u64 {
-    let (model_views, workspace) = match backend {
-        Some(BackendFamily::Qwen3) => {
-            let views = if gpu_name.is_some_and(|name| name.starts_with("MTL")) {
-                2
-            } else {
-                1
-            };
-            // Qwen Q8_0 CUDA/Vulkan runs needed more than one GiB beyond weights.
-            (views, 2 << 30)
-        }
-        Some(BackendFamily::Parakeet | BackendFamily::CohereV2) | None => (1, 1 << 30),
-    };
-    model_bytes
-        .saturating_mul(model_views)
-        .saturating_add(workspace)
+    // Unknown local backends retain the standard one-GiB workspace estimate.
+    backend
+        .unwrap_or(BackendFamily::Parakeet)
+        .reload_gpu_required_bytes(model_bytes, gpu_name)
 }
 
 /// Decide the reload device from free GPU memory.
@@ -510,10 +485,16 @@ mod tests {
                 Some(DeviceMode::Gpu)
             );
         }
-        assert_eq!(
-            reload_gpu_required_bytes(Some(BackendFamily::Parakeet), model_bytes, Some("MTL0")),
-            model_bytes + (1 << 30)
-        );
+        for backend in [
+            Some(BackendFamily::Parakeet),
+            Some(BackendFamily::CohereV2),
+            None,
+        ] {
+            assert_eq!(
+                reload_gpu_required_bytes(backend, model_bytes, Some("MTL0")),
+                model_bytes + (1 << 30)
+            );
+        }
     }
 
     #[cfg(feature = "bundled")]

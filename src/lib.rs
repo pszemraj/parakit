@@ -6,6 +6,8 @@ pub mod audio_file;
 pub mod build_info;
 /// Digest helpers for explicit verification, cache keys, and fingerprints.
 pub mod checksum;
+/// Cohere Transcribe 2 language hints and transcript style.
+pub mod cohere;
 /// Shared audio and model constants.
 pub mod constants;
 mod crispasr_ext;

@@ -75,8 +75,9 @@ pub(super) fn run(
                 checkpoint.display()
             );
         }
-        let converter = converter_path(preset)?;
-        let python = conversion_python(preset, checkpoint_dir.is_none())?;
+        let (converter, input_flag, imports) = converter_recipe(preset.backend());
+        let converter = tool_path(converter)?;
+        let python = conversion_python(imports, checkpoint_dir.is_none())?;
         if checkpoint_dir.is_none() {
             let downloader = tool_path("download_asr_checkpoint.py")?;
             options.status(format_args!("parakit: downloading checkpoint {repo}"));
@@ -99,11 +100,6 @@ pub(super) fn run(
             }
             run_command(&mut command, "download original Hugging Face checkpoint")?;
         }
-        let input_flag = if preset.backend() == BackendFamily::Qwen3 {
-            "--input"
-        } else {
-            "--hf"
-        };
         convert_f16(input_flag, checkpoint, &f16, &python, &converter, options)?;
     } else {
         options.status(format_args!(
@@ -123,23 +119,28 @@ fn f16_path(q8: &Path) -> PathBuf {
     q8.with_file_name(filename.replace("-q8_0.gguf", "-f16.gguf"))
 }
 
-fn converter_path(preset: ModelPreset) -> Result<PathBuf> {
-    tool_path(converter_filename(preset))
-}
-
-fn converter_filename(preset: ModelPreset) -> &'static str {
-    if preset.backend() == BackendFamily::Qwen3 {
-        "convert-qwen3-asr-to-gguf.py"
-    } else {
-        "convert-parakeet-to-gguf.py"
+fn converter_recipe(backend: BackendFamily) -> (&'static str, &'static str, &'static str) {
+    match backend {
+        BackendFamily::Parakeet => (
+            "convert-parakeet-to-gguf.py",
+            "--hf",
+            "import gguf, numpy, torch, safetensors, sentencepiece, yaml, librosa",
+        ),
+        BackendFamily::Qwen3 => (
+            "convert-qwen3-asr-to-gguf.py",
+            "--input",
+            "import gguf, numpy, torch, safetensors",
+        ),
+        BackendFamily::CohereV2 => (
+            "convert-cohere-asr-v2-to-gguf.py",
+            "--model-dir",
+            "import gguf, numpy",
+        ),
     }
 }
 
-fn conversion_python(preset: ModelPreset, download: bool) -> Result<PathBuf> {
-    let mut imports = "import gguf, numpy, torch, safetensors".to_string();
-    if preset.backend() == BackendFamily::Parakeet {
-        imports.push_str(", sentencepiece, yaml, librosa");
-    }
+fn conversion_python(imports: &str, download: bool) -> Result<PathBuf> {
+    let mut imports = imports.to_owned();
     if download {
         imports.push_str(", huggingface_hub");
     }
@@ -169,30 +170,47 @@ mod tests {
 
     #[test]
     fn source_presets_map_to_original_checkpoints_and_family_converters() {
-        for (preset, repo, converter) in [
+        for (preset, repo, converter, input_flag) in [
             (
                 ModelPreset::Qwen3Asr06b,
                 "Qwen/Qwen3-ASR-0.6B",
                 "convert-qwen3-asr-to-gguf.py",
+                "--input",
             ),
             (
                 ModelPreset::Qwen3Asr17b,
                 "Qwen/Qwen3-ASR-1.7B",
                 "convert-qwen3-asr-to-gguf.py",
+                "--input",
+            ),
+            (
+                ModelPreset::CohereTranscribe2Nano,
+                "CohereLabs/cohere-transcribe-2.0-nano",
+                "convert-cohere-asr-v2-to-gguf.py",
+                "--model-dir",
+            ),
+            (
+                ModelPreset::CohereTranscribe2,
+                "CohereLabs/cohere-transcribe-2.0",
+                "convert-cohere-asr-v2-to-gguf.py",
+                "--model-dir",
             ),
             (
                 ModelPreset::ParakeetUltra,
                 "moondream/parakeet-ultra",
                 "convert-parakeet-to-gguf.py",
+                "--hf",
             ),
             (
                 ModelPreset::ParakeetRedux,
                 "moondream/parakeet-redux",
                 "convert-parakeet-to-gguf.py",
+                "--hf",
             ),
         ] {
             assert_eq!(preset.source_repo(), Some(repo));
-            assert_eq!(converter_filename(preset), converter);
+            let (script, flag, _) = converter_recipe(preset.backend());
+            assert_eq!((script, flag), (converter, input_flag));
             let q8 = preset_cache_path(Path::new("models"), preset);
             assert_eq!(
                 f16_path(&q8).file_name().unwrap(),
@@ -211,6 +229,8 @@ mod tests {
         for preset in [
             ModelPreset::Qwen3Asr06b,
             ModelPreset::Qwen3Asr17b,
+            ModelPreset::CohereTranscribe2Nano,
+            ModelPreset::CohereTranscribe2,
             ModelPreset::ParakeetUltra,
             ModelPreset::ParakeetRedux,
         ] {
@@ -257,7 +277,7 @@ mod tests {
         } else {
             "#!/bin/sh\n[ \"$#\" -gt 0 ] || exit 0\nprintf partial > \"$5\"\nprintf %s \"$2\" > \"$5.flag\"\nexit "
         };
-        for input_flag in ["--nemo", "--hf", "--input"] {
+        for input_flag in ["--nemo", "--hf", "--input", "--model-dir"] {
             for success in [false, true] {
                 std::fs::write(&f16, b"existing F16").unwrap();
                 crate::test_support::write_script_fixture(

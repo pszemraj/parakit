@@ -1,5 +1,6 @@
 //! Model inference through one owned CrispASR session.
 
+use crate::cohere::CohereOptions;
 use crate::constants::TARGET_RATE;
 use crate::crispasr_ext::{crispasr_thread_count, OwnedSession};
 use crate::model::{validate_model_file, BackendFamily};
@@ -95,6 +96,18 @@ impl DeviceMode {
 pub struct InferenceOptions {
     /// Qwen language and generation controls, ignored by other families.
     pub qwen: QwenOptions,
+    /// Cohere language and transcript style, ignored by other families.
+    pub cohere: CohereOptions,
+}
+
+impl InferenceOptions {
+    fn validate_for_backend(&self, family: Option<BackendFamily>) -> Result<(), String> {
+        match family {
+            Some(BackendFamily::Qwen3) => self.qwen.validate(),
+            Some(BackendFamily::CohereV2) => self.cohere.validate(),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// Thin wrapper so the rest of the code never touches `crispasr` directly.
@@ -165,7 +178,7 @@ impl Engine {
     ///
     /// # Errors
     ///
-    /// Returns the model/thread errors of [`Self::open`], or an error when Qwen
+    /// Returns the model/thread errors of [`Self::open`], or an error when backend
     /// controls are invalid or rejected by the native session.
     pub fn open_with_options<P: AsRef<Path>>(
         model_path: P,
@@ -193,11 +206,9 @@ impl Engine {
         let backend = validate_detected_backend(detected_backend)
             .with_context(|| format!("failed to detect backend for model {}", path_str))?;
         let backend_family = BackendFamily::from_crispasr_str(&backend);
-        match backend_family {
-            Some(BackendFamily::Qwen3) => options.qwen.validate(),
-            _ => Ok(()),
-        }
-        .map_err(anyhow::Error::msg)?;
+        options
+            .validate_for_backend(backend_family)
+            .map_err(anyhow::Error::msg)?;
         let session = OwnedSession::open_with_params(
             path_str,
             &backend,
@@ -205,27 +216,10 @@ impl Engine {
             device_mode != DeviceMode::Cpu,
         )
         .map_err(|e| anyhow::anyhow!("crispasr open failed: {e}"))?;
-        match backend_family {
-            Some(BackendFamily::Qwen3) => {
-                let language = options
-                    .qwen
-                    .normalized_language()
-                    .map_err(anyhow::Error::msg)?;
-                configure_qwen(
-                    &session,
-                    language.as_deref().unwrap_or(""),
-                    options.qwen.max_new_tokens as i32,
-                )
-                .map_err(anyhow::Error::msg)
-                .context("could not configure Qwen inference")
-            }
-            _ => Ok(()),
-        }?;
+        configure_inference(&session, backend_family, options)?;
         let backend = session.backend();
         let backend_family = BackendFamily::from_crispasr_str(&backend);
-        let qwen = backend_family
-            .is_some_and(BackendFamily::needs_readiness_probe)
-            .then(|| options.qwen.clone());
+        let qwen = (backend_family == Some(BackendFamily::Qwen3)).then(|| options.qwen.clone());
         Ok(Self {
             session,
             backend,
@@ -505,9 +499,46 @@ impl<S: ContextSession> Drop for QwenContextRestore<'_, S> {
     }
 }
 
+/// Apply only the detected family's native controls.
+fn configure_inference(
+    session: &impl InferenceOptionSession,
+    family: Option<BackendFamily>,
+    options: &InferenceOptions,
+) -> Result<()> {
+    match family {
+        Some(BackendFamily::Qwen3) => {
+            let language = options
+                .qwen
+                .normalized_language()
+                .map_err(anyhow::Error::msg)?;
+            configure_qwen(
+                session,
+                language.as_deref().unwrap_or(""),
+                options.qwen.max_new_tokens as i32,
+            )
+            .map_err(anyhow::Error::msg)
+            .context("could not configure Qwen inference")
+        }
+        Some(BackendFamily::CohereV2) => {
+            let language = options
+                .cohere
+                .normalized_language()
+                .map_err(anyhow::Error::msg)?;
+            (|| {
+                session.set_word_timestamps(false)?;
+                session.set_source_language(language.as_deref().unwrap_or(""))?;
+                session.set_transcript_mode(options.cohere.transcript_mode.as_str())
+            })()
+            .map_err(anyhow::Error::msg)
+            .context("could not configure Cohere inference")
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Apply Qwen's language hint before its validated generation budget.
 fn configure_qwen(
-    session: &impl QwenOptionSession,
+    session: &impl InferenceOptionSession,
     language: &str,
     max_new_tokens: i32,
 ) -> Result<(), String> {
@@ -515,8 +546,8 @@ fn configure_qwen(
     session.set_max_new_tokens(max_new_tokens)
 }
 
-/// Session controls temporarily changed by readiness inference.
-trait QwenOptionSession {
+/// Native controls used by session setup and readiness inference.
+trait InferenceOptionSession {
     /// Set the native source-language hint; an empty hint enables detection.
     ///
     /// # Returns
@@ -533,9 +564,21 @@ trait QwenOptionSession {
     /// # Errors
     /// Reports a native option-setting failure.
     fn set_max_new_tokens(&self, budget: i32) -> Result<(), String>;
+    /// # Returns
+    /// Success after setting clean or verbatim transcript style.
+    ///
+    /// # Errors
+    /// Reports a native setter failure.
+    fn set_transcript_mode(&self, mode: &str) -> Result<(), String>;
+    /// # Returns
+    /// Success after setting word alignment behavior.
+    ///
+    /// # Errors
+    /// Reports a native setter failure.
+    fn set_word_timestamps(&self, enabled: bool) -> Result<(), String>;
 }
 
-impl QwenOptionSession for OwnedSession {
+impl InferenceOptionSession for OwnedSession {
     fn set_source_language(&self, language: &str) -> Result<(), String> {
         OwnedSession::set_source_language(self, language)
     }
@@ -543,11 +586,19 @@ impl QwenOptionSession for OwnedSession {
     fn set_max_new_tokens(&self, budget: i32) -> Result<(), String> {
         OwnedSession::set_max_new_tokens(self, budget)
     }
+
+    fn set_transcript_mode(&self, mode: &str) -> Result<(), String> {
+        OwnedSession::set_transcript_mode(self, mode)
+    }
+
+    fn set_word_timestamps(&self, enabled: bool) -> Result<(), String> {
+        OwnedSession::set_word_timestamps(self, enabled)
+    }
 }
 
 /// Restore user controls after readiness setup, inference failure, or unwinding.
 fn with_readiness_options(
-    session: &impl QwenOptionSession,
+    session: &impl InferenceOptionSession,
     options: &QwenOptions,
     infer: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
@@ -569,21 +620,21 @@ fn with_readiness_options(
     result
 }
 
-struct QwenOptionRestore<'a, S: QwenOptionSession> {
+struct QwenOptionRestore<'a, S: InferenceOptionSession> {
     session: &'a S,
     language: String,
     budget: i32,
     active: bool,
 }
 
-impl<S: QwenOptionSession> QwenOptionRestore<'_, S> {
+impl<S: InferenceOptionSession> QwenOptionRestore<'_, S> {
     fn restore(mut self) -> Result<()> {
         self.active = false;
         configure_qwen(self.session, &self.language, self.budget).map_err(anyhow::Error::msg)
     }
 }
 
-impl<S: QwenOptionSession> Drop for QwenOptionRestore<'_, S> {
+impl<S: InferenceOptionSession> Drop for QwenOptionRestore<'_, S> {
     fn drop(&mut self) {
         if self.active {
             let _ = configure_qwen(self.session, &self.language, self.budget);

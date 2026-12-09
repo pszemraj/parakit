@@ -66,6 +66,34 @@ impl BackendFamily {
         matches!(self, Self::Qwen3 | Self::CohereV2)
     }
 
+    /// Estimate the memory needed to reload a model on the selected GPU.
+    ///
+    /// # Arguments
+    /// * `model_bytes` - Size of the selected GGUF file.
+    /// * `gpu_name` - Preferred ggml device name, such as Metal's `MTL0`.
+    ///
+    /// # Returns
+    /// Bytes needed for model registrations and typical dictation workspace.
+    /// Longer audio can exceed this estimate. See docs/dev/memory.md.
+    pub fn reload_gpu_required_bytes(self, model_bytes: u64, gpu_name: Option<&str>) -> u64 {
+        let (model_views, workspace) = match self {
+            Self::Qwen3 => {
+                // On Metal the main model and audio tower each register a full-file mmap view.
+                let views = if gpu_name.is_some_and(|name| name.starts_with("MTL")) {
+                    2
+                } else {
+                    1
+                };
+                // Qwen Q8_0 CUDA/Vulkan runs needed more than one GiB beyond weights.
+                (views, 2 << 30)
+            }
+            Self::Parakeet | Self::CohereV2 => (1, 1 << 30),
+        };
+        model_bytes
+            .saturating_mul(model_views)
+            .saturating_add(workspace)
+    }
+
     /// # Returns
     /// The prefix used for the backend's native stderr messages.
     pub const fn native_stderr_prefix(self) -> &'static str {
@@ -91,7 +119,7 @@ pub enum ModelQuantization {
     #[value(name = "q8_0")]
     #[serde(rename = "q8_0")]
     Q8,
-    /// Generate and cache Q6_K locally from the provider's F16 artifact using crispasr-quantize.
+    /// Use a hosted Q6_K artifact when available, or quantize F16 locally.
     #[value(name = "q6_k")]
     #[serde(rename = "q6_k")]
     Q6K,
@@ -139,6 +167,14 @@ pub enum ModelPreset {
     #[value(name = "qwen3-asr-1.7b")]
     #[serde(rename = "qwen3-asr-1.7b")]
     Qwen3Asr17b,
+    /// Cohere Transcribe 2 Nano with 450 million parameters.
+    #[value(name = "cohere-transcribe-2-nano")]
+    #[serde(rename = "cohere-transcribe-2-nano")]
+    CohereTranscribe2Nano,
+    /// Cohere Transcribe 2 with two billion parameters.
+    #[value(name = "cohere-transcribe-2")]
+    #[serde(rename = "cohere-transcribe-2")]
+    CohereTranscribe2,
     /// Moondream's post-trained Parakeet v3 model and application default.
     #[default]
     #[value(name = "parakeet-ultra")]
@@ -155,6 +191,7 @@ struct PresetMetadata {
     id: &'static str,
     repo: &'static str,
     filename: &'static str,
+    hosted_q6_filename: Option<&'static str>,
     revision: &'static str,
     source_revision: Option<&'static str>,
     source_repo: Option<&'static str>,
@@ -170,6 +207,7 @@ impl ModelPreset {
                 id: "parakeet-v2",
                 repo: "cstr/parakeet-tdt-0.6b-v2-GGUF",
                 filename: "parakeet-tdt-0.6b-v2-q8_0.gguf",
+                hosted_q6_filename: None,
                 revision: "8878172f3c45ba231fac8cfd4aff2542b13bc875",
                 source_revision: None,
                 source_repo: None,
@@ -179,6 +217,7 @@ impl ModelPreset {
                 id: "parakeet-v3",
                 repo: "pszemraj/parakeet-tdt-0.6b-v3-gguf",
                 filename: Q8_FILENAME,
+                hosted_q6_filename: None,
                 revision: "main",
                 source_revision: None,
                 source_repo: None,
@@ -188,6 +227,7 @@ impl ModelPreset {
                 id: "qwen3-asr-0.6b",
                 repo: "cstr/qwen3-asr-0.6b-GGUF",
                 filename: "qwen3-asr-0.6b-q8_0.gguf",
+                hosted_q6_filename: None,
                 revision: "58bd3202f835f46b24b17142cb503b0860c737a5",
                 source_revision: Some("5eb144179a02acc5e5ba31e748d22b0cf3e303b0"),
                 source_repo: Some("Qwen/Qwen3-ASR-0.6B"),
@@ -197,15 +237,37 @@ impl ModelPreset {
                 id: "qwen3-asr-1.7b",
                 repo: "cstr/qwen3-asr-1.7b-GGUF",
                 filename: "qwen3-asr-1.7b-q8_0.gguf",
+                hosted_q6_filename: None,
                 revision: "674df5d44b50a63e7102a18895ed20e3f91de301",
                 source_revision: Some("7278e1e70fe206f11671096ffdd38061171dd6e5"),
                 source_repo: Some("Qwen/Qwen3-ASR-1.7B"),
                 backend: BackendFamily::Qwen3,
             },
+            Self::CohereTranscribe2Nano => &PresetMetadata {
+                id: "cohere-transcribe-2-nano",
+                repo: "cstr/cohere-transcribe-2.0-nano-GGUF",
+                filename: "cohere-transcribe-2-nano-q8_0.gguf",
+                hosted_q6_filename: Some("cohere-transcribe-2-nano-q6_k.gguf"),
+                revision: "e6ea048e799a67d0d41085ccb48d72f34a6aaecb",
+                source_revision: Some("5c711e69110b7a9759876fe2e1ad4d831ab7bdc8"),
+                source_repo: Some("CohereLabs/cohere-transcribe-2.0-nano"),
+                backend: BackendFamily::CohereV2,
+            },
+            Self::CohereTranscribe2 => &PresetMetadata {
+                id: "cohere-transcribe-2",
+                repo: "cstr/cohere-transcribe-2.0-GGUF",
+                filename: "cohere-transcribe-2-q8_0.gguf",
+                hosted_q6_filename: Some("cohere-transcribe-2-q6_k.gguf"),
+                revision: "22225efed010d41d55c7b6e188111088fab07be4",
+                source_revision: Some("48365bd792a8542f8a833ee468c261106a9dc80d"),
+                source_repo: Some("CohereLabs/cohere-transcribe-2.0"),
+                backend: BackendFamily::CohereV2,
+            },
             Self::ParakeetUltra => &PresetMetadata {
                 id: "parakeet-ultra",
                 repo: "cstr/parakeet-ultra-GGUF",
                 filename: "parakeet-ultra-q8_0.gguf",
+                hosted_q6_filename: None,
                 revision: "252cd632a21e98ba5edbdeb61c7274d01c54cb73",
                 source_revision: Some("73175eb7aeb0d82f1e2a6b53b3aabc10a90bcd0b"),
                 source_repo: Some("moondream/parakeet-ultra"),
@@ -215,6 +277,7 @@ impl ModelPreset {
                 id: "parakeet-redux",
                 repo: "cstr/parakeet-redux-GGUF",
                 filename: "parakeet-redux-q8_0.gguf",
+                hosted_q6_filename: None,
                 revision: "3f288b7fb33caff80f1424bd5ea1cecaf9808209",
                 source_revision: Some("2bf128600aac4b16946f7ed8372e56117fe5e23b"),
                 source_repo: Some("moondream/parakeet-redux"),
@@ -250,6 +313,12 @@ impl ModelPreset {
         self.metadata().filename
     }
 
+    /// # Returns
+    /// The exact hosted Q6_K filename when the preset has one.
+    pub const fn hosted_q6_filename(self) -> Option<&'static str> {
+        self.metadata().hosted_q6_filename
+    }
+
     /// Return the selected hosted artifact revision.
     ///
     /// # Returns
@@ -261,8 +330,7 @@ impl ModelPreset {
     /// Return the original checkpoint revision used by source rebuilding.
     ///
     /// # Returns
-    /// A fixed source commit for Qwen/Moondream; v3 uses its existing Nemo URL,
-    /// and v2 has no source-rebuild path.
+    /// A fixed Hugging Face checkpoint commit when applicable.
     pub const fn source_revision(self) -> Option<&'static str> {
         self.metadata().source_revision
     }
@@ -271,7 +339,7 @@ impl ModelPreset {
     ///
     /// # Returns
     ///
-    /// The checkpoint repository for Qwen and Moondream. V3 uses NVIDIA's
+    /// The checkpoint repository for Qwen, Cohere, and Moondream. V3 uses NVIDIA's
     /// `.nemo` workflow; v2 supports hosted GGUF acquisition only.
     pub const fn source_repo(self) -> Option<&'static str> {
         self.metadata().source_repo
@@ -606,12 +674,27 @@ mod preset_tests {
                     .ends_with("-q8_0.gguf"),
                 "{id}: hosted artifact must be Q8_0"
             );
-            let backend = if matches!(preset, ModelPreset::Qwen3Asr06b | ModelPreset::Qwen3Asr17b) {
-                BackendFamily::Qwen3
-            } else {
-                BackendFamily::Parakeet
+            let backend = match preset {
+                ModelPreset::Qwen3Asr06b | ModelPreset::Qwen3Asr17b => BackendFamily::Qwen3,
+                ModelPreset::CohereTranscribe2Nano | ModelPreset::CohereTranscribe2 => {
+                    BackendFamily::CohereV2
+                }
+                _ => BackendFamily::Parakeet,
             };
             assert_eq!(preset.backend(), backend);
+            if let Some(filename) = preset.hosted_q6_filename() {
+                assert!(
+                    filename.ends_with("-q6_k.gguf"),
+                    "{id}: hosted Q6_K filename"
+                );
+                assert_eq!(backend, BackendFamily::CohereV2, "{id}: hosted Q6_K family");
+            } else {
+                assert_ne!(
+                    backend,
+                    BackendFamily::CohereV2,
+                    "{id}: hosted Q6_K missing"
+                );
+            }
             if preset == ModelPreset::ParakeetV3 {
                 assert_eq!(preset.revision(), "main");
             } else {
@@ -646,14 +729,16 @@ mod preset_tests {
             .build()
             .unwrap();
         for &preset in ModelPreset::value_variants() {
-            for (repo, revision, filename) in
-                std::iter::once((preset.repo(), preset.revision(), Some(preset.filename()))).chain(
-                    preset
-                        .source_repo()
-                        .zip(preset.source_revision())
-                        .map(|(repo, revision)| (repo, revision, None)),
-                )
-            {
+            let hosted = [Some(preset.filename()), preset.hosted_q6_filename()]
+                .into_iter()
+                .flatten()
+                .map(|filename| (preset.repo(), preset.revision(), Some(filename)));
+            for (repo, revision, filename) in hosted.chain(
+                preset
+                    .source_repo()
+                    .zip(preset.source_revision())
+                    .map(|(repo, revision)| (repo, revision, None)),
+            ) {
                 let url = format!("{HF_DEFAULT_ENDPOINT}/api/models/{repo}/revision/{revision}");
                 let response = client
                     .get(&url)

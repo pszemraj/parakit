@@ -754,6 +754,20 @@ fn config_show_reports_resolved_model_selection() {
             "qwen3-asr-0.6b",
             "q8_0",
         ),
+        (
+            "cohere",
+            "[daemon]\nmodel_preset = 'cohere-transcribe-2-nano'\nquantize = 'q6_k'\n[cohere]\nlanguage = ' JA '\ntranscript_mode = 'verbatim'\n",
+            "(preset: cohere-transcribe-2-nano)",
+            "cohere-transcribe-2-nano",
+            "q6_k",
+        ),
+        (
+            "cohere-2b",
+            "[daemon]\nmodel_preset = 'cohere-transcribe-2'\n[cohere]\n",
+            "(preset: cohere-transcribe-2)",
+            "cohere-transcribe-2",
+            "q8_0",
+        ),
     ] {
         let root = common::fixture_root_with_files("cli-contracts", name, &["config.toml"]);
         let config_path = root.join("config.toml");
@@ -767,6 +781,21 @@ fn config_show_reports_resolved_model_selection() {
         assert!(output.status.success(), "{name}: {output:?}");
         assert!(output.stderr.is_empty(), "{name}: {output:?}");
         let stdout = String::from_utf8_lossy(&output.stdout);
+        let (language, mode) = if name == "cohere" {
+            ("ja", "verbatim")
+        } else {
+            ("auto", "clean")
+        };
+        let cohere = stdout
+            .lines()
+            .skip_while(|line| *line != "  cohere:")
+            .take(3)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            cohere,
+            ["  cohere:", &format!("    language: {language}"), &format!("    transcript_mode: {mode}")],
+            "{name}: {stdout}"
+        );
         for expected in [
             format!("    model: {model}"),
             format!("    model_preset: {preset}"),
@@ -888,6 +917,12 @@ fn replacement_reports_startup_errors_through_preflight() {
             &["--qwen-language", "en"],
             "x11",
             "Qwen controls require a Qwen3-ASR model (detected parakeet)",
+        ),
+        (
+            "[daemon]\nmodel = 'parakeet.gguf'\n",
+            &["--cohere-transcript-mode", "verbatim"],
+            "x11",
+            "Cohere controls require a Cohere Transcribe 2 model (detected parakeet)",
         ),
         (
             "[daemon]\n",
