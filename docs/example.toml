@@ -3,9 +3,6 @@
 # See [validation and restart](configuration.md#validation-and-recovery) and the [other settings](config_reference.toml).
 
 [cleaning]
-# Apply the formatting below with any selected model.
-enabled = true
-
 # Keep sentence-final periods for prose.
 keep_trailing_period = true
 

@@ -482,7 +482,7 @@ fn bool_flag_pairs_override_config_in_both_directions() {
             default_fallback: true,
             positive_forces: true,
             set_config_for_effective: |config, value| config.cleaning.enabled = Some(value),
-            effective: |start, config| start.effective_cleaning_enabled(config, None),
+            effective: StartCli::effective_cleaning_enabled,
         },
         BoolFlagPairCase {
             label: "keep_trailing_period",

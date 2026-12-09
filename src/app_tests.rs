@@ -122,38 +122,50 @@ fn word_replacements_keep_exact_output_case_and_obey_cleaning_controls() {
 }
 
 #[test]
-fn cohere_native_transcript_is_preserved_unless_post_cleaning_is_enabled() {
+fn post_cleaning_defaults_on_and_cohere_verbatim_is_independent() {
+    use clap::ValueEnum;
     use parakit::cohere::TranscriptMode;
 
     let cases: &[(Option<bool>, &[&str], TranscriptMode, bool)] = &[
-        (None, &[], TranscriptMode::Clean, false),
+        (None, &[], TranscriptMode::Clean, true),
         (
             None,
             &["--cohere-transcript-mode", "verbatim"],
             TranscriptMode::Verbatim,
-            false,
+            true,
         ),
         (
-            None,
+            Some(false),
             &["--cleaning-profile", "aggressive"],
             TranscriptMode::Clean,
             false,
         ),
         (Some(true), &[], TranscriptMode::Clean, true),
-        (Some(false), &[], TranscriptMode::Clean, false),
+        (
+            Some(false),
+            &["--cohere-transcript-mode", "verbatim"],
+            TranscriptMode::Verbatim,
+            false,
+        ),
         (
             Some(false),
             &["--cleaning", "--cohere-transcript-mode", "verbatim"],
             TranscriptMode::Verbatim,
             true,
         ),
-        (Some(true), &["--no-cleaning"], TranscriptMode::Clean, false),
+        (
+            Some(true),
+            &["--no-cleaning", "--cohere-transcript-mode", "verbatim"],
+            TranscriptMode::Verbatim,
+            false,
+        ),
     ];
-    for preset in [
-        Some(ModelPreset::CohereTranscribe2Nano),
-        Some(ModelPreset::CohereTranscribe2),
-        None,
-    ] {
+    for preset in ModelPreset::value_variants()
+        .iter()
+        .copied()
+        .map(Some)
+        .chain([None])
+    {
         let mut config = ConfigFile::default();
         config.daemon.model_preset = preset;
         config.daemon.model = preset.is_none().then(|| PathBuf::from("local-cohere.gguf"));
@@ -161,6 +173,11 @@ fn cohere_native_transcript_is_preserved_unless_post_cleaning_is_enabled() {
             "livro".into(),
             config::WordReplacement::Text("romance".into()),
         );
+        let cases = if preset.is_some_and(|preset| preset.backend() != BackendFamily::CohereV2) {
+            &cases[..1]
+        } else {
+            cases
+        };
         for &(configured, flags, native_mode, enabled) in cases {
             config.cleaning.enabled = configured;
             let cli = Cli::parse_from(
@@ -181,12 +198,6 @@ fn cohere_native_transcript_is_preserved_unless_post_cleaning_is_enabled() {
                 "{preset:?}, {flags:?}"
             );
             let cleaner = build_cli_cleaner(&start, &config).unwrap();
-            let cleaner = active_cli_cleaner(
-                cleaner,
-                &start,
-                &config,
-                BackendFamily::from_crispasr_str("cohere_v2"),
-            );
             assert_eq!(cleaner.is_some(), enabled, "{preset:?}, {flags:?}");
             let raw = "Comprei um livro.";
             let text = cleaner.map_or_else(|| raw.to_owned(), |cleaner| cleaner.clean_text(raw));

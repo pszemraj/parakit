@@ -231,7 +231,7 @@ pub(crate) struct StartCli {
     #[arg(long, conflicts_with = "cleaning")]
     pub(crate) no_cleaning: bool,
 
-    /// Enable Parakit's text cleaning, which defaults to off for Cohere.
+    /// Enable Parakit's text cleaning (on by default).
     /// Overrides a configured `cleaning.enabled = false`; conflicts with `--no-cleaning`.
     #[arg(long, conflicts_with = "no_cleaning")]
     pub(crate) cleaning: bool,
@@ -458,26 +458,15 @@ impl StartCli {
 
     /// Return whether the text-cleaning pipeline is enabled: explicit
     /// `--cleaning` forces `true`, explicit `--no-cleaning` forces `false`;
-    /// with neither flag, falls back to config `cleaning.enabled` or the
-    /// backend default.
-    ///
-    /// # Arguments
-    /// * `config` - Loaded configuration file values.
-    /// * `backend` - The selected or detected family, if known.
+    /// with neither flag, falls back to config `cleaning.enabled` (default
+    /// enabled). The two flags conflict with each other, so at most one
+    /// applies per invocation.
     ///
     /// # Returns
     ///
     /// `true` when the cleaning pipeline should run.
-    pub(crate) fn effective_cleaning_enabled(
-        &self,
-        config: &ConfigFile,
-        backend: Option<BackendFamily>,
-    ) -> bool {
-        resolve_bool_override(
-            self.cleaning,
-            self.no_cleaning,
-            config.cleaning.enabled_for(backend),
-        )
+    pub(crate) fn effective_cleaning_enabled(&self, config: &ConfigFile) -> bool {
+        resolve_bool_override(self.cleaning, self.no_cleaning, config.cleaning.enabled())
     }
 
     /// Return the cleanup behavior tier: CLI `--cleaning-profile`, then config

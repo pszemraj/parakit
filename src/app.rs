@@ -461,7 +461,7 @@ fn run_daemon(
     )
     .context("start daemon control socket")?;
 
-    let cleaner = build_cli_cleaner(start, &config)?;
+    let cleaner = build_cli_cleaner(start, &config)?.map(Arc::new);
     let sounds_enabled = start.effective_sounds_enabled(&config);
     let sounds = Sounds::new(sounds_enabled);
 
@@ -490,7 +490,6 @@ fn run_daemon(
         device_summary,
         recipe,
     } = opened?;
-    let cleaner = active_cli_cleaner(cleaner, start, &config, engine.backend_family());
     let model_dtype = model_dtype_label(&model_path);
     let context_shortcut_enabled = engine
         .backend_family()
@@ -817,12 +816,8 @@ fn resolve_worker_settings(
 }
 
 fn build_cli_cleaner(start: &StartCli, config: &ConfigFile) -> Result<Option<rules::Cleaner>> {
-    let backend = match start.effective_model_selection(config)? {
-        ModelSelection::Preset(preset) => Some(preset.backend()),
-        ModelSelection::Local(_) => None,
-    };
     rules::build_cleaner(
-        !start.effective_cleaning_enabled(config, backend),
+        !start.effective_cleaning_enabled(config),
         start.effective_cleaning_profile(config),
         start
             .cleaning_overrides
@@ -832,19 +827,6 @@ fn build_cli_cleaner(start: &StartCli, config: &ConfigFile) -> Result<Option<rul
         &start.cleaning_overrides.effective_disabled_rules(config),
         &config.effective_user_rules()?,
     )
-}
-
-fn active_cli_cleaner(
-    cleaner: Option<rules::Cleaner>,
-    start: &StartCli,
-    config: &ConfigFile,
-    backend: Option<BackendFamily>,
-) -> Option<Arc<rules::Cleaner>> {
-    // Local model families are known once the session opens. Rules must be
-    // validated before model acquisition, even when the cleaner ends up off.
-    cleaner
-        .filter(|_| start.effective_cleaning_enabled(config, backend))
-        .map(Arc::new)
 }
 
 /// Build the cleaner for `rules list`/`rules test`. Unlike [`build_cli_cleaner`],

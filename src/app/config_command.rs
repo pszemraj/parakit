@@ -214,15 +214,7 @@ fn print_config_show(quiet: bool) -> Result<()> {
     )?;
     outln!("    transcript_mode: {}", cohere.transcript_mode.as_str())?;
     outln!("  cleaning:")?;
-    if config.daemon.model.is_some() && config.cleaning.enabled.is_none() {
-        outln!("    enabled: (default: depends on local model)")?;
-    } else {
-        let backend = config.daemon.model_preset.unwrap_or_default().backend();
-        outln!(
-            "    enabled: {}",
-            config.cleaning.enabled_for(Some(backend))
-        )?;
-    }
+    outln!("    enabled: {}", config.cleaning.enabled())?;
     outln!("    profile: {}", config.cleaning.effective_profile())?;
     outln!(
         "    keep_trailing_period: {}",

@@ -116,10 +116,9 @@ transcript_mode = "clean"
 # `rules list` and `rules test` always list or apply rules, regardless of cleaning.enabled.
 
 [cleaning]
-# bool (optional). Apply Parakit's rules after inference, including user rules and word replacements.
-# Unset: off for Cohere presets and local Cohere GGUFs, on for other models.
-# Overridden by: --cleaning/--no-cleaning. See [Cohere transcription](configuration.md#cohere-transcription).
-# enabled = true
+# bool. Apply Parakit's rules after inference, including user rules and word replacements.
+# Overridden by: --cleaning/--no-cleaning. See [language assumptions](cleaning-rules.md#language).
+enabled = true
 
 # "safe" | "aggressive". Cleanup tier, independent of user rules.
 # Overridden by: --cleaning-profile (`rules --profile`).

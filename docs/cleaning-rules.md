@@ -1,6 +1,12 @@
 # Cleaning Rules
 
-Parakit's optional text rules run after ASR and before insertion.
+Parakit's text rules run after ASR and before insertion, enabled by default for every model.
+
+## Language
+
+Built-in rules assume English. Model language hints and automatic language detection do not disable them. Parakit's current inference path does not receive a reliable detected language from Parakeet, Qwen, or Cohere, so it does not switch rules based on the speech language.
+
+For non-English dictation, pass `--no-cleaning` or set `enabled = false` in `[cleaning]`. To retain selected formatting, preview representative text with `parakit rules test` and disable unsuitable passes by name with `--disable-rule` or `cleaning.disabled_rules`. For example, `filled-pauses` removes the Portuguese article `um` from `Li um livro.`. User rules and word replacements are also skipped when cleaning is disabled.
 
 ## Word Replacements
 

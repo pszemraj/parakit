@@ -367,15 +367,7 @@ fn effective_snapshot(config: &ConfigFile) -> BTreeMap<&'static str, String> {
         "daemon.transcript_history",
         config.daemon.effective_transcript_history().to_string(),
     );
-    let backend = config
-        .daemon
-        .model
-        .is_none()
-        .then(|| config.daemon.model_preset.unwrap_or_default().backend());
-    put(
-        "cleaning.enabled",
-        config.cleaning.enabled_for(backend).to_string(),
-    );
+    put("cleaning.enabled", config.cleaning.enabled().to_string());
     put("cleaning.profile", cleaner.profile().to_string());
     put(
         "cleaning.keep_trailing_period",

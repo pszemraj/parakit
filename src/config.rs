@@ -18,7 +18,7 @@
 use anyhow::{bail, Context, Result};
 use parakit::cohere::{CohereOptions, TranscriptMode};
 use parakit::inference::{DeviceMode, InferenceOptions};
-use parakit::model::{BackendFamily, ModelPreset, ModelQuantization};
+use parakit::model::{ModelPreset, ModelQuantization};
 use parakit::qwen::QwenOptions;
 use parakit::rules::{CleaningProfile, UserRule};
 use serde::Deserialize;
@@ -344,14 +344,10 @@ pub(crate) struct CleaningConfig {
 }
 
 impl CleaningConfig {
-    /// # Arguments
-    /// * `backend` - The selected or detected family, if known.
-    ///
     /// # Returns
-    /// Whether post-cleaning is enabled. Defaults to off for Cohere and on for other backends.
-    pub(crate) fn enabled_for(&self, backend: Option<BackendFamily>) -> bool {
-        self.enabled
-            .unwrap_or(backend != Some(BackendFamily::CohereV2))
+    /// Whether transcript cleaning is enabled; enabled by default.
+    pub(crate) fn enabled(&self) -> bool {
+        self.enabled.unwrap_or(true)
     }
 
     /// # Returns
@@ -513,9 +509,8 @@ pub(crate) const TEMPLATE: &str = r#"# parakit config.toml
 # transcript_mode = "clean"
 
 [cleaning]
-# Enable the text-cleaning pipeline.
-# Unset: false for Cohere Transcribe 2, true for other backends.
-# Set false for raw multilingual dictation without English or user cleaning rules.
+# Apply Parakit's text cleaning. Enabled by default for every model.
+# Set false to preserve native model output, especially for multilingual dictation.
 # enabled = true
 
 # Cleanup behavior tier: "safe" or "aggressive".

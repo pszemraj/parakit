@@ -262,7 +262,11 @@ fn simulated_ptt_validates_rule_names_before_audio_or_model_loading() {
         ("invalid-simulated-rule", &[][..]),
         (
             "invalid-simulated-rule-cohere",
-            &["--model-preset", "cohere-transcribe-2-nano"][..],
+            &[
+                "--model-preset",
+                "cohere-transcribe-2-nano",
+                "--no-cleaning",
+            ][..],
         ),
     ] {
         let output = isolated_parakit_with_empty_config(name)
@@ -750,7 +754,7 @@ fn config_show_reports_resolved_model_selection() {
             "custom.gguf",
             "(not applicable: local model)",
             "(from model file)",
-            "(default: depends on local model)",
+            "true",
         ),
         (
             "default-q6",
@@ -774,7 +778,7 @@ fn config_show_reports_resolved_model_selection() {
             "(preset: cohere-transcribe-2-nano)",
             "cohere-transcribe-2-nano",
             "q6_k",
-            "false",
+            "true",
         ),
         (
             "cohere-2b",
@@ -782,15 +786,15 @@ fn config_show_reports_resolved_model_selection() {
             "(preset: cohere-transcribe-2)",
             "cohere-transcribe-2",
             "q8_0",
-            "false",
+            "true",
         ),
         (
-            "cohere-opt-in",
-            "[daemon]\nmodel_preset = 'cohere-transcribe-2-nano'\n[cleaning]\nenabled = true\n",
+            "cohere-opt-out",
+            "[daemon]\nmodel_preset = 'cohere-transcribe-2-nano'\n[cleaning]\nenabled = false\n",
             "(preset: cohere-transcribe-2-nano)",
             "cohere-transcribe-2-nano",
             "q8_0",
-            "true",
+            "false",
         ),
     ] {
         let root = common::fixture_root_with_files("cli-contracts", name, &["config.toml"]);
