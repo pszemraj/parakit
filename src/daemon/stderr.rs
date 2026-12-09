@@ -169,7 +169,7 @@ fn forward_diagnostics(reader: &mut impl BufRead, output: &mut impl Write) -> io
             r"kv cache [0-9]+ MiB \(head_dim=[0-9]+ max_ctx=[0-9]+ n_kv=[0-9]+ n_layers=[0-9]+\))|",
             r"{}(?:encoder [0-9]+ x d=[0-9]+, decoder [0-9]+ x d=[0-9]+ \([0-9]+/[0-9]+ heads\), vocab [0-9]+, [0-9]+ languages, backend \S+|",
             r"[0-9]+ matmul weights in the CPU repack buffer|",
-            r"extra buffer type 'CPU_REPACK': [0-9]+ MiB \([0-9]+ tensors\) repacked, [0-9]+ MiB \([0-9]+ tensors\) default|",
+            r"extra buffer type '[^'\r\n]+': [0-9]+ MiB \([0-9]+ tensors\) repacked, [0-9]+ MiB \([0-9]+ tensors\) default|",
             r"options: direct_conv=[01] gqa_broadcast=[01] batch=[0-9]+ batch_beam=[01] graph_cache=[01] flash=[01] cross_f16=[01]|",
             r"options: kstep=[0-9]+ kstep_pipe=[0-9]+ view_kv=[01] kstep_batch=[0-9]+ step_cache=[01] enc_flash=[01] ",
             r"fused_glu=[01] fused_qkv=[01] fused_gate_up=[01] metal_q8_0_nsg=\S* cpu_blas=[01]))\r?\n\z"
@@ -197,6 +197,7 @@ mod tests {
             "cohere_v2: decoder weight fusion skipped\n",
             "cohere_v2: failed to load 'model.gguf'\n",
             "cohere_v2: extra buffer type 'CPU_REPACK': 430 MiB (355 tensors) repacked, 50 MiB (358 tensors) default: warning\n",
+            "cohere_v2: extra buffer type 'AMX': 430 MiB (355 tensors) repacked, 50 MiB (358 tensors) default: warning\n",
             "cohere_v2: 64 matmul weights in the CPU repack buffer: warning\n",
             "cohere_v2: 64 matmul weights in the CPU repack buffer",
         );
@@ -206,6 +207,7 @@ mod tests {
                 "cohere_v2: encoder 24 x d=768, decoder 4 x d=1024 (8/4 heads), vocab 16384, 14 languages, backend CPU\r\n",
                 "cohere_v2: 64 matmul weights in the CPU repack buffer\n",
                 "cohere_v2: extra buffer type 'CPU_REPACK': 430 MiB (355 tensors) repacked, 50 MiB (358 tensors) default\r\n",
+                "cohere_v2: extra buffer type 'AMX': 430 MiB (355 tensors) repacked, 50 MiB (358 tensors) default\n",
                 "cohere_v2: options: direct_conv=0 gqa_broadcast=0 batch=1 batch_beam=0 graph_cache=0 flash=0 cross_f16=0\n",
                 "cohere_v2: options: kstep=1 kstep_pipe=0 view_kv=0 kstep_batch=1 step_cache=0 enc_flash=0 fused_glu=0 fused_qkv=0 fused_gate_up=0 metal_q8_0_nsg=default cpu_blas=0\n",
             )
