@@ -47,26 +47,20 @@ Select `cohere-transcribe-2-nano` (450M) or `cohere-transcribe-2` (2B) in `daemo
 
 Cohere's native `clean` mode is the default. Its `verbatim` mode asks the model to retain spoken fillers and repetitions. Parakit's [text rules](cleaning-rules.md) run afterward by default with either mode, just as they do for other models. Cohere uses the audio and language hint without prior dictations. Parakit disables native word timestamps for dictation.
 
-To request verbatim text and bypass Parakit's rules even when your config enables them:
+To select the model's `verbatim` mode:
 
 ```bash
-parakit start --model-preset cohere-transcribe-2-nano --cohere-transcript-mode verbatim --no-cleaning
+parakit start --model-preset cohere-transcribe-2-nano --cohere-transcript-mode verbatim
 ```
 
-To save those settings, use:
+Or save the native mode in your config:
 
 ```toml
-[daemon]
-model_preset = "cohere-transcribe-2-nano"
-
 [cohere]
 transcript_mode = "verbatim"
-
-[cleaning]
-enabled = false
 ```
 
-Native transcript mode and Parakit's rules are independent: `--no-cleaning` leaves native `clean` mode active unless you also select `verbatim`. For non-English dictation, see the rules' [language assumptions](cleaning-rules.md#language).
+Selecting `verbatim` changes the model output; Parakit's rules still run afterward unless you disable them using the existing [rule controls](cleaning-rules.md#profiles). For non-English dictation, see the rules' [language assumptions](cleaning-rules.md#language).
 
 ## Preserving Repeated Words
 
