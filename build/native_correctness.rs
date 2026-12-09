@@ -158,7 +158,23 @@ pub fn patch_source(source: &str) -> Result<String, String> {
     Ok(source)
 }
 
-fn replace_once(
+/// Apply a correction at one unambiguous source anchor.
+///
+/// # Arguments
+///
+/// * `source` - Text to correct.
+/// * `needle` - Expected source anchor.
+/// * `replacement` - Text to use at the anchor.
+/// * `label` - Correction name for diagnostics.
+///
+/// # Returns
+///
+/// The source with the matching text replaced.
+///
+/// # Errors
+///
+/// Returns an error if the anchor is missing or occurs more than once.
+pub(super) fn replace_once(
     source: &str,
     needle: &str,
     replacement: &str,

@@ -1,5 +1,7 @@
 //! Shared integration-test filesystem fixtures.
 
+use std::env;
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -63,4 +65,47 @@ pub(crate) fn touch(path: &Path) {
     fs::create_dir_all(path.parent().expect("fixture file should have parent"))
         .expect("fixture parent should be created");
     fs::write(path, b"").expect("fixture file should be created");
+}
+
+/// Copy the executable away from adjacent helpers and omit helper directories from PATH.
+///
+/// # Arguments
+///
+/// * `root` - Subprocess fixture root and working directory.
+/// * `exe` - Original executable built by Cargo.
+///
+/// # Returns
+///
+/// The copied executable path and the filtered child PATH.
+///
+/// # Panics
+///
+/// Panics if the test executable or its adjacent Windows DLLs cannot be copied,
+/// or if the child PATH cannot be assembled.
+#[allow(dead_code)]
+pub(crate) fn copy_without_quantizer(root: &Path, exe: &Path) -> (PathBuf, OsString) {
+    let bin = root.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let copy = bin.join(exe.file_name().unwrap());
+    fs::copy(exe, &copy).unwrap();
+    // Moving a Windows executable also moves its first DLL search directory.
+    #[cfg(windows)]
+    for entry in fs::read_dir(exe.parent().unwrap()).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("dll"))
+        {
+            fs::copy(path, bin.join(entry.file_name())).unwrap();
+        }
+    }
+
+    let quantizer = format!("crispasr-quantize{}", env::consts::EXE_SUFFIX);
+    let inherited_path = env::var_os("PATH").unwrap_or_default();
+    let path = env::join_paths(
+        env::split_paths(&inherited_path).filter(|dir| !root.join(dir).join(&quantizer).is_file()),
+    )
+    .unwrap();
+    (copy, path)
 }

@@ -15,7 +15,7 @@ worker thread                owns optional Engine, reload/offload, transcribe ->
 optional sound thread        opens rodio output only while playing cue tones
 notification thread          delivers desktop notifications from a bounded queue
 IPC listener thread          accepts local control connections
-IPC client threads           handle status, stop, copy-last, history, and test-paste
+IPC client threads           handle local control commands
 Linux IBus client thread     watches the helper and sends guarded native commits through GDBus
 Windows clipboard thread     observes clipboard-history acknowledgement when available
 ```
@@ -36,23 +36,24 @@ Idle
 
 The worker skips empty and effectively silent captures before inference. The `Engine` right-pads short audio and uses ordinary transcription below one second, including calls that request Qwen context.
 
-The coordinator carries the press-time dictation mode to the worker in the stopped-PCM event. Before contextual Qwen inference, the worker selects eligible transcripts from in-memory history in chronological order. `Engine` applies them for one call and clears the context after success or failure. [Qwen shortcuts and settings](../models/qwen3-asr.md#prior-dictation-context)
+The coordinator carries the press-time dictation mode in the stopped-PCM event. The worker selects [prior dictation context](../models/qwen3-asr.md#prior-dictation-context) from in-memory history. `Engine` applies it for one call and clears it after success or failure.
 
-Model residency has a separate `loaded -> offloaded -> loading -> loaded` lifecycle. Startup remains eager; only the worker destroys or reopens the session. A shared activity gate admits recording before audio starts, and its lease follows PCM through queued transcription and insertion. IPC insertion takes the same gate before waiting for the insertion mutex. Expiry removes the session from the worker slot under the gate, then destroys it after unlocking. A new PTT can capture during destruction; the worker finishes teardown before reloading. Loading also leaves the gate unlocked. The last lease release restarts the idle deadline, including failure and silence paths. Status/history reads take no lease and never load the model.
+The worker owns [model residency](../running.md#idle-model-offload). A shared activity gate admits recording before audio starts, and its lease follows PCM through queued transcription and insertion. IPC insertion takes the same gate before waiting for the insertion mutex. Expiry removes the session from the worker slot under the gate. The worker drops the session after unlocking and finishes teardown before reloading. Both operations leave the gate unlocked for capture. Status and history reads take no lease.
 
-The reload recipe retains the model selection, thread count, device policy, and Qwen options. Failures leave the slot offloaded with an error. Without `--verbose`, startup discards process-wide stderr during model opening. Reload filters only Parakeet's two informational loader lines, leaving native errors and concurrent diagnostics visible. [Idle offload and retry](../running.md#idle-model-offload)
+Without `--verbose`, startup discards process-wide stderr during model opening. Reload filters only Parakeet's two informational loader lines, leaving native errors and concurrent diagnostics visible.
 
 IPC stop wakes the worker and waits for its engine to be destroyed before running native process teardown. The lifetime guard is registered before IPC startup and transferred with the engine. Stop shares a bounded budget with insertion completion, without holding the insertion mutex while waiting for the worker. If the budget expires, immediate process termination avoids racing C++ static destructors with live native buffers. A failed hotkey backend returns to the daemon owner, which uses the same handshake before exiting with status 2.
+
+The main thread saves the launch environment before setting native runtime defaults. On restart, the replacement sends the original daemon its preflight result through a private pipe. It keeps the checked configuration while waiting for the singleton lock. One mutex serializes stop and restart decisions with startup quantization. The quantization guard covers the external process and cache publication. It rejects restart while held, and an accepted shutdown prevents startup from acquiring it. [Daemon control](../running.md#daemon-control)
 
 Live capture drains callback audio through a bounded single-producer/single-consumer ring buffer. Recording uses a session epoch so stale drained samples from a stopped utterance cannot append into the next utterance. Platform stream and pre-roll policies are in [microphone behavior](../running.md#microphone).
 
 ## Ownership Constraints
 
 - `cpal::Stream` is not reliably `Send`, so the live stream stays on the audio manager thread.
-- `rodio::OutputStream` is not reliably `Send`, so cue playback lives on its own thread and opens output only for the duration of a cue.
+- `rodio::OutputStream` is not reliably `Send`, so cue playback lives on its own thread.
 - Parakit's `OwnedSession` is `Send` but not `Sync`, so the worker owns `Engine` directly. Do not wrap it in `Arc<Engine>`.
 - Hotkey backends emit only logical press/release transitions. They do not call audio, ASR, clipboard, or insertion code.
-- Normal dictation hotkey backends suppress literal Space. The passive `x11-listen` backend observes it for debugging. [Linux hotkey backends](../linux-desktop.md)
 
 Startup and WAV simulation share resolved settings through `WorkerSettings`. `WorkerCtx` supplies the resources specific to each mode. Simulation uses a silent notifier, disabled sounds and insertion, and a private in-memory history. Startup exposes IPC before cleaner and model initialization. The banner reads the same `DaemonInfo` as IPC status. Optional `parakit_version` and `cleaner_version` fields on the IPC status response allow a new client to read older daemon responses. [Worker simulation](quality.md#ptt-worker-simulation)
 
@@ -62,11 +63,11 @@ The Linux daemon attaches to the helper over IBus's private bus and advertises r
 
 ## Cleaner Rules
 
-Add a built-in at the intended position in [`DEFAULT_RULES`](../../src/rules/defaults.rs). Use `regex_rule!` for ordinary substitutions, `fancy_rule!` for bounded advanced matching such as backreferences, and `procedural_rule!` for token or syntax rules. A backtrack-limit failure retains the raw transcript and records a cleaning failure. [Cleaning metadata](../logging.md#transcription-record-fields)
+Add a built-in at the intended position in [`DEFAULT_RULES`](../../src/rules/defaults.rs). Use `regex_rule!` for ordinary substitutions, `fancy_rule!` for bounded advanced matching such as backreferences, and `procedural_rule!` for token or syntax rules. [Cleaning failure fields](../logging.md#transcription-record-fields)
 
 Give each rule a stable name, activation, regression coverage, and per-rule hit attribution. Use `Activation::Safe` for high-confidence mechanical edits and `Activation::Aggressive` for edits that can change meaning. Keep the five `RuleKind::Numbers` entries adjacent so the engine can process enabled numeric categories in one scan. Increment `CLEANER_VERSION` when behavior, identity, or order changes. Check downstream matches with a corpus replay before moving a pass. [Rule order](../cleaning-rules.md#rule-order) and [corpus replay](quality.md#cleaning-corpus-replay)
 
-`build_cleaner`, `build_enabled_cleaner`, and `validate_configured_rules` share input validation. Pass an empty `repetition_exceptions` slice to use only built-in exceptions. Configured whole-word replacements compile into named rules that match the same final text and retain separate hit counts. [Replacement configuration](../cleaning-rules.md#word-replacements)
+`build_cleaner`, `build_enabled_cleaner`, and `validate_configured_rules` share input validation. Pass an empty `repetition_exceptions` slice to use only built-in exceptions. [Replacement configuration](../cleaning-rules.md#word-replacements)
 
 ## Module Map
 
@@ -87,10 +88,10 @@ Give each rule a stable name, activation, regression coverage, and per-rule hit 
 | `src/app/simulation.rs` | Acknowledged WAV dictations and configured idle/reload validation. |
 | `src/app/config_command.rs` | `parakit config` subcommands: show, path, init, and edit. |
 | `src/app/cache_command.rs` | `parakit cache` listing and directory commands. |
-| `src/ibus_command.rs`, `src/ibus_main.rs` | Linux IBus registration, removal, read-only setup status, and the standalone engine executable. |
+| `src/ibus_command.rs`, `src/bin/parakit_ibus.rs` | Linux IBus registration, removal, read-only setup status, and the standalone engine executable. |
 | `src/daemon/desktop/ibus/` | Native IBus engine/factory, daemon GDBus client, target lifetimes, and submission evidence. |
 | `src/daemon/desktop/linux_insertion.rs` | Linux insertion-backend selection and recording target capture independent of clipboard paste mode. |
-| `src/daemon/ipc.rs`, `src/daemon/ipc/{client,unix_socket,windows_pipe}.rs` | Local IPC for `status`, `stop`, `copy-last`, `history`, and `test-paste`: shared protocol and in-memory transcript ring buffer, the control client, and the Unix-socket and Windows named-pipe transports. |
+| `src/daemon/ipc.rs`, `src/daemon/ipc/{client,restart,unix_socket,windows_pipe}.rs` | Local control protocol, transcript ring buffer, restart coordination, control client, and platform transports. |
 | `src/daemon/ipc/{history,history_picker}.rs` | Prior-context selection, full-text lookup/copy by daemon-session and entry reference, and the terminal picker. |
 | `src/daemon/desktop/windows_{clipboard_history,focus,input,paste_smoke,security}.rs` | Windows clipboard-history acknowledgement, foreground checks, `SendInput` helpers, deep paste smoke test, and privilege diagnostics. |
 | `src/daemon/{preflight,preflight_ibus,audio/alsa,desktop/session,desktop/wsl,desktop/x11,desktop/inject_smoke}.rs`, `src/daemon/audio/alsa_silence.c`, `src/daemon/macos.rs`, `src/daemon/macos/{permissions,focus,insertion_cgevent,cgevent_ffi,pasteboard,diagnostics}.rs` | Startup checks, macOS TCC/focus/insertion/acknowledgement helpers and event-tap FFI, the macOS and X11 deep paste smoke tests, ALSA stderr suppression, X11/Wayland session and WSL checks, and X11 helpers. |
@@ -100,7 +101,7 @@ Give each rule a stable name, activation, regression coverage, and per-rule hit 
 | `src/model.rs` | Presets, provider revisions, model selection, quantization choices, and cache paths. |
 | `src/qwen.rs` | Qwen source-language normalization and generation-budget validation. |
 | `src/gguf.rs` | Minimal GGUF dtype reader for startup reporting. |
-| `src/{build_info,gpu,warmup,ffi_util}.rs`, `src/ggml_device_shim.cpp` | Build diagnostics, bundled ggml device listing through the C++ device shim, Qwen speech and Parakeet synthetic readiness probes, and local FFI helpers. |
+| `src/{build_info,gpu,warmup,ffi_util}.rs`, `build/native/ggml_device_shim.cpp` | Build diagnostics, bundled ggml device listing through the C++ device shim, Qwen speech and Parakeet synthetic readiness probes, and local FFI helpers. |
 | `src/inference.rs`, `src/crispasr_ext.rs` | [CrispASR](https://github.com/CrispStrobe/CrispASR) session ownership, startup defaults (explicit overrides retained), scoped Qwen context, short-audio padding, and raw-ABI CPU/GPU session opening. See the [Qwen comparison guide](quality.md#qwen-and-moondream-comparisons) for windowed audio attention. |
 | `src/{lib,checksum,constants,test_support}.rs` | Library crate root, digest helpers, shared audio and inference constants, and unit-test fixtures. |
 | `src/rules/{engine,defaults,passes,user}.rs` | Transcript cleanup pipeline, profiles, built-in rule table, procedural passes, and user rules from `config.toml`. |
@@ -115,6 +116,7 @@ Give each rule a stable name, activation, regression coverage, and per-rule hit 
 | `scripts/transcribe_nemo_parakeet.py` | NeMo reference transcription helper. |
 | `build.rs`, `build/{native_link,static_link,openblas_roots,unix_openblas,windows_openblas}.rs` | CrispASR CMake orchestration, accelerator selection, static archive linkage and external-library runtime paths, C++ runtime linkage and device-shim compilation, and cross-platform BLAS discovery. |
 | `build/ibus.rs` | Linux IBus C bridge compilation and target-specific system linkage. |
+| `src/bin/crispasr_quantize.rs`, `build/quantizer.rs`, `build/native/quantizer_windows.cpp` | [Optional quantizer build](../build.md#crispasr-and-backends) and Windows UTF-8 argument and path handling. |
 | `build/native_correctness.{rs,cmake}`, `build/native/qwen_correctness.hpp` | [Bundled native corrections](../build.md#crispasr-and-backends) compiled from generated source copies. |
 | `build/windows_{artifacts,cuda,manifest}.rs`, `scripts/windows/{build,common,toolchains,install}.ps1` | Windows toolchain discovery, runtime-manifest generation, bundle assembly, and per-user installation. |
 

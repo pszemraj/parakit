@@ -542,40 +542,52 @@ fn startup_precision_selection_preserves_cli_config_and_local_path_precedence() 
         unreachable!()
     };
     let config = toml::from_str("[daemon]\nmodel = 'custom.gguf'\n").unwrap();
-    assert!(resolve_engine_config_with_validator(
+    let error = resolve_engine_config_with_validator(
         &start,
         &config,
         |_, _| panic!("invalid selection must not fetch"),
-        |_| Ok(())
+        |_| Ok(()),
     )
     .unwrap_err()
-    .to_string()
-    .contains("use --model-preset"));
+    .to_string();
+    assert!(error.contains("use --model-preset"));
+    assert_eq!(
+        ensure_model_prerequisites(&start, &config)
+            .unwrap_err()
+            .to_string(),
+        error
+    );
 }
 
 #[test]
 fn explicit_qwen_controls_reject_parakeet_before_download() {
-    let start = match Cli::parse_from([
-        "parakit",
-        "start",
-        "--model-preset",
-        "parakeet-redux",
-        "--qwen-language",
-        "en",
-    ])
-    .command
-    {
-        Some(Commands::Start(start)) => start,
-        _ => unreachable!(),
-    };
-    let error = resolve_engine_config_with_validator(
-        &start,
-        &ConfigFile::default(),
-        |_, _| panic!("invalid controls must not download"),
-        |_| Ok(()),
-    )
-    .unwrap_err();
-    assert!(error.to_string().contains("Qwen controls require"));
+    for use_cli_preset in [true, false] {
+        let mut args = vec!["parakit", "start", "--qwen-language", "en"];
+        let mut config = ConfigFile::default();
+        if use_cli_preset {
+            args.extend(["--model-preset", "parakeet-redux"]);
+        } else {
+            config.daemon.model_preset = Some(ModelPreset::ParakeetRedux);
+        }
+        let Some(Commands::Start(start)) = Cli::parse_from(args).command else {
+            unreachable!();
+        };
+        let error = resolve_engine_config_with_validator(
+            &start,
+            &config,
+            |_, _| panic!("invalid controls must not download"),
+            |_| Ok(()),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("Qwen controls require"));
+        assert_eq!(
+            ensure_model_prerequisites(&start, &config)
+                .unwrap_err()
+                .to_string(),
+            error
+        );
+    }
 }
 
 #[test]

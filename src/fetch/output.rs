@@ -4,9 +4,11 @@ use super::{toml_path_literal, FetchOptions, FetchSource};
 use crate::model::{ModelPreset, ModelQuantization};
 use crate::output::ProgressStage;
 use anyhow::{bail, Context, Result};
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::thread;
+use std::time::Duration;
 
 impl FetchOptions {
     // Status writes are best-effort: a closed launching terminal must not
@@ -95,18 +97,106 @@ impl FetchOptions {
     /// # Errors
     /// Reports process startup failures or a failed tool with a concise reason.
     pub(super) fn run_command(&self, command: &mut Command, label: &str) -> Result<()> {
-        if self.verbose && !self.quiet {
+        self.run_command_with_fallback(command, std::iter::empty(), label, None)
+    }
+
+    /// Run a conversion tool, falling back if the process cannot start.
+    ///
+    /// # Arguments
+    /// * `command` - Preferred converter or quantizer command.
+    /// * `fallbacks` - Other commands to try when an earlier one cannot start.
+    /// * `label` - Short description shown while the command runs.
+    /// * `cancelled` - Optional stop signal for a daemon-owned quantizer.
+    ///
+    /// # Returns
+    /// Success when the launched tool exits successfully.
+    ///
+    /// # Errors
+    /// Reports startup or completion errors from the tool.
+    pub(super) fn run_command_with_fallback(
+        &self,
+        command: &mut Command,
+        mut fallbacks: impl Iterator<Item = Command>,
+        label: &str,
+        cancelled: Option<&dyn Fn() -> bool>,
+    ) -> Result<()> {
+        let verbose = self.verbose && !self.quiet;
+        let _progress = if verbose {
             self.status(format_args!("parakit: {label}..."));
-            return super::run_command(command, label);
-        }
-        let _progress = ProgressStage::new(format!("parakit: {label}..."), self.quiet);
-        let output = command
-            .output()
-            .with_context(|| format!("{label}: could not start tool"))?;
-        if output.status.success() {
+            None
+        } else {
+            Some(ProgressStage::new(
+                format!("parakit: {label}..."),
+                self.quiet,
+            ))
+        };
+        let spawn = |command: &mut Command| {
+            if !verbose {
+                let stdout = if cancelled.is_some() {
+                    Stdio::null()
+                } else {
+                    Stdio::piped()
+                };
+                command
+                    .stdin(Stdio::null())
+                    .stdout(stdout)
+                    .stderr(Stdio::piped());
+            }
+            command.spawn()
+        };
+        let check_stop = || {
+            anyhow::ensure!(
+                !cancelled.is_some_and(|stop| stop()),
+                "model quantization cancelled by daemon stop"
+            );
+            Ok(())
+        };
+        let wait_context = || format!("{label}: could not wait for tool");
+        let mut fallback;
+        let mut candidate = command;
+        let (status, stderr) = loop {
+            check_stop()?;
+            let launched = spawn(candidate);
+            let path = || Path::new(candidate.get_program()).display();
+            let error = match launched {
+                Ok(mut child) => {
+                    let (status, stderr) = if let Some(cancelled) = cancelled {
+                        wait_for_quantizer(child, cancelled)?
+                    } else if verbose {
+                        (child.wait().with_context(wait_context)?, Vec::new())
+                    } else {
+                        let output = child.wait_with_output().with_context(wait_context)?;
+                        (output.status, output.stderr)
+                    };
+                    // CreateProcess can succeed before the Windows DLL loader runs.
+                    if cfg!(windows) && status.code() == Some(0xc000_0135_u32 as i32) {
+                        anyhow::anyhow!(
+                            "{label}: {} could not start because a required Windows runtime DLL is missing ({status}). Reinstall the tool or make its runtime DLLs available",
+                            path()
+                        )
+                    } else {
+                        break (status, stderr);
+                    }
+                }
+                Err(error) => anyhow::Error::from(error)
+                    .context(format!("{label}: could not start tool {}", path())),
+            };
+            let Some(next) = fallbacks.next() else {
+                return Err(error);
+            };
+            fallback = next;
+            candidate = &mut fallback;
+        };
+        if verbose {
+            if !status.success() {
+                bail!("{label} failed with status {status}");
+            }
             return Ok(());
         }
-        let diagnostics = String::from_utf8_lossy(&output.stderr);
+        if status.success() {
+            return Ok(());
+        }
+        let diagnostics = String::from_utf8_lossy(&stderr);
         let reason = failure_summary(&diagnostics);
         bail!(
             "{label} failed{}{}. Rerun with --verbose for details",
@@ -114,6 +204,50 @@ impl FetchOptions {
             reason
         );
     }
+}
+
+fn wait_for_quantizer(
+    mut child: Child,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(ExitStatus, Vec<u8>)> {
+    let result = (|| {
+        // Drain diagnostics while the child runs so a full pipe cannot stall it.
+        let stderr = child
+            .stderr
+            .take()
+            .map(|mut pipe| {
+                thread::Builder::new()
+                    .name("quantizer-stderr".into())
+                    .spawn(move || {
+                        let mut bytes = Vec::new();
+                        pipe.read_to_end(&mut bytes).map(|_| bytes)
+                    })
+            })
+            .transpose()
+            .context("start quantizer diagnostics reader")?;
+        loop {
+            anyhow::ensure!(!cancelled(), "model quantization cancelled by daemon stop");
+            if let Some(status) = child.try_wait().context("wait for model quantizer")? {
+                if stderr.as_ref().is_none_or(|reader| reader.is_finished()) {
+                    let bytes = match stderr {
+                        Some(reader) => reader
+                            .join()
+                            .expect("quantizer diagnostics reader panicked")?,
+                        None => Vec::new(),
+                    };
+                    return Ok((status, bytes));
+                }
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    })();
+    if result.is_err() {
+        // Reap the writer before the caller cleans its staging file. A
+        // converter that just exited may already have been reaped by try_wait.
+        let _ = child.kill();
+        child.wait().context("reap stopped model quantizer")?;
+    }
+    result
 }
 
 fn failure_summary(stderr: &str) -> String {
@@ -161,6 +295,43 @@ fn command_prompt_path(path: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn quantizer_falls_back_after_missing_runtime_dll() {
+        let root = crate::test_support::fixture_root("parakit-fetch-tests", "missing-dll");
+        let missing_dll = root.join("missing-dll-status.cmd");
+        let fallback = root.join("fallback.cmd");
+        // Reproduce the loader's exit status without triggering its system dialog.
+        crate::test_support::write_script_fixture(&missing_dll, "@exit /b -1073741515\r\n");
+        crate::test_support::write_script_fixture(&fallback, "@exit /b 0\r\n");
+
+        for verbose in [false, true] {
+            let options = FetchOptions {
+                force: false,
+                quiet: false,
+                verbose,
+                source: FetchSource::HostedQ8,
+            };
+            let error = options
+                .run_command(&mut Command::new(&missing_dll), "preparing model")
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("missing-dll-status.cmd"), "{error}");
+            assert!(
+                error.contains("required Windows runtime DLL is missing"),
+                "{error}"
+            );
+            options
+                .run_command_with_fallback(
+                    &mut Command::new(&missing_dll),
+                    std::iter::once(Command::new(&fallback)),
+                    "preparing model",
+                    Some(&|| false),
+                )
+                .unwrap();
+        }
+    }
 
     #[test]
     fn custom_model_start_command_preserves_shell_metacharacters() {

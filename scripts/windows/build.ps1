@@ -32,6 +32,8 @@ $BackendExplicit = $false
 $Blas = $null
 $OpenBlasRoot = $null
 $BundleCudaDlls = $false
+$WithQuantizer = $false
+$QuantizerOnly = $false
 
 function Show-Usage {
     $entryPoint = "scripts\windows\build.ps1"
@@ -39,13 +41,16 @@ function Show-Usage {
     Write-Host "Build Parakit daemon backends on native Windows."
     Write-Host ""
     Write-Host "Usage:"
-    Write-Host "  $entryPoint [--backend cpu|cuda|vulkan] [--blas auto|off|openblas|mkl|generic] [--openblas-root DIR] [--bundle-cuda-dlls] [--release|-Profile release|debug] [--no-submodules] [--no-install] [--no-user-path] [--install-dir DIR]"
+    Write-Host "  $entryPoint [--backend cpu|cuda|vulkan] [--with-quantizer] [--blas auto|off|openblas|mkl|generic] [--openblas-root DIR] [--bundle-cuda-dlls] [--release|-Profile release|debug] [--no-submodules] [--no-install] [--no-user-path] [--install-dir DIR]"
+    Write-Host "  $entryPoint --quantizer-only [--no-submodules] [--no-install] [--install-dir DIR]"
     Write-Host ""
     Write-Host "Options:"
     Write-Host "  --backend        Build backend: cpu, cuda, or vulkan. If omitted, an interactive selector opens; Enter selects CPU."
     Write-Host "  --cpu            Alias for --backend cpu."
     Write-Host "  --cuda           Alias for --backend cuda. Requires NVIDIA CUDA Toolkit on this machine."
     Write-Host "  --vulkan         Alias for --backend vulkan. Requires LunarG Vulkan SDK and glslc."
+    Write-Host "  --with-quantizer Include the tool for preparing Q6_K models in the bundle and install."
+    Write-Host "  --quantizer-only Add only crispasr-quantize.exe to an existing install."
     Write-Host "  --blas           Override CPU BLAS selection for this build: auto, off, openblas, mkl, or generic."
     Write-Host "  --openblas-root  Windows OpenBLAS prefix containing include, lib, and bin. Sets PARAKIT_OPENBLAS_ROOT."
     Write-Host "  --bundle-cuda-dlls"
@@ -244,6 +249,12 @@ for ($i = 0; $i -lt $RawArgs.Count; $i++) {
         '^(--bundle-cuda-dlls|-bundle-cuda-dlls|-BundleCudaDlls)$' {
             $BundleCudaDlls = $true
         }
+        '^(--with-quantizer|-WithQuantizer)$' {
+            $WithQuantizer = $true
+        }
+        '^(--quantizer-only|-QuantizerOnly)$' {
+            $QuantizerOnly = $true
+        }
         '^(--debug|-debug|-Profile|-profile)$' {
             if ($RawArgs[$i] -ieq "-Profile") {
                 $i++
@@ -277,10 +288,14 @@ for ($i = 0; $i -lt $RawArgs.Count; $i++) {
     }
 }
 
-if (-not $BackendExplicit) {
-    $Backend = Show-BackendMenu
+if ($QuantizerOnly) {
+    $Backend = "cpu"
+} else {
+    if (-not $BackendExplicit) {
+        $Backend = Show-BackendMenu
+    }
+    Write-Host "Backend: $Backend"
 }
-Write-Host "Backend: $Backend"
 
 if ($BundleCudaDlls -and $Backend -ne "cuda") {
     throw "--bundle-cuda-dlls is only valid with --backend cuda or --cuda."
@@ -349,12 +364,22 @@ function Invoke-GitSubmoduleUpdate {
 
 Assert-NativeWindows
 
+$repo = (Resolve-Path (Join-Path $scriptDir "..\..")).Path
+if (-not $NoInstall) {
+    if ([string]::IsNullOrWhiteSpace($InstallDir)) {
+        $InstallDir = Get-DefaultInstallDir
+    }
+    $InstallDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir)
+    if ($QuantizerOnly) {
+        Assert-ExistingParakitInstall $InstallDir
+    }
+}
+Set-Location $repo
+
 Require-Command "cargo" "Install Rust with rustup using the MSVC toolchain."
 Require-Command "rustc" "Install Rust with rustup using the MSVC toolchain."
 Require-Command "cmake" "Install CMake and ensure it is on PATH."
 
-$repo = (Resolve-Path (Join-Path $scriptDir "..\..")).Path
-Set-Location $repo
 Set-BundleCargoTargetDir
 Assert-VulkanBuildPathLength
 
@@ -370,7 +395,9 @@ if ($NoSubmodules) {
     Assert-CrispAsrSubmoduleReady
 }
 
-Configure-BlasSelection
+if (-not $QuantizerOnly) {
+    Configure-BlasSelection
+}
 $previousCmakeGenerator = $env:CMAKE_GENERATOR
 $hadCrispAsrLibDir = Test-Path Env:\CRISPASR_LIB_DIR
 $previousCrispAsrLibDir = $env:CRISPASR_LIB_DIR
@@ -401,14 +428,20 @@ try {
         }
     }
 
-    Write-Host "Building $Profile ($Backend)"
+    $component = if ($QuantizerOnly) { "quantizer" } else { $Backend }
+    Write-Host "Building $Profile ($component)"
     $cargoTargetRoot = Get-CargoTargetRoot
     $cargoArgs = @("build", "--locked", "--target-dir", $cargoTargetRoot, "--message-format=json-render-diagnostics")
     if ($Profile -eq "release") {
         $cargoArgs += "--release"
     }
-    if ($Backend -ne "cpu") {
-        $cargoArgs += @("--features", $Backend)
+    if ($QuantizerOnly) {
+        $cargoArgs += @("--no-default-features", "--features", "quantizer", "--bin", "crispasr-quantize")
+    } else {
+        $features = @()
+        if ($Backend -ne "cpu") { $features += $Backend }
+        if ($WithQuantizer) { $features += "quantizer" }
+        if ($features.Count -gt 0) { $cargoArgs += @("--features", ($features -join ",")) }
     }
     Clear-StaleCMakePathAliasCaches
     $nativeOutDir = $null
@@ -435,6 +468,17 @@ try {
 }
 
 $profileDir = Join-Path $cargoTargetRoot $Profile
+$installer = Join-Path $repo "scripts\windows\install.ps1"
+if ($QuantizerOnly) {
+    if ($NoInstall) {
+        Write-Host "Quantizer: $(Join-Path $profileDir 'crispasr-quantize.exe')"
+        Write-Host "Install: skipped"
+    } else {
+        & $installer -BundleDir $profileDir -InstallDir $InstallDir -QuantizerOnly
+    }
+    return
+}
+
 $exe = Join-Path $profileDir "parakit.exe"
 if ([string]::IsNullOrWhiteSpace($nativeOutDir)) {
     throw "Cargo did not report Parakit's native output directory"
@@ -473,7 +517,11 @@ Copy-Item -LiteralPath $runtimeManifest -Destination $bundleDir -Force
 
 foreach ($required in @($manifest.required_files)) {
     Assert-FlatBundleFileName -Name $required -Context "Runtime manifest required file"
-    $source = if ($required -ieq "parakit.exe") { $exe } else { Join-Path $nativeBinDir $required }
+    $source = if ($required -in @("parakit.exe", "crispasr-quantize.exe")) {
+        Join-Path $profileDir $required
+    } else {
+        Join-Path $nativeBinDir $required
+    }
     if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
         throw "Runtime manifest required file was not produced: $required"
     }
@@ -484,12 +532,6 @@ Copy-IfExists -Path (Join-Path $repo "LICENSE") -Destination $bundleDir
 Copy-IfExists -Path (Join-Path $repo "README.md") -Destination $bundleDir
 
 if (-not $NoInstall) {
-    if ([string]::IsNullOrWhiteSpace($InstallDir)) {
-        $InstallDir = Get-DefaultInstallDir
-    }
-
-    $installer = Join-Path $repo "scripts\windows\install.ps1"
-
     & $installer `
         -BundleDir $bundleDir `
         -InstallDir $InstallDir `

@@ -491,7 +491,7 @@ pub(crate) use macos::run_grab_loop;
 /// The daemon owner exits with status 2 once the worker has released any
 /// native session, so process teardown never runs beside live device buffers.
 #[derive(Debug)]
-pub(crate) struct HotkeyLoopFailed;
+pub(crate) struct HotkeyLoopFailed(pub(crate) anyhow::Error);
 
 /// Print platform-specific hotkey recovery help after a backend loop fails.
 ///
@@ -514,12 +514,9 @@ pub(super) fn report_hotkey_loop_failure(
     help: impl FnOnce() -> String,
 ) -> Result<(), HotkeyLoopFailed> {
     result.map_err(|err| {
-        let _ = writeln!(
-            std::io::stderr(),
-            "parakit: {backend} failed: {err:#}\n{}",
-            help()
-        );
-        HotkeyLoopFailed
+        let err = err.context(format!("{backend} failed"));
+        let _ = writeln!(std::io::stderr(), "parakit: {err:#}\n{}", help());
+        HotkeyLoopFailed(err)
     })
 }
 

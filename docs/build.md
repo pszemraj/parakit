@@ -1,6 +1,6 @@
 # Build
 
-Parakit requires Rust 1.87 or newer and builds for CPU by default. Get Rust from [rustup](https://rustup.rs).
+Install Rust 1.87 or newer with [rustup](https://rustup.rs).
 
 ## Native Dependencies
 
@@ -24,13 +24,12 @@ sudo apt install libvulkan-dev vulkan-tools glslc spirv-tools spirv-headers mesa
 
 ## Install
 
-After installing the native dependencies, use the [Git install commands](../README.md#install) on Linux or macOS. Build from a native arm64 terminal on macOS with target `aarch64-apple-darwin`. Rosetta can hide the Metal backend from ggml.
+After installing the native dependencies, follow the [Cargo install commands](../README.md#install) on Linux or macOS. Build from a native arm64 terminal on macOS with target `aarch64-apple-darwin`. Rosetta can hide the Metal backend from ggml.
 
-If you already have a checkout, initialize the submodule and install from it. Use a Git checkout or an archive that includes `vendor/CrispASR` because GitHub's generated source archives omit submodules.
+If you already have a checkout, initialize its submodules before running the local install command. GitHub's generated source archives omit `vendor/CrispASR`.
 
 ```bash
 git submodule update --init --recursive
-cargo install --locked --path .
 ```
 
 Add the same accelerator feature flag for a local GPU build. Cargo installs the release build to its bin directory, usually `~/.cargo/bin`. Default Linux builds install both `parakit` and `parakit-ibus` and require the IBus development package even when you use X11. See [IBus setup and upgrades](linux-desktop.md#ibus-setup).
@@ -41,7 +40,35 @@ For an X11-only build, select the daemon and bundled runtime features explicitly
 cargo install --locked --path . --no-default-features --features bundled,daemon
 ```
 
-Move bundled executables with their `bin` directory, including installs created with `--root`. Native OS libraries, selected BLAS and OpenMP libraries, and GPU runtimes and drivers must be available on the destination. See [Windows runtime bundling](../scripts/windows/README.md#runtime-manifest) and [model preparation tools](dev/README.md#source-rebuild).
+Move bundled executables with their `bin` directory, including installs created with `--root`. Check the destination's [runtime library requirements](#runtime-library-paths). For Windows, follow [bundle installation](../scripts/windows/README.md#install-an-existing-bundle).
+
+### Install the Q6_K quantizer
+
+Install `crispasr-quantize` for [Q6_K preparation](running.md#model-presets) or [rebuilding from source](dev/README.md#source-rebuild).
+
+Parakit tries the helper beside its executable first. If it cannot launch that copy, it tries matching files on `PATH` in order. Once a helper starts, Parakit reports its exit result without trying another copy. On Windows the helper is named `crispasr-quantize.exe`.
+
+#### macOS and Linux
+
+On macOS and Linux, add `--features quantizer` to install `crispasr-quantize` alongside Parakit. Combine it with your accelerator feature if needed, for example `--features metal,quantizer`.
+
+```bash
+cargo install --locked --git https://github.com/pszemraj/parakit.git parakit --features quantizer
+# From a checkout with submodules initialized:
+cargo install --locked --path . --features quantizer
+```
+
+To add or update just the quantizer in an existing install, select its binary and use the same `--root` if you set one. Cargo keeps the helper when you upgrade the daemon alone.
+
+```bash
+cargo install --locked --git https://github.com/pszemraj/parakit.git parakit --no-default-features --features quantizer --bin crispasr-quantize
+# From a checkout:
+cargo install --locked --path . --no-default-features --features quantizer --bin crispasr-quantize
+```
+
+#### Windows
+
+Follow the [Windows quantizer install commands](../scripts/windows/README.md#install-the-q6_k-quantizer).
 
 ## Isolated Development Builds
 
@@ -59,7 +86,7 @@ For Linux IBus validation, also build the helper in the same directory.
 cargo build --locked --bin parakit-ibus
 ```
 
-Keep accelerator builds in a separate target directory. This RTX 5090 example requires a CUDA Toolkit that supports architecture 120.
+Keep accelerator builds in a separate target directory. This Linux example for an RTX 5090 requires a CUDA Toolkit that supports architecture 120.
 
 ```bash
 export CARGO_TARGET_DIR="$PWD/target/tmp/validation/cargo-gpu"
@@ -74,7 +101,7 @@ Set the architecture for your GPU and reuse the same profile, feature set, and n
 The bundled build enables ggml native CPU code, OpenMP when available, and CPU repacking. With GCC or Clang on Linux, `-march=native` specializes code for the build machine's CPU. Check the flags before moving a binary to a different machine.
 
 ```bash
-parakit --verbose doctor
+parakit doctor --verbose
 ```
 
 Benchmark different thread counts with the daemon-free [WAV quality target](dev/quality.md#wav-quality-target).
@@ -110,17 +137,19 @@ PARAKIT_BLAS=openblas cargo install --locked --path .
 
 Set `PARAKIT_OPENBLAS_ROOT` to point at a custom OpenBLAS prefix. Linux and Windows also check `OPENBLAS_ROOT`, `OpenBLAS_ROOT`, `OPENBLAS_HOME`, `CMAKE_PREFIX_PATH`, `CONDA_PREFIX`, and vcpkg prefixes. Linux checks `HOMEBREW_PREFIX` and standard system prefixes. Set both `BLAS_INCLUDE_DIRS` and `BLAS_LIBRARIES` to supply paths manually. See [the list of conventional prefixes](../build/openblas_roots.rs).
 
-When `PARAKIT_BLAS` is set, Cargo reports the requested and selected modes. The `cpu:` line in `parakit --verbose doctor` reports the selected mode.
+When `PARAKIT_BLAS` is set, Cargo reports the requested and selected modes. The `cpu:` line in `parakit doctor --verbose` reports the selected mode.
 
 ## CrispASR And Backends
 
-The bundled build links CrispASR and ggml statically, so the executable can run outside the checkout or Cargo build directory. Parakit's [build script](../build.rs) obtains archives and runtime dependencies from CMake's File API. The [native manifests](../native) compile the Rust bindings from the submodule. The IBus helper builds separately from the inference runtime. See the pinned [CrispASR v0.8.49 source](https://github.com/CrispStrobe/CrispASR/tree/d94264379dada437aa4ea9163eb34ffe4554422a).
+Parakit's [build script](../build.rs) obtains archives and runtime dependencies from CMake's File API. The [native manifests](../native) compile the Rust bindings from the submodule. See the pinned [CrispASR v0.8.49 source](https://github.com/CrispStrobe/CrispASR/tree/d94264379dada437aa4ea9163eb34ffe4554422a) and the [IBus thread model](dev/architecture.md#thread-model).
 
 The [native build hook](../build/native_correctness.cmake) substitutes patched session and orchestration sources generated under Cargo's `OUT_DIR`. The patches reject partial utterances on chunk failure, require Qwen to reach EOS, restrict language-metadata parsing to the output header, and retain recoverable quiet clauses around louder speech. Gap recovery stays quiet while native warnings such as the streamed-encoding fallback remain visible.
 
 `CRISPASR_LIB_DIR` selects prebuilt shared libraries and skips the bundled source patches. Match the pinned C ABI, including `crispasr_session_open_with_params`. With the `bundled` feature, supply matching ggml headers and libraries exporting the device registry used by `doctor` and GPU preflight. For Qwen, the external library also needs the language and token setters, equivalent correctness fixes, and free-form context routing through `CRISPASR_QWEN3_HOTWORDS_AS_CONTEXT=1`.
 
-`CRISPASR_SRC_DIR` selects a native source tree containing `CMakeLists.txt`. It must match the pinned ABI and provide the source anchors used by the corrections. The Rust bindings still come from the submodule.
+`CRISPASR_SRC_DIR` selects the bundled inference source tree containing `CMakeLists.txt`. It must match the pinned ABI and provide the source anchors used by the corrections. The Rust bindings come from the submodule.
+
+The [optional quantizer](../build/quantizer.rs) uses the pinned submodule even when the daemon builds against a different source tree or library. Its separate GGML archive uses CrispASR's tensor-name limit. The build compiles a generated copy of the upstream writer that reports incomplete GGUF writes as errors.
 
 For CUDA builds, set `PARAKIT_CUDA_ARCHS` to override ggml's native architecture selection. It passes a nonblank value to `CMAKE_CUDA_ARCHITECTURES` and accepts values such as `89-real` or semicolon-separated lists.
 

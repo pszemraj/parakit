@@ -1,6 +1,6 @@
 # Linux Desktop Input
 
-Hold `Ctrl+Space` to dictate. See the [Qwen context shortcuts](models/qwen3-asr.md#prior-dictation-context) for dictation that uses recent transcripts.
+See [first run](running.md#first-run) for the dictation shortcut and startup checks.
 
 - On X11, `auto` and `desktop` use the registered global shortcut.
 - In a Wayland session, they select focused-field capture through IBus. On GNOME Wayland, select the Parakit input source and focus an editable field to dictate.
@@ -26,22 +26,15 @@ IBus uses the selected layout for ordinary typing, including Compose and dead ke
 
 IBus launches the sibling `parakit-ibus` helper automatically. Keep it beside `parakit` when relocating the binaries. Ordinary typing continues through the helper while the daemon is stopped or loading its model.
 
-Before starting the dictation daemon, inspect registration and startup readiness:
+Check the registration before starting the dictation daemon.
 
 ```bash
 parakit ibus status
-parakit --verbose doctor
 ```
 
-Once the daemon is running, inspect it with:
+`ibus status` reports the registration file, build support, connection, engine discovery, and active engine. Follow the [insertion check](troubleshooting.md#text-does-not-insert) to verify delivery to a disposable field.
 
-```bash
-parakit --verbose status
-```
-
-`ibus status` reports the registration file, build support, connection, engine discovery, and active engine. To verify delivery, focus a disposable field in the application and check that it receives the test text. See [`test-paste`](running.md#daemon-control).
-
-Upgrade `parakit` and `parakit-ibus` together and restart the daemon. If `Ctrl+Space` passes through after a protocol upgrade, log out and back in so IBus loads the new helper. Re-run `ibus install` when migrating from a component that launched `parakit ibus engine` or changing the executable path or layout.
+Upgrade `parakit` and `parakit-ibus` together, then [use `parakit restart` for an in-place upgrade](running.md#daemon-control). If `Ctrl+Space` passes through after a protocol upgrade, log out and back in so IBus loads the new helper. Re-run `ibus install` when migrating from a component that launched `parakit ibus engine` or changing the executable path or layout.
 
 To remove the integration, select another input source, remove Parakit from the desktop's source list, then run the uninstall command.
 
@@ -78,7 +71,7 @@ On GNOME/Ubuntu, check these settings.
 
 1. Open Settings > Keyboard > Keyboard Shortcuts.
 2. Check Typing or Input Sources for `Ctrl+Space` and, for Qwen context, `Ctrl+Alt+Space`.
-3. Disable or change a conflicting binding, then rerun `parakit --verbose doctor` to inspect both registrations on X11. See [Qwen shortcut availability](models/qwen3-asr.md#prior-dictation-context) for context-only conflicts.
+3. Disable or change a conflicting binding, then rerun `parakit doctor --verbose` to inspect both registrations on X11. See [Qwen shortcut availability](models/qwen3-asr.md#prior-dictation-context) for context-only conflicts.
 
 You can also inspect the configured bindings from a terminal.
 
@@ -96,13 +89,13 @@ With X11 clipboard insertion, `parakit doctor --deep` briefly focuses a temporar
 
 ## Focus Guard
 
-Native IBus requires a known focused field and blocks password, PIN, or private input. It checks the engine and focus generation again at submission. Focus loss, field or source changes, engine resets, and reconnects can invalidate delivery even when GNOME reuses the input-context ID. See [clipboard recovery](running.md#clipboard-staging-and-restore) and [insertion outcomes](logging.md#insertion-outcomes).
+Native IBus blocks an unknown target and any field marked as password, PIN, or private. It checks the engine and focus generation again at submission. Focus loss, field or source changes, engine resets, and reconnects can invalidate delivery even when GNOME reuses the input-context ID. See [clipboard recovery](running.md#clipboard-staging-and-restore) and [insertion outcomes](logging.md#insertion-outcomes).
 
 IBus can miss Space's release during an input-source switch. If the next shortcut does not start recording, release it fully and press again. Waiting for that release prevents held-key repeats from starting another dictation.
 
-The X11 route checks the active window. A detected focus change blocks paste, while a transient focus-query failure allows the paste to proceed. Parakit does not inspect fields with AT-SPI.
+The X11 route checks the active window, with input focus as a fallback when the active window is unavailable. A detected change blocks paste. If the focus query fails, clipboard paste can still proceed. Parakit does not inspect fields with AT-SPI.
 
-Direct typing waits up to two seconds for held modifiers, then rechecks focus and modifiers before each character. An unreadable modifier state blocks typing. A detected change can stop a transcript partway through. Tabs, newlines, and other control characters could navigate fields or submit text, so the check rejects them before typing. Use [daemon history](running.md#daemon-control) to recover the text.
+Direct typing waits up to two seconds for held modifiers, then checks modifiers and any recorded focus target before each character. An unreadable modifier state or a failed recheck of that target stops typing, possibly partway through the transcript. Tabs, newlines, and other control characters could navigate fields or submit text, so the check rejects them before typing. Use [daemon history](running.md#daemon-control) to recover the text.
 
 ## Passive X11 Listen
 

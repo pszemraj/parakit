@@ -7,7 +7,9 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$InstallDir,
 
-    [switch]$NoUserPath
+    [switch]$NoUserPath,
+
+    [switch]$QuantizerOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -55,6 +57,9 @@ function Assert-Bundle {
         if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
             throw "Bundle is missing required runtime file: $required"
         }
+    }
+    if (Test-Path -LiteralPath (Join-Path $Path "crispasr-quantize.exe") -PathType Container) {
+        throw "Bundle quantizer must be a file: crispasr-quantize.exe"
     }
 
     return $manifest
@@ -340,22 +345,25 @@ function Install-Bundle {
                 Copy-Item -LiteralPath $_.FullName -Destination $staging -Recurse -Force
             }
 
+        $installedQuantizer = Join-Path $Destination "crispasr-quantize.exe"
+        if ((Test-Path -LiteralPath $installedQuantizer -PathType Leaf) -and
+            -not (Test-Path -LiteralPath (Join-Path $staging "crispasr-quantize.exe"))) {
+            Copy-Item -LiteralPath $installedQuantizer -Destination $staging
+        }
+
         Set-Content -LiteralPath (Join-Path $staging ".parakit-install") -Value "parakit windows install" -Encoding ascii
         Invoke-InstallSmoke -Path $staging -SilentSuccess
 
         if ($destinationExists) {
-            Move-Item -LiteralPath $Destination -Destination $backup
+            # A provider move can transfer individual files after a directory
+            # rename fails on a locked file.
+            [System.IO.Directory]::Move($Destination, $backup)
             $backupCreated = $true
         }
 
-        Move-Item -LiteralPath $staging -Destination $Destination
+        [System.IO.Directory]::Move($staging, $Destination)
         $newInstallPlaced = $true
         Invoke-InstallSmoke -Path $Destination
-
-        if ($backupCreated) {
-            Remove-Item -LiteralPath $backup -Recurse -Force
-            $backupCreated = $false
-        }
     } catch {
         $installError = $_
         try {
@@ -363,8 +371,7 @@ function Install-Bundle {
                 Remove-Item -LiteralPath $Destination -Recurse -Force
             }
             if ($backupCreated -and (Test-Path -LiteralPath $backup -PathType Container)) {
-                Move-Item -LiteralPath $backup -Destination $Destination
-                $backupCreated = $false
+                [System.IO.Directory]::Move($backup, $Destination)
             }
         } catch {
             throw "Install failed and the previous installation could not be restored automatically. It remains at ${backup}. Original error: $($installError.Exception.Message). Rollback error: $($_.Exception.Message)"
@@ -375,15 +382,72 @@ function Install-Bundle {
             Remove-Item -LiteralPath $staging -Recurse -Force
         }
     }
+
+    # The replacement has passed its smoke test. Backup cleanup may remove
+    # some files before failing, so the backup is no longer a rollback target.
+    if ($backupCreated) {
+        try {
+            Remove-Item -LiteralPath $backup -Recurse -Force
+        } catch {
+            Write-Warning "Parakit was installed, but the obsolete backup could not be fully removed: $backup. $($_.Exception.Message)"
+        }
+    }
 }
 
 Assert-NativeWindows "This installer"
 
 $bundleFull = (Resolve-Path -LiteralPath $BundleDir).Path
-$installFull = Get-FullPath $InstallDir
+$installFull = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir)
+Assert-InstallDir $installFull
+
+if ($QuantizerOnly) {
+    Assert-ExistingParakitInstall $installFull
+    $source = Join-Path $bundleFull "crispasr-quantize.exe"
+    if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+        throw "Bundle is missing the quantizer file: $source"
+    }
+    $destination = Join-Path $installFull "crispasr-quantize.exe"
+    $nonce = [System.Guid]::NewGuid().ToString("N")
+    $staging = Join-Path $installFull ".crispasr-quantize.installing-$nonce"
+    try {
+        # Finish the copy before replacing a working helper.
+        [System.IO.File]::Copy($source, $staging)
+        (Get-Item -LiteralPath $staging -Force).IsReadOnly = $false
+        if (Test-Path -LiteralPath $destination -PathType Leaf) {
+            $installed = Get-Item -LiteralPath $destination -Force
+            $wasReadOnly = $installed.IsReadOnly
+            if ($wasReadOnly) {
+                $installed.IsReadOnly = $false
+            }
+            try {
+                [System.IO.File]::Replace($staging, $destination, [NullString]::Value)
+            } catch {
+                if ($wasReadOnly) {
+                    try {
+                        $installed.IsReadOnly = $true
+                    } catch {
+                        Write-Warning "Could not restore the quantizer's read-only attribute: $destination. $($_.Exception.Message)"
+                    }
+                }
+                throw
+            }
+        } else {
+            [System.IO.File]::Move($staging, $destination)
+        }
+    } finally {
+        if (Test-Path -LiteralPath $staging) {
+            try {
+                Remove-Item -LiteralPath $staging -Force
+            } catch {
+                Write-Warning "Could not remove the staged quantizer: $staging. $($_.Exception.Message)"
+            }
+        }
+    }
+    Write-Host "Installed: $destination"
+    return
+}
 
 $manifest = Assert-Bundle $bundleFull
-Assert-InstallDir $installFull
 Assert-ExternalRuntimeDependencies -Manifest $manifest -BundleDir $bundleFull
 
 Install-Bundle -Source $bundleFull -Destination $installFull

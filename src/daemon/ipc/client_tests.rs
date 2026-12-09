@@ -29,6 +29,12 @@ fn daemon_not_running_disposition_covers_every_control_command() {
             DaemonNotRunningDisposition::Success("parakit: not running; nothing to stop"),
         ),
         (
+            IpcCommand::Restart,
+            DaemonNotRunningDisposition::Error(
+                "daemon is not running; start it with `parakit start` first",
+            ),
+        ),
+        (
             IpcCommand::CopyLast { index: 0 },
             DaemonNotRunningDisposition::Error(
                 "daemon is not running; start it with `parakit start` first",

@@ -32,6 +32,8 @@ use super::{
 mod client;
 mod history;
 mod history_picker;
+#[cfg(any(unix, target_os = "windows"))]
+mod restart;
 #[cfg(unix)]
 mod unix_socket;
 #[cfg(target_os = "windows")]
@@ -41,6 +43,11 @@ mod windows_pipe;
 pub(crate) use client::daemon_responsive;
 pub(crate) use client::run_client;
 pub(crate) use client::run_history;
+pub(crate) use restart::report_preflight;
+/// Private marker that lets a replacement wait for the original daemon's lock.
+pub(crate) const RESTART_ENV: &str = "PARAKIT_RESTART_WAIT_FOR_LOCK";
+/// Marker value that requires a reply on the replacement's preflight pipe.
+pub(crate) const RESTART_PREFLIGHT: &str = "preflight";
 #[cfg(unix)]
 use unix_socket::send_command;
 #[cfg(unix)]
@@ -104,6 +111,8 @@ pub(crate) enum IpcCommand {
     Status,
     /// Stop the daemon process.
     Stop,
+    /// Start a replacement process and stop the original daemon.
+    Restart,
     /// Copy a transcript remembered in memory.
     ///
     /// `index` is 0-based on the wire (0 is the most recent). The CLI number
@@ -133,6 +142,9 @@ impl IpcCommand {
             Self::CopyLast { .. } | Self::CopyHistory { .. } | Self::TestPaste { .. } => {
                 IPC_INSERT_RESPONSE_TIMEOUT
             }
+            // Replacement preflight plus process creation can outlast the usual
+            // transport budget.
+            Self::Restart => IPC_INSERT_RESPONSE_TIMEOUT,
             Self::Status | Self::Stop | Self::History { .. } | Self::HistoryText { .. } => {
                 IPC_TRANSPORT_TIMEOUT
             }
@@ -178,7 +190,7 @@ pub(crate) enum IpcResponse {
         /// Cleaner revision compiled into that daemon process.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cleaner_version: Option<u32>,
-        /// Extended runtime detail for `--verbose status`. `None` covers the
+        /// Extended runtime detail for `status --verbose`. `None` covers the
         /// startup window before
         /// [`SharedState::set_info`] has run. Boxed because `StatusDetail` is
         /// much larger than the other `IpcResponse` variants, and `Status` is
@@ -321,6 +333,8 @@ pub(crate) struct SharedState {
     pub(crate) activity: Arc<super::model_lifecycle::ActivityGate>,
     /// Session lifetime handshake shared by startup, worker, and IPC stop.
     pub(crate) shutdown: super::worker_shutdown::WorkerShutdown,
+    #[cfg(any(unix, target_os = "windows"))]
+    process: Mutex<restart::ProcessControl>,
     inner: Mutex<StateSnapshot>,
     insertion: Mutex<()>,
     /// Runtime info set once startup completes; `None` until then.
@@ -333,6 +347,17 @@ pub(crate) struct SharedState {
     /// the life of the daemon process: history depth is read once at
     /// startup from `daemon.transcript_history`.
     history_limit: usize,
+}
+
+/// Marks startup while the external model quantizer owns its output file.
+#[cfg(any(unix, target_os = "windows"))]
+pub(crate) struct StartupQuantization<'a>(&'a Mutex<restart::ProcessControl>);
+
+#[cfg(any(unix, target_os = "windows"))]
+impl Drop for StartupQuantization<'_> {
+    fn drop(&mut self) {
+        self.0.lock().finish_quantization();
+    }
 }
 
 struct StateSnapshot {
@@ -394,6 +419,8 @@ impl SharedState {
             focus_source: parking_lot::RwLock::new(FocusSource::default()),
             activity: super::model_lifecycle::ActivityGate::new(),
             shutdown: super::worker_shutdown::WorkerShutdown::default(),
+            #[cfg(any(unix, target_os = "windows"))]
+            process: Mutex::new(restart::ProcessControl::new()),
             inner: Mutex::new(StateSnapshot {
                 next_transcript: 0,
                 model_status: None,
@@ -411,6 +438,31 @@ impl SharedState {
     /// Update the visible daemon phase.
     pub(crate) fn set_phase(&self, phase: impl Into<String>) {
         self.inner.lock().phase = phase.into();
+    }
+
+    /// Exclude a daemon restart until the external model quantizer finishes.
+    ///
+    /// # Returns
+    ///
+    /// A guard that makes restart available again when dropped.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the daemon has already accepted shutdown.
+    #[cfg(any(unix, target_os = "windows"))]
+    pub(crate) fn begin_quantization(&self) -> Result<StartupQuantization<'_>> {
+        self.process.lock().begin_quantization()?;
+        Ok(StartupQuantization(&self.process))
+    }
+
+    /// Check whether an IPC thread owns process teardown during startup.
+    ///
+    /// # Returns
+    ///
+    /// True after accepting a stop or restart request.
+    #[cfg(any(unix, target_os = "windows"))]
+    pub(crate) fn shutdown_accepted(&self) -> bool {
+        self.process.lock().shutdown_accepted()
     }
 
     /// Publish session residency without changing history or daemon phase.
@@ -749,12 +801,21 @@ fn handle_command(
     log: &Logger,
     notifier: &Notifier,
 ) -> Result<CommandOutcome> {
-    let stop_after_response = matches!(&command, IpcCommand::Stop);
     let response = match command {
         IpcCommand::Status => state.status(),
-        IpcCommand::Stop => IpcResponse::Ok {
-            message: "stopping".to_string(),
-        },
+        IpcCommand::Stop | IpcCommand::Restart => {
+            let request = match command {
+                IpcCommand::Stop => restart::ShutdownRequest::Stop,
+                _ => restart::ShutdownRequest::Restart,
+            };
+            // A concurrent restart may be waiting on the replacement's checks.
+            // Respond before the stop client's normal transport timeout.
+            return state
+                .process
+                .try_lock()
+                .context("another shutdown request is in progress; try again")?
+                .request(request);
+        }
         IpcCommand::CopyLast { index } => {
             state.with_insertion_lock(|| {
                 let text = state.resolve_transcript(index)?;
@@ -806,7 +867,7 @@ fn handle_command(
     };
     Ok(CommandOutcome {
         response,
-        stop_after_response,
+        stop_after_response: false,
     })
 }
 

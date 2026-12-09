@@ -11,7 +11,10 @@ fn hotkey_loop_failure_returns_to_daemon_owner_instead_of_exiting() {
             help_shown = true;
             "recovery help".to_string()
         });
-    assert!(failed.is_err());
+    assert_eq!(
+        format!("{:#}", failed.unwrap_err().0),
+        "test hotkey failed: grab lost"
+    );
     assert!(help_shown);
 }
 

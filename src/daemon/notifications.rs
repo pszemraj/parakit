@@ -28,6 +28,27 @@ pub(crate) struct NotificationMessage {
 }
 
 impl Notifier {
+    /// Report a replacement daemon's fatal error before the process exits.
+    /// Deliver synchronously because process exit does not wait for the notification worker.
+    pub(crate) fn replacement_failed(error: &anyhow::Error) {
+        let summary = "Parakit replacement daemon stopped";
+        let body = format!("{error:#}");
+        #[cfg(windows)]
+        let result = notify_rust::Notification::new()
+            .summary(summary)
+            .body(&body)
+            .show();
+        #[cfg(not(windows))]
+        let result = show_notification(summary, &body);
+        if let Err(err) = result {
+            use std::io::Write as _;
+            let _ = writeln!(
+                std::io::stderr(),
+                "parakit: desktop notification failed: {err}"
+            );
+        }
+    }
+
     /// Build a notifier.
     ///
     /// # Arguments

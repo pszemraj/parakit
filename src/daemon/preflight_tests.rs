@@ -97,7 +97,7 @@ fn macos_hotkey_readiness_requires_accessibility_only() {
 }
 
 #[test]
-fn doctor_ready_requires_free_daemon_lock() {
+fn doctor_ready_requires_model_device_prerequisites_and_free_daemon_lock() {
     let report = HotkeyReport {
         blocking: false,
         status: "ready".to_string(),
@@ -116,10 +116,31 @@ fn doctor_ready_requires_free_daemon_lock() {
     let insertion = Ok(());
 
     let free_lock = Ok(());
-    assert!(doctor_ready(&report, &free_lock, &mic, &insertion));
+    let model_device = Ok(());
+    assert!(doctor_ready(
+        &report,
+        &free_lock,
+        &mic,
+        &insertion,
+        &model_device
+    ));
 
     let held_lock: Result<()> = Err(anyhow::anyhow!("already running"));
-    assert!(!doctor_ready(&report, &held_lock, &mic, &insertion));
+    assert!(!doctor_ready(
+        &report,
+        &held_lock,
+        &mic,
+        &insertion,
+        &model_device
+    ));
+
+    for error in ["quantizer missing", "ggml reports no GPU or iGPU devices"] {
+        let model_device = Err(anyhow::anyhow!(error));
+        assert!(
+            !doctor_ready(&report, &free_lock, &mic, &insertion, &model_device),
+            "{error}"
+        );
+    }
 }
 
 #[test]

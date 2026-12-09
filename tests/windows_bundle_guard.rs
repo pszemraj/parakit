@@ -163,6 +163,133 @@ fn cuda_path_bin_is_added_before_nvcc_validation() {
 
 #[cfg(windows)]
 #[test]
+fn quantizer_only_checks_the_install_before_looking_for_build_tools() {
+    let root = common::fixture_root("windows-bundle-guard", "quantizer-missing-install");
+    std::fs::create_dir_all(&root).unwrap();
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let build = repo.join("scripts/windows/build.ps1");
+    let expected = repo.join(&root).join("missing");
+    let output = run_powershell(&format!(
+        "$env:Path = ''; Set-Location -LiteralPath '{}'; try {{ & '{}' --quantizer-only --install-dir '.\\missing' }} catch {{ [Console]::Error.WriteLine($_.Exception.Message); exit 1 }}",
+        quote_powershell_path(&root),
+        quote_powershell_path(&build),
+    ));
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains(&format!(
+            "No Parakit installation found at {}",
+            expected.display()
+        )),
+        "{error}"
+    );
+    assert!(error.contains("--with-quantizer"), "{error}");
+}
+
+#[cfg(all(windows, target_env = "msvc", feature = "quantizer"))]
+#[test]
+fn installed_quantizer_reads_and_writes_unicode_paths() {
+    let root = common::fixture_root("windows-bundle-guard", "quantizer-unicode");
+    std::fs::create_dir_all(&root).unwrap();
+    let input = root.join("模型-f16.gguf");
+    let output = root.join("模型-q6_k.gguf");
+
+    // An empty GGUF v3 still exercises both native file opens.
+    let mut header = [0; 24];
+    header[..8].copy_from_slice(b"GGUF\x03\0\0\0");
+    std::fs::write(&input, header).unwrap();
+
+    let result = std::process::Command::new(env!("CARGO_BIN_EXE_crispasr-quantize"))
+        .arg(&input)
+        .arg(&output)
+        .arg("q6_k")
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(std::fs::read(output).unwrap().starts_with(b"GGUF"));
+}
+
+#[cfg(windows)]
+#[test]
+fn installer_adds_only_the_quantizer_to_an_existing_app() {
+    use std::fs;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let root = common::fixture_root("windows-bundle-guard", "quantizer-only");
+    let bundle = root.join("bundle");
+    let install = root.join("install");
+    fs::create_dir_all(&bundle).unwrap();
+    fs::create_dir_all(&install).unwrap();
+    let app = install.join("parakit.exe");
+    let runtime = install.join("runtime.dll");
+    let incoming = bundle.join("crispasr-quantize.exe");
+    let helper = install.join("crispasr-quantize.exe");
+    fs::write(&app, b"installed app").unwrap();
+    fs::write(&runtime, b"installed runtime").unwrap();
+    fs::write(&incoming, b"quantizer").unwrap();
+    let original_permissions = fs::metadata(&incoming).unwrap().permissions();
+    let mut readonly_permissions = original_permissions.clone();
+    readonly_permissions.set_readonly(true);
+    fs::set_permissions(&incoming, readonly_permissions.clone()).unwrap();
+
+    let installer =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/windows/install.ps1");
+    let command = format!(
+        "Set-Location -LiteralPath '{}'; & '{}' -BundleDir '.\\bundle' -InstallDir '.\\install' -QuantizerOnly -NoUserPath",
+        quote_powershell_path(&root),
+        quote_powershell_path(&installer),
+    );
+    let output = run_powershell(&command);
+    assert!(output.status.success(), "installer failed: {output:?}");
+    assert_eq!(fs::read(&helper).unwrap(), b"quantizer");
+    assert!(!fs::metadata(&helper).unwrap().permissions().readonly());
+    assert!(fs::metadata(&incoming).unwrap().permissions().readonly());
+    assert_eq!(fs::read(&incoming).unwrap(), b"quantizer");
+    // Existing helpers copied by older installers may be read-only.
+    let mut helper_permissions = fs::metadata(&helper).unwrap().permissions();
+    helper_permissions.set_readonly(true);
+    fs::set_permissions(&helper, helper_permissions).unwrap();
+
+    // A failed copy and a failed replacement both preserve the original.
+    const FILE_SHARE_NONE: u32 = 0;
+    const FILE_SHARE_READ: u32 = 1;
+    fs::set_permissions(&incoming, original_permissions.clone()).unwrap();
+    fs::write(&incoming, b"updated quantizer").unwrap();
+    fs::set_permissions(&incoming, readonly_permissions).unwrap();
+    for (path, share_mode) in [(&incoming, FILE_SHARE_NONE), (&helper, FILE_SHARE_READ)] {
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(share_mode)
+            .open(path)
+            .unwrap();
+        let output = run_powershell(&command);
+        drop(held);
+        assert!(!output.status.success(), "{output:?}");
+        assert!(fs::metadata(&helper).unwrap().permissions().readonly());
+        assert_eq!(fs::read(&helper).unwrap(), b"quantizer");
+        assert_eq!(fs::read_dir(&install).unwrap().count(), 3);
+    }
+
+    let output = run_powershell(&command);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read(&helper).unwrap(), b"updated quantizer");
+    assert!(!fs::metadata(&helper).unwrap().permissions().readonly());
+    assert!(fs::metadata(&incoming).unwrap().permissions().readonly());
+    assert_eq!(fs::read(&incoming).unwrap(), b"updated quantizer");
+    fs::set_permissions(&incoming, original_permissions).unwrap();
+    fs::remove_file(&incoming).unwrap();
+    fs::create_dir(&incoming).unwrap();
+    let output = run_powershell(&command);
+    assert!(!output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("missing the quantizer file"));
+    assert_eq!(fs::read(&helper).unwrap(), b"updated quantizer");
+    assert_eq!(fs::read(&app).unwrap(), b"installed app");
+    assert_eq!(fs::read(&runtime).unwrap(), b"installed runtime");
+    assert_eq!(fs::read_dir(&install).unwrap().count(), 3);
+}
+
+#[cfg(windows)]
+#[test]
 fn installer_refuses_unmarked_custom_destination() {
     use std::fs;
 
@@ -230,6 +357,8 @@ fn installer_replaces_unmarked_default_bundle_and_removes_stale_backend_files() 
     .expect("installed manifest should be written");
     fs::write(install.join("ggml-cuda.dll"), b"stale")
         .expect("stale backend dll should be written");
+    let quantizer = install.join("crispasr-quantize.exe");
+    fs::write(&quantizer, b"existing add-on").unwrap();
 
     let output = installer_command(&bundle, &install)
         .env("LOCALAPPDATA", &local_app_data)
@@ -251,9 +380,29 @@ fn installer_replaces_unmarked_default_bundle_and_removes_stale_backend_files() 
     );
     assert!(install.join(".parakit-install").is_file());
     assert!(!install.join("ggml-cuda.dll").exists());
+    assert_eq!(fs::read(&quantizer).unwrap(), b"existing add-on");
     let manifest = fs::read_to_string(install.join("parakit-runtime-manifest.json"))
         .expect("installed manifest should be readable");
     assert!(manifest.contains(r#""accelerator":"vulkan""#));
+
+    fs::write(bundle.join("crispasr-quantize.exe"), b"bundled update").unwrap();
+    let output = installer_command(&bundle, &install)
+        .env("LOCALAPPDATA", &local_app_data)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read(&quantizer).unwrap(), b"bundled update");
+
+    let incoming = bundle.join("crispasr-quantize.exe");
+    fs::remove_file(&incoming).unwrap();
+    fs::create_dir(incoming).unwrap();
+    let output = installer_command(&bundle, &install)
+        .env("LOCALAPPDATA", &local_app_data)
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("quantizer must be a file"));
+    assert_eq!(fs::read(&quantizer).unwrap(), b"bundled update");
 }
 
 #[cfg(windows)]
@@ -297,6 +446,96 @@ fn installer_preserves_existing_bundle_when_staged_smoke_fails() {
         .filter(|name| name.contains(".installing-") || name.contains(".backup-"))
         .collect::<Vec<_>>();
     assert!(leftovers.is_empty(), "staging leftovers: {leftovers:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn installer_preserves_the_complete_previous_install_when_a_file_is_locked() {
+    use std::fs;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let root = common::fixture_root("windows-bundle-guard", "locked-install");
+    let bundle = root.join("bundle");
+    let install = root.join("install");
+    fs::create_dir_all(&bundle).unwrap();
+    fs::create_dir_all(&install).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_parakit"), bundle.join("parakit.exe")).unwrap();
+    fs::write(
+        bundle.join("parakit-runtime-manifest.json"),
+        r#"{"required_files":["parakit.exe"],"accelerator":"cpu"}"#,
+    )
+    .unwrap();
+    let previous = [
+        (".parakit-install", "parakit windows install"),
+        ("crispasr-quantize.exe", "installed helper"),
+        ("z-locked-runtime.dll", "runtime in use"),
+    ];
+    for (name, bytes) in previous {
+        fs::write(install.join(name), bytes).unwrap();
+    }
+    const FILE_SHARE_READ: u32 = 1;
+    let locked_file = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(install.join("z-locked-runtime.dll"))
+        .unwrap();
+    let output = installer_command(&bundle, &install).output().unwrap();
+    drop(locked_file);
+
+    assert!(!output.status.success(), "{output:?}");
+    for (name, bytes) in previous {
+        assert_eq!(fs::read_to_string(install.join(name)).unwrap(), bytes);
+    }
+    assert!(!install.join("parakit.exe").exists());
+    assert_eq!(fs::read_dir(root).unwrap().count(), 2);
+}
+
+#[cfg(windows)]
+#[test]
+fn installer_keeps_the_replacement_if_backup_cleanup_fails() {
+    use std::fs;
+
+    let root = common::fixture_root("windows-bundle-guard", "failed-backup-cleanup");
+    let bundle = root.join("bundle");
+    let install = root.join("install");
+    fs::create_dir_all(&bundle).unwrap();
+    fs::create_dir_all(&install).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_parakit"), bundle.join("parakit.exe")).unwrap();
+    fs::write(
+        bundle.join("parakit-runtime-manifest.json"),
+        r#"{"required_files":["parakit.exe"],"accelerator":"cpu"}"#,
+    )
+    .unwrap();
+    fs::write(install.join(".parakit-install"), "parakit windows install").unwrap();
+    fs::write(install.join("old-only.txt"), "previous install").unwrap();
+    let installer =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/windows/install.ps1");
+    let output = run_powershell(&format!(
+        r#"
+function Remove-Item {{
+    param([string]$LiteralPath, [switch]$Recurse, [switch]$Force)
+    if ((Split-Path -Parent $LiteralPath) -eq (Get-Location).Path -and
+        (Split-Path -Leaf $LiteralPath) -like '.install.backup-*') {{
+        Microsoft.PowerShell.Management\Remove-Item -LiteralPath (Join-Path $LiteralPath 'old-only.txt')
+        throw 'simulated backup cleanup failure'
+    }}
+    Microsoft.PowerShell.Management\Remove-Item -LiteralPath $LiteralPath -Recurse:$Recurse -Force:$Force
+}}
+Set-Location -LiteralPath '{}'
+& '{}' -BundleDir '.\bundle' -InstallDir '.\install' -NoUserPath
+"#,
+        quote_powershell_path(&root),
+        quote_powershell_path(&installer),
+    ));
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("obsolete backup"));
+    assert!(root.join("install/parakit.exe").is_file());
+    assert!(!root.join("install/old-only.txt").exists());
+    assert!(!root.read_dir().unwrap().any(|entry| entry
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .contains(".installing-")));
 }
 
 #[cfg(windows)]

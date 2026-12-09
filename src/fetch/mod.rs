@@ -128,15 +128,56 @@ pub fn ensure_preset_model_with_verbosity(
     quiet: bool,
     verbose: bool,
 ) -> Result<PathBuf> {
-    acquire(&FetchOptions {
-        force: false,
+    ensure_preset_model_with_quantization_guard(
+        preset,
+        quantization,
         quiet,
         verbose,
-        source: match quantization {
-            ModelQuantization::Q8 => FetchSource::Preset(preset),
-            ModelQuantization::Q6K => FetchSource::PresetQ6(preset),
+        || Ok(()),
+        None,
+    )
+}
+
+/// Acquire a model, holding a caller-provided guard while quantizing locally.
+///
+/// # Arguments
+///
+/// * `preset` - The named hosted model to use.
+/// * `quantization` - Hosted Q8_0 or locally generated Q6_K.
+/// * `quiet` - Suppress stdout status messages.
+/// * `verbose` - Print cache-hit diagnostics when an existing model is used.
+/// * `begin_quantization` - Produce the guard before running the quantizer.
+///   It is dropped after the quantized file is published or preparation fails.
+/// * `cancelled` - Optional stop signal that terminates an in-flight quantizer.
+///
+/// # Returns
+///
+/// The preset's cached GGUF path.
+///
+/// # Errors
+///
+/// Returns an error if the guard rejects quantization or model acquisition fails.
+pub fn ensure_preset_model_with_quantization_guard<G>(
+    preset: ModelPreset,
+    quantization: ModelQuantization,
+    quiet: bool,
+    verbose: bool,
+    begin_quantization: impl FnOnce() -> Result<G>,
+    cancelled: Option<&dyn Fn() -> bool>,
+) -> Result<PathBuf> {
+    acquire(
+        &FetchOptions {
+            force: false,
+            quiet,
+            verbose,
+            source: match quantization {
+                ModelQuantization::Q8 => FetchSource::Preset(preset),
+                ModelQuantization::Q6K => FetchSource::PresetQ6(preset),
+            },
         },
-    })
+        begin_quantization,
+        cancelled,
+    )
 }
 
 /// Run a model acquisition pipeline.
@@ -154,12 +195,16 @@ pub fn ensure_preset_model_with_verbosity(
 /// Returns an error if the model cannot be looked up, downloaded, verified,
 /// converted, quantized, or written into the platform cache directory.
 pub fn run(options: FetchOptions) -> Result<PathBuf> {
-    let path = acquire(&options)?;
+    let path = acquire(&options, || Ok(()), None)?;
     options.ready(&path);
     Ok(path)
 }
 
-fn acquire(options: &FetchOptions) -> Result<PathBuf> {
+fn acquire<G>(
+    options: &FetchOptions,
+    begin_quantization: impl FnOnce() -> Result<G>,
+    cancelled: Option<&dyn Fn() -> bool>,
+) -> Result<PathBuf> {
     let endpoint = net::resolve_endpoint();
     let token = net::resolve_token();
     match &options.source {
@@ -183,6 +228,8 @@ fn acquire(options: &FetchOptions) -> Result<PathBuf> {
             token.as_deref(),
             *preset,
             &models_dir()?,
+            begin_quantization,
+            cancelled,
         ),
         FetchSource::PresetSource {
             preset,
@@ -270,45 +317,83 @@ fn run_preset(
     Ok(dest)
 }
 
-fn run_preset_q6(
-    options: &FetchOptions,
-    endpoint: &str,
-    token: Option<&str>,
-    preset: ModelPreset,
-    models_dir: &Path,
-) -> Result<PathBuf> {
-    let f16_filename = match preset {
+fn preset_f16_filename(preset: ModelPreset) -> &'static str {
+    match preset {
         ModelPreset::ParakeetV2 => "parakeet-tdt-0.6b-v2.gguf",
         ModelPreset::ParakeetV3 => F16_FILENAME,
         ModelPreset::Qwen3Asr06b => "qwen3-asr-0.6b.gguf",
         ModelPreset::Qwen3Asr17b => "qwen3-asr-1.7b-f16.gguf",
         ModelPreset::ParakeetUltra => "parakeet-ultra-f16.gguf",
         ModelPreset::ParakeetRedux => "parakeet-redux-f16.gguf",
-    };
+    }
+}
+
+fn preset_q6_cache_path(models_dir: &Path, preset: ModelPreset) -> PathBuf {
     let (owner, repo) = preset.repo().split_once('/').expect("preset owner/repo");
-    let dir = hub::hub_cache_dir(models_dir, owner, repo, preset.revision(), f16_filename);
-    std::fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
-    let q6 = dir.join(
+    hub::hub_cache_dir(
+        models_dir,
+        owner,
+        repo,
+        preset.revision(),
+        preset_f16_filename(preset),
+    )
+    .join(
         preset
             .filename()
             .to_ascii_lowercase()
             .replace("-q8_0.gguf", "-q6_k.gguf"),
-    );
+    )
+}
+
+/// Check offline whether a Q6_K preset needs a quantizer installed.
+///
+/// # Arguments
+/// * `models_dir` - Root model cache directory.
+/// * `preset` - Preset selected for local Q6_K preparation.
+///
+/// # Returns
+/// Success when the GGUF is already cached or a helper candidate exists.
+///
+/// # Errors
+/// Returns installation instructions if the preset is uncached and a helper
+/// cannot be found beside Parakit or on PATH.
+pub fn ensure_q6_quantizer(models_dir: &Path, preset: ModelPreset) -> Result<()> {
+    if !preset_q6_cache_path(models_dir, preset).is_file() {
+        find_quantizers()?;
+    }
+    Ok(())
+}
+
+fn run_preset_q6<G>(
+    options: &FetchOptions,
+    endpoint: &str,
+    token: Option<&str>,
+    preset: ModelPreset,
+    models_dir: &Path,
+    begin_quantization: impl FnOnce() -> Result<G>,
+    cancelled: Option<&dyn Fn() -> bool>,
+) -> Result<PathBuf> {
+    let q6 = preset_q6_cache_path(models_dir, preset);
+    let dir = q6.parent().expect("preset cache parent");
+    std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
     let _lock = acquire_artifact_lock(&q6)?;
+    let f16_filename = preset_f16_filename(preset);
+    let f16 = dir.join(f16_filename);
+    // A custom Hub fetch may own the published F16 path; keep preparation private.
+    let temporary_f16 = artifact_sidecar_path(&f16, ".q6-source");
     if !options.force && q6.is_file() {
+        clean_model_intermediate(&temporary_f16);
         return Ok(q6);
     }
+    let quantizers = find_quantizers()?;
     let _ = writeln!(
         std::io::stderr(),
         "parakit: preparing {preset} Q6_K; a larger temporary download may be needed"
     );
-    let quantizer = quantize_bin_path()?;
-    let f16 = dir.join(f16_filename);
-    // A custom Hub fetch may own the published F16 path; keep preparation private.
-    let temporary_f16 = artifact_sidecar_path(&f16, ".q6-source");
     let source = if !options.force && use_cached_download(options, &f16, None)? {
         &f16
     } else {
+        let (owner, repo) = preset.repo().split_once('/').expect("preset owner/repo");
         let url = hub::resolve_url(endpoint, owner, repo, preset.revision(), f16_filename);
         let client = net::build_client()?;
         options.downloading(&url);
@@ -322,11 +407,19 @@ fn run_preset_q6(
         )?;
         &temporary_f16
     };
-    quantize_gguf(source, &q6, &quantizer, "q6_k", options)?;
-    if source == &temporary_f16 {
-        remove_if_exists(&temporary_f16)?;
-    }
+    let _quantization = begin_quantization()?;
+    quantize_gguf(source, &q6, &quantizers, "q6_k", options, cancelled)?;
+    clean_model_intermediate(&temporary_f16);
     Ok(q6)
+}
+
+fn clean_model_intermediate(path: &Path) {
+    if let Err(error) = remove_if_exists(path) {
+        let _ = writeln!(
+            std::io::stderr(),
+            "parakit: warning: model is ready, but temporary input cleanup failed: {error:#}"
+        );
+    }
 }
 
 fn run_official_nemo(
@@ -357,11 +450,11 @@ fn run_official_nemo_with_paths(
             "parakit: using cached model: {}",
             paths.q8.display()
         ));
-        cleanup_intermediates(&paths, keep_nemo, keep_f16)?;
+        cleanup_intermediates(&paths, keep_nemo, keep_f16);
         return Ok(paths.q8);
     }
 
-    let quantize_bin = quantize_bin_path()?;
+    let quantizers = find_quantizers()?;
     let nemo_url = net::rewrite_pinned_url(OFFICIAL_NEMO_URL, endpoint);
     let conversion_tools = if options.force || !paths.f16.is_file() {
         Some((converter_script_path()?, python_with_converter_deps()?))
@@ -390,9 +483,9 @@ fn run_official_nemo_with_paths(
             paths.f16.display()
         ));
     }
-    ensure_q8(&paths.f16, &paths.q8, &quantize_bin, options)?;
+    ensure_q8(&paths.f16, &paths.q8, &quantizers, options)?;
 
-    cleanup_intermediates(&paths, keep_nemo, keep_f16)?;
+    cleanup_intermediates(&paths, keep_nemo, keep_f16);
     Ok(paths.q8)
 }
 
@@ -624,43 +717,50 @@ fn convert_f16(
         .arg(checkpoint)
         .arg("--output")
         .arg(&staging);
-    if let Err(error) = options.run_command(&mut command, "converting checkpoint") {
-        let _ = remove_if_exists(&staging);
-        return Err(error);
-    }
-    move_into_place(&staging, f16)
+    let result = options.run_command(&mut command, "converting checkpoint");
+    publish_generated_model(&staging, f16, result)
 }
 
-fn ensure_q8(f16: &Path, q8: &Path, quantize_bin: &Path, options: &FetchOptions) -> Result<()> {
-    quantize_gguf(f16, q8, quantize_bin, "q8_0", options)
+fn ensure_q8(f16: &Path, q8: &Path, quantizers: &[PathBuf], options: &FetchOptions) -> Result<()> {
+    quantize_gguf(f16, q8, quantizers, "q8_0", options, None)
 }
 
 fn quantize_gguf(
     f16: &Path,
     dest: &Path,
-    quantize_bin: &Path,
+    quantizers: &[PathBuf],
     quant: &str,
     options: &FetchOptions,
+    cancelled: Option<&dyn Fn() -> bool>,
 ) -> Result<()> {
     let staging = dest.with_extension("gguf.quantizing");
     remove_if_exists(&staging)?;
     // Separately installed conversion tools inherit their own loader environment.
-    let mut command = Command::new(quantize_bin);
-    command
-        .arg(f16)
-        .arg(&staging)
-        .arg(quant)
-        .env("CRISPASR_QWEN3ASR_QUANT_AUDIO", "0");
-    if let Err(err) = options.run_command(
-        &mut command,
+    let mut commands = quantizers.iter().map(|executable| {
+        let mut command = Command::new(executable);
+        command
+            .arg(f16)
+            .arg(&staging)
+            .arg(quant)
+            .env("CRISPASR_QWEN3ASR_QUANT_AUDIO", "0");
+        command
+    });
+    let mut primary = commands.next().expect("at least one quantizer candidate");
+    let result = options.run_command_with_fallback(
+        &mut primary,
+        commands,
         &format!("preparing {} model", quant.to_ascii_uppercase()),
-    ) {
-        let _ = remove_if_exists(&staging);
-        return Err(err);
-    }
+        cancelled,
+    );
+    publish_generated_model(&staging, dest, result)
+}
 
-    move_into_place(&staging, dest)?;
-    Ok(())
+fn publish_generated_model(staging: &Path, dest: &Path, result: Result<()>) -> Result<()> {
+    let result = result.and_then(|()| move_into_place(staging, dest));
+    if result.is_err() {
+        let _ = remove_if_exists(staging);
+    }
+    result
 }
 
 fn python_with_converter_deps() -> Result<PathBuf> {
@@ -698,8 +798,55 @@ fn find_python() -> Result<PathBuf> {
     );
 }
 
-fn quantize_bin_path() -> Result<PathBuf> {
-    tool_path(&exe_name("crispasr-quantize"))
+fn find_quantizers() -> Result<Vec<PathBuf>> {
+    let name = exe_name("crispasr-quantize");
+    let exe = env::current_exe().ok();
+    let paths = env::var_os("PATH");
+    let candidates = quantizer_candidates(&name, exe.as_deref(), paths.as_deref());
+    if candidates.is_empty() {
+        let install = if cfg!(windows) {
+            "Run this from a Parakit checkout. For a custom app directory, add --install-dir DIR.\n  .\\scripts\\windows\\build.bat --quantizer-only"
+        } else {
+            "Add the quantizer to your Cargo install with this command.\n  cargo install --locked --git https://github.com/pszemraj/parakit.git parakit --no-default-features --features quantizer --bin crispasr-quantize"
+        };
+        bail!("{name} was not found as an executable beside Parakit or on PATH. {install}");
+    }
+    Ok(candidates)
+}
+
+fn quantizer_candidates(name: &str, exe: Option<&Path>, paths: Option<&OsStr>) -> Vec<PathBuf> {
+    let beside_parakit = exe.map(|exe| exe.with_file_name(name));
+    let from_path = paths
+        .into_iter()
+        .flat_map(env::split_paths)
+        .map(|dir| dir.join(name));
+    let mut candidates = Vec::new();
+    for path in beside_parakit.into_iter().chain(from_path) {
+        if !candidates.contains(&path) && quantizer_is_executable(&path) {
+            candidates.push(path);
+        }
+    }
+    candidates
+}
+
+fn quantizer_is_executable(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+
+        let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+            return false;
+        };
+        // SAFETY: path is a live NUL-terminated string and the remaining arguments are constants.
+        let access =
+            unsafe { libc::faccessat(libc::AT_FDCWD, path.as_ptr(), libc::X_OK, libc::AT_EACCESS) };
+        access == 0
+    }
+    #[cfg(not(unix))]
+    true
 }
 
 fn converter_script_path() -> Result<PathBuf> {
@@ -707,7 +854,7 @@ fn converter_script_path() -> Result<PathBuf> {
 }
 
 fn tool_path(name: &str) -> Result<PathBuf> {
-    find_on_path(name.to_string()).with_context(|| format!(
+    find_on_path(name).with_context(|| format!(
         "{name} was not found on PATH. Install the optional conversion tools described in docs/dev/README.md#source-rebuild. Hosted Q8_0 downloads do not need them."
     ))
 }
@@ -724,13 +871,7 @@ fn run_command(command: &mut Command, label: &str) -> Result<()> {
 }
 
 /// Move a completed download into place.
-///
-/// POSIX `rename` overwrites an existing destination atomically; Windows
-/// `rename` cannot, so the destination is removed first there.
 fn move_into_place(src: &Path, dst: &Path) -> Result<()> {
-    #[cfg(not(unix))]
-    remove_if_exists(dst)?;
-
     std::fs::rename(src, dst).with_context(|| {
         format!(
             "move completed model from {} to {}",
@@ -740,14 +881,13 @@ fn move_into_place(src: &Path, dst: &Path) -> Result<()> {
     })
 }
 
-fn cleanup_intermediates(paths: &FetchPaths, keep_nemo: bool, keep_f16: bool) -> Result<()> {
+fn cleanup_intermediates(paths: &FetchPaths, keep_nemo: bool, keep_f16: bool) {
     if !keep_nemo {
-        remove_if_exists(&paths.nemo)?;
+        clean_model_intermediate(&paths.nemo);
     }
     if !keep_f16 {
-        remove_if_exists(&paths.f16)?;
+        clean_model_intermediate(&paths.f16);
     }
-    Ok(())
 }
 
 fn remove_if_exists(path: &Path) -> Result<()> {
@@ -772,10 +912,10 @@ where
         .unwrap_or(false)
 }
 
-fn find_on_path(name: String) -> Option<PathBuf> {
+fn find_on_path(name: &str) -> Option<PathBuf> {
     let paths = env::var_os("PATH")?;
     env::split_paths(&paths)
-        .map(|dir| dir.join(&name))
+        .map(|dir| dir.join(name))
         .find(|path| path.is_file())
 }
 

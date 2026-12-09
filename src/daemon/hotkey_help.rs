@@ -84,7 +84,7 @@ pub(crate) fn registered_linux_failure_help() -> String {
     linux_failure_help(
         "Linux default hotkey capture registers Ctrl+Space with the X11 session.",
         &[
-            "parakit --verbose doctor",
+            "parakit doctor --verbose",
             "confirm no desktop shortcut or input method already owns Ctrl+Space",
         ],
         REGISTERED_LINUX_FIX,
@@ -128,7 +128,7 @@ pub(crate) fn evdev_linux_failure_help() -> String {
 pub(crate) const MACOS_EVENT_TAP_FIX: &str = "fix:
   - Check Accessibility for the app that launches parakit in System Settings > Privacy & Security > Accessibility.
   - If already enabled, fully quit and reopen that app, especially after a terminal update; an enabled switch can coexist with a denied running process.
-  - Restart parakit after granting Accessibility so macOS recreates the event tap.
+  - After granting Accessibility, retry startup. If the daemon is running, use parakit restart to recreate the event tap.
   - For Qwen context, disable any input-source shortcut using Left Control+Left Option+Space.
   - Re-run: parakit doctor";
 
@@ -159,7 +159,7 @@ pub(crate) fn macos_failure_help() -> String {
 const WINDOWS_HOTKEY_FIX: &str = "fix:
   - Close any application that already owns Ctrl+Space.
   - Qwen context also uses Ctrl+Alt+Space (press Left Alt; Ctrl+Right Alt+Space is consumed without recording); if that optional chord is busy, Ctrl+Space remains available.
-  - On AltGr layouts, that registration also consumes AltGr+Space. To preserve it, set qwen.context_on_default_hotkey=true (context on Ctrl+Space) or qwen.context_dictations=0, then restart.
+  - On AltGr layouts, that registration also consumes AltGr+Space. To preserve it, set qwen.context_on_default_hotkey=true (context on Ctrl+Space) or qwen.context_dictations=0. If the daemon is running, use parakit restart to apply the setting.
   - Re-run: parakit doctor
   - Elevated target apps may still reject paste input from a normal user process.";
 

@@ -7,12 +7,12 @@ use std::process::Command;
 #[allow(dead_code)]
 mod common;
 
-fn parakit() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_parakit"))
+fn isolated_parakit(root: &Path) -> Command {
+    isolated_parakit_from(root, Path::new(env!("CARGO_BIN_EXE_parakit")))
 }
 
-fn isolated_parakit(root: &Path) -> Command {
-    let mut command = parakit();
+fn isolated_parakit_from(root: &Path, exe: &Path) -> Command {
+    let mut command = Command::new(exe);
     command
         .env("XDG_RUNTIME_DIR", root.join("runtime"))
         .env("XDG_CACHE_HOME", root.join("cache"));
@@ -155,7 +155,7 @@ fn status_distinguishes_cli_daemon_and_unreported_versions() {
             } else {
                 assert!(text.contains("daemon version: unreported"), "{text}");
                 assert!(
-                    text.contains("restart the daemon after upgrading"),
+                    text.contains("For upgrades, run `parakit stop` before installing"),
                     "{text}"
                 );
             }
@@ -164,6 +164,11 @@ fn status_distinguishes_cli_daemon_and_unreported_versions() {
                 differs,
                 "{text}"
             );
+            assert_eq!(text.contains("use `parakit restart`"), differs, "{text}");
+            if differs {
+                assert!(text.contains("If Cargo replaced the binary at its original path"));
+                assert!(text.contains("For Windows bundles, run `parakit stop` before installing"));
+            }
         }
     }
 }
@@ -838,4 +843,167 @@ fn closed_stdout_ends_output_commands_quietly() {
         );
         assert!(stderr.is_empty(), "{args:?} wrote to stderr: {stderr}");
     }
+}
+
+#[test]
+fn replacement_reports_startup_errors_through_preflight() {
+    use std::io::Read;
+
+    let root =
+        common::fixture_root_with_files("cli-contracts", "restart-preflight", &["config.toml"])
+            .canonicalize()
+            .unwrap();
+    // Metadata alone is enough to identify a local Parakeet model.
+    let mut gguf = b"GGUF".to_vec();
+    gguf.extend(3u32.to_le_bytes()); // Version
+    gguf.extend(0u64.to_le_bytes()); // Tensors
+    gguf.extend(1u64.to_le_bytes()); // Metadata entries
+    gguf.extend(20u64.to_le_bytes());
+    gguf.extend(b"general.architecture");
+    gguf.extend(8u32.to_le_bytes()); // String type
+    gguf.extend(12u64.to_le_bytes());
+    gguf.extend(b"parakeet-tdt");
+    gguf.resize(gguf.len().next_multiple_of(32), 0);
+    std::fs::write(root.join("parakeet.gguf"), gguf).unwrap();
+
+    const Q6_CONFIG: &str = "[daemon]\nmodel_preset = 'parakeet-ultra'\nquantize = 'q6_k'\n";
+    let missing_quantizer = format!(
+        "crispasr-quantize{} was not found as an executable beside Parakit or on PATH",
+        std::env::consts::EXE_SUFFIX,
+    );
+    const GPU_CONFIG: &str = "[daemon]\ndevice = 'gpu'\n";
+    #[cfg(feature = "bundled")]
+    const NO_GPU: &str = "ggml reports no GPU or iGPU devices";
+    let cases: &[(&str, &[&str], &str, &str)] = &[
+        (Q6_CONFIG, &[], "x11", &missing_quantizer),
+        ("[daemon", &[], "x11", "failed to parse config file"),
+        (
+            "[daemon]\n",
+            &["--model", "missing relative model.gguf"],
+            "x11",
+            "model path is not a file",
+        ),
+        (
+            "[daemon]\nmodel = 'parakeet.gguf'\n",
+            &["--qwen-language", "en"],
+            "x11",
+            "Qwen controls require a Qwen3-ASR model (detected parakeet)",
+        ),
+        (
+            "[daemon]\n",
+            &["--disable-rule", "removed-user-rule"],
+            "x11",
+            "no rule named 'removed-user-rule'",
+        ),
+        #[cfg(target_os = "linux")]
+        (
+            "[daemon]\npaste_mode = 'direct'\ninsertion_backend = 'ibus'\n",
+            &[],
+            "x11",
+            "direct paste mode conflicts with the IBus insertion backend",
+        ),
+        #[cfg(target_os = "linux")]
+        (
+            "[daemon]\ninsertion_backend = 'ibus'\n",
+            &["--hotkey-backend", "x11-global-hotkey"],
+            "x11",
+            "IBus insertion requires the IBus hotkey backend",
+        ),
+        #[cfg(target_os = "linux")]
+        (
+            "[hotkey]\nbackend = 'x11-global-hotkey'\n",
+            &[],
+            "wayland",
+            "X11 desktop automation is unsupported on Wayland sessions",
+        ),
+        #[cfg(target_os = "linux")]
+        (
+            "[hotkey]\nbackend = 'evdev-proxy-experimental'\n",
+            &[],
+            "wayland",
+            "X11 desktop automation is unsupported on Wayland sessions",
+        ),
+        #[cfg(all(target_os = "linux", feature = "ibus"))]
+        (
+            "[daemon]\npaste_mode = 'direct'\n",
+            &["--hotkey-backend", "ibus"],
+            "wayland",
+            "X11 desktop automation is unsupported on Wayland sessions",
+        ),
+        #[cfg(all(target_os = "linux", feature = "ibus"))]
+        (
+            "[hotkey]\nbackend = 'x11-global-hotkey'\n",
+            &["--hotkey-backend", "ibus", "--model", "missing.gguf"],
+            "wayland",
+            "model path is not a file",
+        ),
+        #[cfg(all(target_os = "linux", feature = "ibus"))]
+        (
+            "[hotkey]\nbackend = 'ibus'\n",
+            &[],
+            "wayland",
+            "IBus private bus unavailable",
+        ),
+        #[cfg(all(target_os = "linux", not(feature = "ibus")))]
+        (
+            "[hotkey]\nbackend = 'ibus'\n",
+            &[],
+            "x11",
+            "this build has no IBus support",
+        ),
+        #[cfg(feature = "bundled")]
+        (GPU_CONFIG, &[], "x11", NO_GPU),
+    ];
+    let (exe, path) =
+        common::copy_without_quantizer(&root, Path::new(env!("CARGO_BIN_EXE_parakit")));
+    let command = |session| {
+        let mut command = isolated_parakit_from(&root, &exe);
+        command
+            .current_dir(&root)
+            .env("PATH", &path)
+            .env("PARAKIT_CONFIG_PATH", "config.toml")
+            .env("PARAKIT_MODELS_DIR", "models")
+            .env("XDG_SESSION_TYPE", session)
+            .env("DISPLAY", ":99")
+            .env(
+                "IBUS_ADDRESS",
+                format!("unix:path={}", root.join("ibus").display()),
+            );
+        command
+    };
+    for &(config, args, session, expected) in cases {
+        #[cfg(feature = "bundled")]
+        if config == GPU_CONFIG && parakit::gpu::has_gpu_device() {
+            continue;
+        }
+        std::fs::write(root.join("config.toml"), config).unwrap();
+        let (mut reader, writer) = std::io::pipe().unwrap();
+        let output = command(session)
+            .env("PARAKIT_RESTART_WAIT_FOR_LOCK", "preflight")
+            .arg("start")
+            .args(args)
+            .stdin(writer)
+            .output()
+            .unwrap();
+        let mut reply = String::new();
+        reader.read_to_string(&mut reply).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let reply: serde_json::Value = serde_json::from_str(&reply).unwrap();
+        let failure = reply["Failed"].as_str().unwrap();
+        assert!(failure.contains(expected), "{failure}");
+        if [Q6_CONFIG, GPU_CONFIG].contains(&config) {
+            let doctor = command(session).arg("doctor").output().unwrap();
+            assert_eq!(doctor.status.code(), Some(1), "{doctor:?}");
+            let stdout = String::from_utf8_lossy(&doctor.stdout);
+            let failed = stdout
+                .lines()
+                .find(|line| line.starts_with("  model/device FAIL"));
+            assert!(failed.unwrap_or_default().contains(expected), "{stdout}");
+        }
+    }
+    assert!(!root.join("models").exists());
+    #[cfg(unix)]
+    assert!(!isolated_runtime_dir(&root).exists());
+    std::fs::remove_dir_all(root.join("bin")).unwrap();
 }

@@ -26,12 +26,13 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "linux")]
+use crate::cli::DesktopOptions;
 use crate::cli::{Cli, Commands, DoctorCli, FetchCli, RulesArgs, RulesCli, RulesCommand, StartCli};
 use crate::config::{self, ConfigFile};
 use crate::daemon;
 use crate::daemon::audio::AudioCapture;
-use crate::daemon::engine_runtime::{validate_device_request, EngineRecipe};
-#[cfg(not(target_os = "linux"))]
+use crate::daemon::engine_runtime::{check_device_request, validate_device_request, EngineRecipe};
 use crate::daemon::hotkey::HotkeyBackend;
 use crate::daemon::logging::{BannerInfo, LogLevel, Logger};
 use crate::daemon::notifications::Notifier;
@@ -39,6 +40,7 @@ use crate::daemon::sounds::Sounds;
 use crate::daemon::worker::{
     spawn_worker, WorkerCtx, WorkerEvent, WorkerSettings, WORKER_QUEUE_CAPACITY,
 };
+use crate::LaunchMode;
 
 const GGML_LOG_LEVEL_NONE: i32 = 0;
 const GGML_LOG_LEVEL_WARN: i32 = 3;
@@ -61,11 +63,19 @@ extern "C" {
 /// # Errors
 ///
 /// Returns an error when CLI command execution, model loading, audio setup, or daemon startup fails.
-pub(crate) fn run() -> Result<()> {
+pub(crate) fn run(launch: LaunchMode) -> Result<()> {
     #[cfg(target_os = "linux")]
     daemon::audio::alsa::install_error_silencer();
 
-    let cli = Cli::parse();
+    let (cli, checked_config) = if launch == LaunchMode::RestartWithPreflight {
+        let checked = check_restart();
+        daemon::ipc::report_preflight(checked.as_ref().err())?;
+        let (cli, config) = checked?;
+        (cli, Some(config))
+    } else {
+        (Cli::parse(), None)
+    };
+    let restarting = launch != LaunchMode::Initial;
     // Unconditional, CLI-only pass: keeps native ggml log filtering behavior
     // unchanged for the commands below that must not depend on config
     // parsing (see the load-order comment above the post-dispatch
@@ -74,12 +84,17 @@ pub(crate) fn run() -> Result<()> {
     // `daemon.verbose = true` also takes effect.
     configure_native_logging(cli.verbose);
 
-    // `fetch`, `cache`, `config`, `status`, `stop`, `copy-last`, `history`,
-    // and `test-paste` must keep working even when the user's config file is
-    // broken (missing, bad TOML, invalid user rule), so none of these
-    // branches touch `config::load()`. `doctor` and `rules` are the
-    // dispatch-block exceptions: they load config themselves below because
-    // they report/apply the same effective values the daemon would use.
+    let launch_daemon = |start: &StartCli| {
+        let result = run_daemon(&cli, start, restarting, checked_config);
+        if restarting {
+            result.inspect_err(Notifier::replacement_failed)
+        } else {
+            result
+        }
+    };
+    // Dispatch helper commands without loading config first. This lets users
+    // control the daemon or repair a broken config file. Doctor and rules
+    // load config themselves for the same effective values as the daemon.
     match &cli.command {
         #[cfg(target_os = "linux")]
         Some(Commands::Ibus(ibus_cli)) => crate::ibus_command::run(ibus_cli, cli.quiet),
@@ -102,6 +117,9 @@ pub(crate) fn run() -> Result<()> {
         }
         Some(Commands::Stop) => {
             daemon::ipc::run_client(daemon::ipc::IpcCommand::Stop, cli.quiet, cli.verbose)
+        }
+        Some(Commands::Restart) => {
+            daemon::ipc::run_client(daemon::ipc::IpcCommand::Restart, cli.quiet, cli.verbose)
         }
         Some(Commands::CopyLast(history_ref)) => {
             let index = wire_history_index(history_ref.index)?;
@@ -127,15 +145,56 @@ pub(crate) fn run() -> Result<()> {
             cli.quiet,
             cli.verbose,
         ),
-        Some(Commands::Start(start)) => run_daemon(&cli, start),
-        None => run_daemon(&cli, &StartCli::default()),
+        Some(Commands::Start(start)) => launch_daemon(start),
+        None => launch_daemon(&StartCli::default()),
     }
+}
+
+fn check_restart() -> Result<(Cli, ConfigFile)> {
+    let cli = Cli::try_parse().context("parse replacement daemon arguments")?;
+    let default_start = StartCli::default();
+    let start = match &cli.command {
+        Some(Commands::Start(start)) if start.simulate_ptt_audio.is_empty() => start,
+        None => &default_start,
+        _ => anyhow::bail!("replacement launch arguments must start a daemon"),
+    };
+    let config = config::load()?;
+    if !start.cleaning_overrides.disable_rule.is_empty() {
+        let user_rules = config.effective_user_rules()?;
+        for name in &start.cleaning_overrides.disable_rule {
+            rules::assert_rule_name_exists(name, &user_rules)?;
+        }
+    }
+    #[cfg(target_os = "linux")]
+    let hotkey_backend = start.desktop.effective_hotkey_backend(&config);
+    #[cfg(target_os = "linux")]
+    {
+        let focus_source = checked_focus_source(&start.desktop, &config, hotkey_backend)?;
+        if !cfg!(feature = "ibus")
+            && focus_source.hotkey_route == daemon::hotkey::LinuxHotkeyRoute::Ibus
+        {
+            anyhow::bail!("this build has no IBus support; rebuild with the ibus feature");
+        }
+        if !focus_source.uses_native() {
+            daemon::session::ensure_x11_session_supported()?;
+        }
+    }
+    ensure_model_prerequisites(start, &config)?;
+    #[cfg(target_os = "linux")]
+    if matches!(
+        hotkey_backend.linux_route(),
+        daemon::hotkey::LinuxHotkeyRoute::Ibus | daemon::hotkey::LinuxHotkeyRoute::EvdevProxy
+    ) {
+        // These probes do not claim input while the original daemon is running.
+        daemon::preflight::ensure_hotkey_ready(hotkey_backend)?;
+    }
+    Ok((cli, config))
 }
 
 /// Run the `doctor` preflight checks.
 ///
 /// Loads config itself (unlike most other subcommands) because it reports
-/// the same effective hotkey/paste-mode values the daemon would use.
+/// the same model and desktop settings the daemon would use.
 ///
 /// # Errors
 ///
@@ -143,20 +202,14 @@ pub(crate) fn run() -> Result<()> {
 fn run_doctor(cli: &Cli, doctor_cli: &DoctorCli) -> Result<()> {
     let config = config::load()?;
     configure_native_logging(cli.effective_verbose(&config));
+    let model = ensure_model_prerequisites(&StartCli::default(), &config);
     let paste_mode = doctor_cli.desktop.effective_paste_mode(&config);
     #[cfg(target_os = "linux")]
     let hotkey_backend = doctor_cli.desktop.effective_hotkey_backend(&config);
     #[cfg(not(target_os = "linux"))]
     let hotkey_backend = HotkeyBackend::Auto;
     #[cfg(target_os = "linux")]
-    let focus_source = daemon::inject::FocusSource {
-        backend: doctor_cli.desktop.effective_insertion_backend(&config),
-        mode: paste_mode,
-        hotkey_route: hotkey_backend.linux_route(),
-        client: None,
-    };
-    #[cfg(target_os = "linux")]
-    focus_source.validate_options()?;
+    let focus_source = checked_focus_source(&doctor_cli.desktop, &config, hotkey_backend)?;
     #[cfg(not(target_os = "linux"))]
     let focus_source = daemon::inject::FocusSource::default();
     let ok = daemon::preflight::print_doctor(
@@ -166,11 +219,42 @@ fn run_doctor(cli: &Cli, doctor_cli: &DoctorCli) -> Result<()> {
         doctor_cli.deep,
         hotkey_backend,
         &focus_source,
+        &model,
     );
     if ok {
         return Ok(());
     }
     std::process::exit(1);
+}
+
+fn ensure_model_prerequisites(start: &StartCli, config: &ConfigFile) -> Result<()> {
+    match start.checked_model_selection(config)? {
+        ModelSelection::Local(path) if start.has_qwen_controls() => ensure_qwen_model(&path)?,
+        ModelSelection::Local(path) => model::validate_model_file(&path)?,
+        ModelSelection::Preset(preset) => {
+            let models_dir = model::models_dir()?;
+            if start.effective_quantization(config) == ModelQuantization::Q6K {
+                fetch::ensure_q6_quantizer(&models_dir, preset)?;
+            }
+        }
+    };
+    check_device_request(start.effective_device(config))
+}
+
+#[cfg(target_os = "linux")]
+fn checked_focus_source(
+    desktop: &DesktopOptions,
+    config: &ConfigFile,
+    hotkey_backend: HotkeyBackend,
+) -> Result<daemon::inject::FocusSource> {
+    let source = daemon::inject::FocusSource {
+        backend: desktop.effective_insertion_backend(config),
+        mode: desktop.effective_paste_mode(config),
+        hotkey_route: hotkey_backend.linux_route(),
+        client: None,
+    };
+    source.validate_options()?;
+    Ok(source)
 }
 
 /// Run `rules list` or `rules test`, defaulting to `list` when no rules
@@ -267,14 +351,23 @@ fn resolve_fetch_source(cli: &FetchCli) -> Result<FetchSource> {
 ///
 /// Returns an error when config loading, model loading, audio setup, or
 /// daemon startup fails.
-fn run_daemon(cli: &Cli, start: &StartCli) -> Result<()> {
+fn run_daemon(
+    cli: &Cli,
+    start: &StartCli,
+    restarting: bool,
+    checked_config: Option<ConfigFile>,
+) -> Result<()> {
     // The hidden audio simulation is a one-shot worker validation, not a
     // daemon instance, so it intentionally does not participate in the
     // singleton lock.
     let _daemon_lock = if start.simulate_ptt_audio.is_empty() {
-        match daemon::preflight::acquire_singleton_lock() {
+        match daemon::preflight::acquire_singleton_lock(restarting) {
             Ok(lock) => Some(lock),
             Err(err) if err.is::<daemon::preflight::DaemonAlreadyRunning>() => {
+                if restarting {
+                    return Err(err)
+                        .context("replacement daemon could not acquire the startup lock");
+                }
                 ensure_existing_daemon_responsive(daemon::ipc::daemon_responsive()?)?;
                 if start.has_runtime_overrides() {
                     eprintln!("parakit: already running; new startup options were not applied. Run `parakit stop`, then start again with the requested options");
@@ -291,7 +384,10 @@ fn run_daemon(cli: &Cli, start: &StartCli) -> Result<()> {
 
     // Beyond this point: `--simulate-ptt-audio` and full daemon bootstrap.
     // All of these merge CLI flags with the config file, loaded once here.
-    let config = config::load()?;
+    let config = match checked_config {
+        Some(config) => config,
+        None => config::load()?,
+    };
     let verbose = cli.effective_verbose(&config);
     configure_native_logging(verbose);
     let log = Arc::new(Logger::new(log_level(cli, &config)));
@@ -324,15 +420,9 @@ fn run_daemon(cli: &Cli, start: &StartCli) -> Result<()> {
     }
 
     #[cfg(target_os = "linux")]
-    let mut focus_source = daemon::inject::FocusSource {
-        backend: start.desktop.effective_insertion_backend(&config),
-        mode: paste_mode,
-        hotkey_route: hotkey_backend.linux_route(),
-        client: None,
-    };
+    let mut focus_source = checked_focus_source(&start.desktop, &config, hotkey_backend)?;
     #[cfg(target_os = "linux")]
     {
-        focus_source.validate_options()?;
         if cfg!(feature = "ibus")
             && focus_source.hotkey_route == daemon::hotkey::LinuxHotkeyRoute::Ibus
         {
@@ -386,12 +476,22 @@ fn run_daemon(cli: &Cli, start: &StartCli) -> Result<()> {
 
     // Keep control available during model download and loading, including stop.
     ipc_state.set_phase("preparing model");
+    let opened = open_cli_engine(start, &config, verbose, cli.quiet, &log, Some(&ipc_state));
+    if ipc_state.shutdown_accepted() {
+        // An IPC thread owns teardown. Release the engine before its lifetime
+        // guard, then let IPC send its reply and end the process.
+        drop(opened);
+        drop(worker_lifetime);
+        loop {
+            std::thread::park();
+        }
+    }
     let OpenedEngine {
         model_path,
         engine,
         device_summary,
         recipe,
-    } = open_cli_engine(start, &config, verbose, cli.quiet, &log)?;
+    } = opened?;
     let model_dtype = model_dtype_label(&model_path);
     let context_shortcut_enabled = engine.qwen_options().is_some()
         && config
@@ -506,6 +606,9 @@ fn run_daemon(cli: &Cli, start: &StartCli) -> Result<()> {
         Ok(coordinator) => coordinator,
         Err(err) => {
             log.error(&format!("{err:#}"));
+            if restarting {
+                Notifier::replacement_failed(&err);
+            }
             ipc_state.shutdown.exit_after_worker(&ipc_state.activity, 1);
         }
     };
@@ -518,7 +621,7 @@ fn run_daemon(cli: &Cli, start: &StartCli) -> Result<()> {
         client.set_ptt_sender(Some(hotkey_tx.clone()), context_shortcut_enabled);
         client.set_ready(true);
     }
-    log.ready();
+    log.ready(restarting);
 
     let hotkey_result = daemon::hotkey::run_grab_loop(
         hotkey_tx,
@@ -526,7 +629,7 @@ fn run_daemon(cli: &Cli, start: &StartCli) -> Result<()> {
         context_shortcut_enabled,
         Arc::clone(&log),
     );
-    finish_hotkey_loop(hotkey_result, &ipc_state);
+    finish_hotkey_loop(hotkey_result, &ipc_state, restarting);
 
     #[cfg(target_os = "linux")]
     if let Some(client) = &focus_source.client {
@@ -554,11 +657,16 @@ fn ensure_existing_daemon_responsive(responsive: bool) -> Result<()> {
 ///
 /// * `result` - Outcome of the blocking hotkey loop.
 /// * `state` - Shared daemon state used to coordinate worker shutdown.
+/// * `restarting` - Whether to notify the desktop before the replacement exits.
 pub(crate) fn finish_hotkey_loop(
     result: Result<(), daemon::hotkey::HotkeyLoopFailed>,
     state: &daemon::ipc::SharedState,
+    restarting: bool,
 ) {
-    if result.is_err() {
+    if let Err(error) = result {
+        if restarting {
+            Notifier::replacement_failed(&error.0);
+        }
         state.shutdown.exit_after_worker(&state.activity, 2);
     }
 }
@@ -753,12 +861,25 @@ fn open_cli_engine(
     verbose: bool,
     fetch_quiet: bool,
     log: &Logger,
+    ipc_state: Option<&daemon::ipc::SharedState>,
 ) -> Result<OpenedEngine> {
+    let cancelled = || ipc_state.is_some_and(|state| state.shutdown.requested());
     let engine_config = resolve_engine_config(
         start,
         config,
         |preset, quantization| {
-            fetch::ensure_preset_model_with_verbosity(preset, quantization, fetch_quiet, verbose)
+            fetch::ensure_preset_model_with_quantization_guard(
+                preset,
+                quantization,
+                fetch_quiet,
+                verbose,
+                || {
+                    ipc_state
+                        .map(daemon::ipc::SharedState::begin_quantization)
+                        .transpose()
+                },
+                ipc_state.map(|_| &cancelled as &dyn Fn() -> bool),
+            )
         },
         log,
     )?;
@@ -829,18 +950,8 @@ where
 {
     let device_mode = start.effective_device(config);
     let qwen = start.effective_qwen_options(config)?;
-    let selection = start.effective_model_selection(config)?;
+    let selection = start.checked_model_selection(config)?;
     let quantization = start.effective_quantization(config);
-    if matches!(selection, ModelSelection::Local(_)) && start.quantize.is_some() {
-        anyhow::bail!(
-            "--quantize selects a preset's precision; use --model-preset to override daemon.model"
-        );
-    }
-    if start.has_qwen_controls()
-        && matches!(&selection, ModelSelection::Preset(preset) if preset.backend() != "qwen3")
-    {
-        anyhow::bail!("Qwen controls require a Qwen3-ASR model");
-    }
     validate_device(device_mode)?;
     let model_preset = match &selection {
         ModelSelection::Preset(preset) => Some(*preset),
@@ -851,14 +962,7 @@ where
         ModelSelection::Preset(preset) => fetch_default_model(preset, quantization)?,
     };
     if start.has_qwen_controls() {
-        model::validate_model_file(&model_path)?;
-        let model_str = model_path
-            .to_str()
-            .context("model path is not valid UTF-8")?;
-        let backend = crispasr::Session::detect_backend(model_str).map_err(anyhow::Error::msg)?;
-        if backend != "qwen3" {
-            anyhow::bail!("Qwen controls require a Qwen3-ASR model (detected {backend})");
-        }
+        ensure_qwen_model(&model_path)?;
     }
     let threads = start
         .effective_threads(config)
@@ -871,6 +975,16 @@ where
         device_mode,
         qwen,
     })
+}
+
+fn ensure_qwen_model(path: &Path) -> Result<()> {
+    model::validate_model_file(path)?;
+    let path = path.to_str().context("model path is not valid UTF-8")?;
+    let backend = crispasr::Session::detect_backend(path).map_err(anyhow::Error::msg)?;
+    if backend != "qwen3" {
+        anyhow::bail!("Qwen controls require a Qwen3-ASR model (detected {backend})");
+    }
+    Ok(())
 }
 
 fn log_level(cli: &Cli, config: &ConfigFile) -> LogLevel {

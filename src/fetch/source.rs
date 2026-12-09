@@ -1,8 +1,8 @@
 //! Original Hugging Face checkpoint conversion for the named model presets.
 
 use super::{
-    acquire_artifact_lock, convert_f16, ensure_q8, preset_cache_path, python_with_imports,
-    quantize_bin_path, remove_if_exists, run_command, tool_path, FetchOptions,
+    acquire_artifact_lock, clean_model_intermediate, convert_f16, ensure_q8, find_quantizers,
+    preset_cache_path, python_with_imports, run_command, tool_path, FetchOptions,
 };
 use crate::model::{ModelPreset, HF_ENDPOINT_ENV, HF_TOKEN_ENV};
 use anyhow::{bail, Context, Result};
@@ -56,12 +56,12 @@ pub(super) fn run(
             q8.display()
         ));
         if !keep_f16 {
-            remove_if_exists(&f16)?;
+            clean_model_intermediate(&f16);
         }
         return Ok(q8);
     }
 
-    let quantizer = quantize_bin_path()?;
+    let quantizers = find_quantizers()?;
     if options.force || !f16.is_file() {
         let revision = preset.source_revision().expect("source preset revision");
         let downloaded_dir = models_dir
@@ -111,9 +111,9 @@ pub(super) fn run(
             f16.display()
         ));
     }
-    ensure_q8(&f16, &q8, &quantizer, options)?;
+    ensure_q8(&f16, &q8, &quantizers, options)?;
     if !keep_f16 {
-        remove_if_exists(&f16)?;
+        clean_model_intermediate(&f16);
     }
     Ok(q8)
 }
@@ -303,22 +303,43 @@ mod tests {
         } else {
             "fake-quantizer"
         });
-        crate::test_support::write_script_fixture(
-            &quantizer,
-            if cfg!(windows) {
-                "@echo off\r\necho partial>\"%~2\"\r\nexit /b 1\r\n"
-            } else {
-                "#!/bin/sh\n[ \"$#\" -gt 0 ] || exit 0\nprintf partial > \"$2\"\nexit 1\n"
-            },
-        );
-        assert!(ensure_q8(
-            &f16,
-            &q8,
-            &quantizer,
-            &options(ModelPreset::Qwen3Asr06b, true)
-        )
-        .is_err());
+        let quantizer_script = if cfg!(windows) {
+            "@echo off\r\necho partial>\"%~2\"\r\nexit /b "
+        } else {
+            "#!/bin/sh\n[ \"$#\" -gt 0 ] || exit 0\nprintf partial > \"$2\"\nexit "
+        };
+        crate::test_support::write_script_fixture(&quantizer, &format!("{quantizer_script}1\n"));
+        let options = options(ModelPreset::Qwen3Asr06b, true);
+        assert!(ensure_q8(&f16, &q8, std::slice::from_ref(&quantizer), &options).is_err());
         assert!(!q8.with_extension("gguf.quantizing").exists());
         assert_eq!(std::fs::read(&q8).unwrap(), b"existing Q8");
+
+        let blocked = root.join("destination.gguf");
+        std::fs::create_dir(&blocked).unwrap();
+        let existing = blocked.join("keep");
+        std::fs::write(&existing, b"preserve destination").unwrap();
+        crate::test_support::write_script_fixture(&fake_python, &format!("{converter}0\n"));
+        crate::test_support::write_script_fixture(&quantizer, &format!("{quantizer_script}0\n"));
+        let f16_publication = convert_f16(
+            "--input",
+            &root,
+            &blocked,
+            &fake_python,
+            Path::new("converter.py"),
+            &options,
+        );
+        let q8_publication = ensure_q8(&f16, &blocked, &[quantizer], &options);
+        for (result, extension) in [
+            (f16_publication, "gguf.converting"),
+            (q8_publication, "gguf.quantizing"),
+        ] {
+            let error = result.unwrap_err();
+            assert!(
+                format!("{error:#}").contains("move completed model"),
+                "{error:#}"
+            );
+            assert!(!blocked.with_extension(extension).exists());
+            assert_eq!(std::fs::read(&existing).unwrap(), b"preserve destination");
+        }
     }
 }

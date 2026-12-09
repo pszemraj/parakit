@@ -291,29 +291,42 @@ fn open_engine(
 ///
 /// Reports an unavailable explicitly requested GPU in bundled builds.
 pub(crate) fn validate_device_request(device_mode: DeviceMode, log: &Logger) -> Result<()> {
-    if device_mode != DeviceMode::Gpu {
-        return Ok(());
-    }
-
-    #[cfg(feature = "bundled")]
-    {
-        if !parakit::gpu::has_gpu_device() {
-            let message = no_gpu_device_message();
-            #[cfg(target_os = "macos")]
-            let message = match crate::daemon::macos::no_gpu_hint() {
-                Some(hint) => format!("{message}; {hint}"),
-                None => message,
-            };
-            anyhow::bail!(message);
-        }
-    }
-
+    check_device_request(device_mode)?;
     #[cfg(not(feature = "bundled"))]
-    {
+    if device_mode == DeviceMode::Gpu {
         log.warn(unprobed_gpu_warning());
     }
 
     let _ = log;
+    Ok(())
+}
+
+/// Check whether an explicit GPU request can proceed before any model loads.
+///
+/// # Arguments
+///
+/// * `device_mode` - Requested CPU/automatic/GPU policy.
+///
+/// # Returns
+///
+/// Success if no GPU is required, a GPU is visible, or the build has no probe.
+///
+/// # Errors
+///
+/// Reports an unavailable GPU on bundled builds.
+pub(crate) fn check_device_request(device_mode: DeviceMode) -> Result<()> {
+    #[cfg(feature = "bundled")]
+    if device_mode == DeviceMode::Gpu && !parakit::gpu::has_gpu_device() {
+        let message = no_gpu_device_message();
+        #[cfg(target_os = "macos")]
+        let message = match crate::daemon::macos::no_gpu_hint() {
+            Some(hint) => format!("{message}; {hint}"),
+            None => message,
+        };
+        anyhow::bail!(message);
+    }
+
+    let _ = device_mode;
     Ok(())
 }
 
@@ -331,7 +344,7 @@ fn gpu_reload_lacks_memory_message(free_mib: u64, needed_mib: u64) -> String {
 #[cfg(any(feature = "bundled", test))]
 fn no_gpu_device_message() -> String {
     format!(
-        "{GPU_DEVICE_REQUEST} requested, but ggml reports no GPU or iGPU devices; run `parakit --verbose doctor` for compute diagnostics"
+        "{GPU_DEVICE_REQUEST} requested, but ggml reports no GPU or iGPU devices; run `parakit doctor --verbose` for compute diagnostics"
     )
 }
 

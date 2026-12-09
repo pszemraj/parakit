@@ -27,12 +27,47 @@ mod ibus_command;
 #[cfg(test)]
 mod test_support;
 
+use std::ffi::OsString;
 use std::io::Write as _;
+use std::sync::OnceLock;
+
+/// Startup behavior selected by the internal restart marker.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LaunchMode {
+    Initial,
+    Restart,
+    RestartWithPreflight,
+}
+
+fn launch_environment() -> &'static [(OsString, OsString)] {
+    static ENVIRONMENT: OnceLock<Vec<(OsString, OsString)>> = OnceLock::new();
+    ENVIRONMENT.get_or_init(|| std::env::vars_os().collect())
+}
 
 fn main() {
-    // Apply environment defaults before starting threads or opening a model.
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Diagnostics::Debug::{
+            GetErrorMode, SetErrorMode, SEM_FAILCRITICALERRORS, THREAD_ERROR_MODE,
+        };
+        // SAFETY: Preserve the inherited flags and set the process mode before
+        // starting threads. Child tools inherit it, keeping loader errors in the CLI.
+        unsafe { SetErrorMode(THREAD_ERROR_MODE(GetErrorMode()) | SEM_FAILCRITICALERRORS) };
+    }
+
+    let launch = match std::env::var_os(daemon::ipc::RESTART_ENV) {
+        None => LaunchMode::Initial,
+        Some(value) if value == daemon::ipc::RESTART_PREFLIGHT => LaunchMode::RestartWithPreflight,
+        Some(_) => LaunchMode::Restart,
+    };
+    if launch != LaunchMode::Initial {
+        // No threads have started yet. Keep the marker local to this launch.
+        std::env::remove_var(daemon::ipc::RESTART_ENV);
+    }
+    // Capture the environment before applying native defaults or starting threads.
+    let _ = launch_environment();
     unsafe { parakit::inference::initialize_crispasr_runtime_defaults() };
-    if let Err(err) = app::run() {
+    if let Err(err) = app::run(launch) {
         // A reader that stops early, as in `parakit status | head -1`, ends the
         // command normally.
         if err.is::<parakit::output::StdoutClosed>() {

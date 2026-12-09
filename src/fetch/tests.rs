@@ -6,6 +6,18 @@ use std::net::TcpListener;
 use std::sync::{mpsc, Arc, Barrier};
 use std::time::{Duration, Instant};
 
+fn write_unlaunchable_quantizer(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        std::fs::write(path, "#!/parakit-test/missing-interpreter\n").unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    #[cfg(not(unix))]
+    std::fs::write(path, b"not an executable").unwrap();
+}
+
 #[test]
 fn optional_conversion_tools_use_only_path() {
     const MODE: &str = "PARAKIT_TOOL_LOOKUP_TEST";
@@ -76,10 +88,16 @@ fn optional_conversion_tools_use_only_path() {
     .unwrap();
     let force = root.join("force");
     std::fs::create_dir_all(&force).unwrap();
-    std::fs::write(force.join(exe_name("crispasr-quantize")), b"unused").unwrap();
+    crate::test_support::write_script_fixture(
+        &force.join(exe_name("crispasr-quantize")),
+        "#!/bin/sh\nexit 1\n",
+    );
     let no_python = root.join("force-no-python");
     std::fs::create_dir_all(&no_python).unwrap();
-    std::fs::write(no_python.join(exe_name("crispasr-quantize")), b"unused").unwrap();
+    crate::test_support::write_script_fixture(
+        &no_python.join(exe_name("crispasr-quantize")),
+        "#!/bin/sh\nexit 1\n",
+    );
     std::fs::write(no_python.join("convert-parakeet-to-gguf.py"), b"unused").unwrap();
     for (mode, path) in [
         ("found", root.clone()),
@@ -106,13 +124,52 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
         let preset = ModelPreset::ParakeetV3;
         let (owner, repo) = preset.repo().split_once('/').unwrap();
         let parent = hub::hub_cache_dir(&dir, owner, repo, preset.revision(), F16_FILENAME);
+        let q6 = parent.join("parakeet-tdt-0.6b-v3-q6_k.gguf");
+        if case == "preflight" {
+            // Keep the original PATH until after the test process loads its DLLs.
+            env::set_var("PATH", dir.join("missing-bin"));
+            let error = ensure_q6_quantizer(&dir, preset).unwrap_err().to_string();
+            let install_flag = if cfg!(windows) {
+                "--quantizer-only"
+            } else {
+                "--features quantizer"
+            };
+            assert!(error.contains(install_flag), "{error}");
+            assert!(
+                !parent.exists(),
+                "preflight should leave the cache untouched"
+            );
+
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+
+                let bin = dir.join("copied-bin");
+                std::fs::create_dir(&bin).unwrap();
+                let helper = bin.join("crispasr-quantize");
+                std::fs::write(&helper, "#!/bin/sh\nexit 1\n").unwrap();
+                std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o644)).unwrap();
+                // Some filesystems, including WSL DrvFs without metadata, ignore chmod.
+                if std::fs::metadata(helper).unwrap().permissions().mode() & 0o111 == 0 {
+                    env::set_var("PATH", bin);
+                    let error = ensure_q6_quantizer(&dir, preset).unwrap_err().to_string();
+                    assert!(error.contains(install_flag), "{error}");
+                    assert!(!parent.exists());
+                }
+            }
+
+            std::fs::create_dir_all(&parent).unwrap();
+            std::fs::write(q6, b"cached Q6").unwrap();
+            ensure_q6_quantizer(&dir, preset).unwrap();
+            return;
+        }
         std::fs::create_dir_all(&parent).unwrap();
         let f16 = parent.join(F16_FILENAME);
         let private_f16 = artifact_sidecar_path(&f16, ".q6-source");
-        let q6 = parent.join("parakeet-tdt-0.6b-v3-q6_k.gguf");
         let q8 = preset_cache_path(&dir, preset);
         std::fs::write(&q8, b"existing Q8").unwrap();
-        if case != "cold" {
+        let keeps_explicit_f16 = matches!(case.as_str(), "cached" | "force");
+        if keeps_explicit_f16 {
             std::fs::write(&f16, b"explicit F16").unwrap();
         }
         let (endpoint, server) = if case == "cached" {
@@ -133,8 +190,32 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
         if options.force {
             std::fs::write(&q6, b"old Q6").unwrap();
         }
+        let begin_quantization = || -> Result<Option<File>> {
+            #[cfg(windows)]
+            if case == "locked-cleanup" {
+                use std::os::windows::fs::OpenOptionsExt;
+
+                // Allow the quantizer to read the input but deny its removal until this guard drops.
+                return Ok(Some(
+                    OpenOptions::new()
+                        .read(true)
+                        .share_mode(0x1 | 0x2)
+                        .open(&private_f16)?,
+                ));
+            }
+            Ok(None)
+        };
         assert_eq!(
-            run_preset_q6(&options, &endpoint, None, preset, &dir).unwrap(),
+            run_preset_q6(
+                &options,
+                &endpoint,
+                None,
+                preset,
+                &dir,
+                begin_quantization,
+                None
+            )
+            .unwrap(),
             q6
         );
         if let Some(server) = server {
@@ -148,17 +229,17 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
                 b"fresh F16".as_slice()
             }
         );
-        if case == "cold" {
-            assert!(!f16.exists());
-        } else {
+        if keeps_explicit_f16 {
             assert_eq!(std::fs::read(&f16).unwrap(), b"explicit F16");
+        } else {
+            assert!(!f16.exists());
         }
         let input = std::fs::read_to_string(q6.with_extension("gguf.input")).unwrap();
         assert_eq!(
             Path::new(&input),
             if case == "cached" { &f16 } else { &private_f16 }
         );
-        assert!(!private_f16.exists());
+        assert_eq!(private_f16.exists(), case == "locked-cleanup");
         assert_eq!(std::fs::read(q8).unwrap(), b"existing Q8");
         let cached_options = FetchOptions {
             force: false,
@@ -170,13 +251,26 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
                 "https://example.invalid",
                 None,
                 preset,
-                &dir
+                &dir,
+                || -> Result<()> { panic!("cached Q6_K should not start quantization") },
+                None,
             )
             .unwrap(),
             q6
         );
+        assert!(!private_f16.exists());
+        if keeps_explicit_f16 {
+            assert_eq!(std::fs::read(&f16).unwrap(), b"explicit F16");
+        }
         return;
     }
+    let output = crate::test_support::exact_test_command(
+        "fetch::tests::q6_acquisition_preserves_cached_models_and_reports_preparation",
+    )
+    .env(CASE, "preflight")
+    .output()
+    .unwrap();
+    assert!(output.status.success(), "preflight: {output:?}");
     let dir = crate::test_support::fixture_root("parakit-fetch-tests", "q6-cache");
     for (preset, f16_name, q6_name) in [
         (
@@ -215,6 +309,8 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
         std::fs::create_dir_all(&parent).unwrap();
         let q6 = parent.join(q6_name);
         std::fs::write(&q6, b"cached Q6").unwrap();
+        let temporary_f16 = artifact_sidecar_path(&parent.join(f16_name), ".q6-source");
+        std::fs::write(&temporary_f16, b"leftover private input").unwrap();
         let q8 = preset_cache_path(&dir, preset);
         std::fs::create_dir_all(q8.parent().unwrap()).unwrap();
         std::fs::write(&q8, b"existing Q8").unwrap();
@@ -225,10 +321,20 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
             source: FetchSource::PresetQ6(preset),
         };
         assert_eq!(
-            run_preset_q6(&options, "https://example.invalid", None, preset, &dir).unwrap(),
+            run_preset_q6(
+                &options,
+                "https://example.invalid",
+                None,
+                preset,
+                &dir,
+                || -> Result<()> { panic!("cached Q6_K should not start quantization") },
+                None,
+            )
+            .unwrap(),
             q6
         );
         assert!(!parent.join(f16_name).exists());
+        assert!(!temporary_f16.exists());
         assert_eq!(std::fs::read(q8).unwrap(), b"existing Q8");
     }
 
@@ -254,12 +360,30 @@ fn main() {
             .output()
             .unwrap();
         assert!(compiled.status.success(), "{compiled:?}");
-        let mut paths = vec![bin];
+        let broken = dir.join("broken-bin");
+        std::fs::create_dir_all(&broken).unwrap();
+        let name = exe_name("crispasr-quantize");
+        let sibling = broken.join(&name);
+        write_unlaunchable_quantizer(&sibling);
+        let search_path = env::join_paths([&bin, &broken, &bin]).unwrap();
+        assert_eq!(
+            quantizer_candidates(
+                &name,
+                Some(&broken.join(exe_name("parakit"))),
+                Some(&search_path)
+            ),
+            [sibling, quantizer]
+        );
+
+        let mut paths = vec![broken, bin];
         if let Some(existing) = std::env::var_os("PATH") {
             paths.extend(std::env::split_paths(&existing));
         }
         let path = std::env::join_paths(paths).unwrap();
-        for case in ["cached", "cold", "force"] {
+        let cases = ["cached", "cold", "force"];
+        #[cfg(windows)]
+        let cases = cases.into_iter().chain(["locked-cleanup"]);
+        for case in cases {
             let output = crate::test_support::exact_test_command(
                 "fetch::tests::q6_acquisition_preserves_cached_models_and_reports_preparation",
             )
@@ -272,6 +396,11 @@ fn main() {
             assert_eq!(
                 stderr.matches("preparing parakeet-v3 Q6_K").count(),
                 1,
+                "{case}: {stderr}"
+            );
+            assert_eq!(
+                stderr.contains("temporary input cleanup failed"),
+                case == "locked-cleanup",
                 "{case}: {stderr}"
             );
             assert!(
@@ -287,7 +416,6 @@ fn main() {
 fn failed_q6_quantization_preserves_completed_model_and_cleans_staging() {
     let dir = crate::test_support::fixture_root("parakit-fetch-tests", "q6-failure");
     let quantizer = dir.join("quantizer");
-    crate::test_support::write_script_fixture(&quantizer, "#!/bin/sh\n[ \"$3\" = q6_k ] && [ \"$CRISPASR_QWEN3ASR_QUANT_AUDIO\" = 0 ] || exit 2\nprintf partial > \"$2\"\nexit 1\n");
     let f16 = dir.join("f16.gguf");
     let q6 = dir.join("q6.gguf");
     std::fs::write(&f16, b"source").unwrap();
@@ -298,13 +426,81 @@ fn failed_q6_quantization_preserves_completed_model_and_cleans_staging() {
         verbose: false,
         source: FetchSource::PresetQ6(ModelPreset::Qwen3Asr06b),
     };
-    let error = quantize_gguf(&f16, &q6, &quantizer, "q6_k", &options).unwrap_err();
-    assert!(
-        format!("{error:#}").contains("preparing Q6_K model failed"),
-        "{error:#}"
+    let staging = q6.with_extension("gguf.quantizing");
+    for cancel in [false, true] {
+        let last_command = if cancel { "exec sleep 10" } else { "exit 1" };
+        crate::test_support::write_script_fixture(
+            &quantizer,
+            &format!(
+                "#!/bin/sh\n[ \"$3\" = q6_k ] && [ \"$CRISPASR_QWEN3ASR_QUANT_AUDIO\" = 0 ] || exit 2\nprintf partial > \"$2\"\n{last_command}\n"
+            ),
+        );
+        let cancelled = || cancel && staging.is_file();
+        let error = quantize_gguf(
+            &f16,
+            &q6,
+            std::slice::from_ref(&quantizer),
+            "q6_k",
+            &options,
+            cancel.then_some(&cancelled as &dyn Fn() -> bool),
+        )
+        .unwrap_err();
+        let expected = if cancel {
+            "model quantization cancelled by daemon stop"
+        } else {
+            "preparing Q6_K model failed"
+        };
+        assert!(format!("{error:#}").contains(expected), "{error:#}");
+        assert_eq!(std::fs::read(&q6).unwrap(), b"completed");
+        assert!(!staging.exists());
+    }
+}
+
+#[test]
+fn quantizer_falls_back_when_spawn_fails() {
+    let dir = crate::test_support::fixture_root("parakit-fetch-tests", "quantizer-fallback");
+    let f16 = dir.join("f16.gguf");
+    let q6 = dir.join("q6.gguf");
+    let broken = dir.join(exe_name("broken-quantizer"));
+    let (fails, fallback) = if cfg!(windows) {
+        (dir.join("fails.cmd"), dir.join("fallback.cmd"))
+    } else {
+        (dir.join("fails"), dir.join("fallback"))
+    };
+    std::fs::write(&f16, b"unquantized model").unwrap();
+    write_unlaunchable_quantizer(&broken);
+    crate::test_support::write_script_fixture(
+        &fails,
+        if cfg!(windows) {
+            "@exit /b 1\r\n"
+        } else {
+            "#!/bin/sh\nexit 1\n"
+        },
     );
-    assert_eq!(std::fs::read(&q6).unwrap(), b"completed");
-    assert!(!q6.with_extension("gguf.quantizing").exists());
+    crate::test_support::write_script_fixture(
+        &fallback,
+        if cfg!(windows) {
+            "@copy /Y /B \"%~1\" \"%~2\" >nul\r\n"
+        } else {
+            "#!/bin/sh\ncp \"$1\" \"$2\"\n"
+        },
+    );
+    for verbose in [false, true] {
+        let options = FetchOptions {
+            force: false,
+            quiet: false,
+            verbose,
+            source: FetchSource::PresetQ6(ModelPreset::ParakeetV3),
+        };
+        let quantizers = [broken.clone(), broken.clone(), fallback.clone()];
+        quantize_gguf(&f16, &q6, &quantizers, "q6_k", &options, None).unwrap();
+        assert_eq!(std::fs::read(&q6).unwrap(), b"unquantized model");
+
+        std::fs::write(&q6, b"existing model").unwrap();
+        let quantizers = [fails.clone(), fallback.clone()];
+        assert!(quantize_gguf(&f16, &q6, &quantizers, "q6_k", &options, None).is_err());
+        assert_eq!(std::fs::read(&q6).unwrap(), b"existing model");
+    }
 }
 
 #[test]
@@ -500,6 +696,29 @@ fn move_into_place_replaces_existing_file() {
 
     assert!(!src.exists());
     assert_eq!(std::fs::read(&dst).unwrap(), b"new");
+}
+
+#[cfg(windows)]
+#[test]
+fn failed_windows_model_replacement_preserves_existing_file() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let dir = crate::test_support::fixture_root("parakit-fetch-tests", "locked-staging");
+    let src = dir.join("model.gguf.part");
+    let dst = dir.join("model.gguf");
+    std::fs::write(&src, b"new").unwrap();
+    std::fs::write(&dst, b"old").unwrap();
+    let locked = OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&src)
+        .unwrap();
+
+    assert!(move_into_place(&src, &dst).is_err());
+    drop(locked);
+
+    assert_eq!(std::fs::read(&dst).unwrap(), b"old");
+    assert_eq!(std::fs::read(&src).unwrap(), b"new");
 }
 
 #[test]

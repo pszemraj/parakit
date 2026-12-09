@@ -12,18 +12,15 @@ quan = "Qwen"
 rust = { replacement = "Rust", case_sensitive = true }
 ```
 
-A plain string matches a whole word regardless of case. The inline table in this example matches the exact spelling `rust`. See the [config reference](config_reference.toml) for accepted keys and values.
-
-Save the file, then check the settings and preview the result.
+Save the file, then preview the plain-string and exact-case replacements. See `[replacements]` in the [config reference](config_reference.toml) for the matching rules.
 
 ```bash
-parakit config show
 parakit rules test "Try QUAN, quandary, rust and RUST"
 ```
 
 With default cleaning settings, the `Clean:` line reads `Try Qwen, quandary, Rust and RUST`. Sentence capitalization runs before exact-case matching, so lowercase `rust` at the start of a sentence can arrive as `Rust`. A correction cannot trigger another correction in the same pass. For example, `quan = "Qwen"` produces `Qwen` even if a separate entry maps `qwen` to `qwen3`.
 
-Apply the changes with the [configuration restart workflow](configuration.md#validation-and-recovery). Find individual corrections by name, such as `replace-word:quan`, in the [rule list](#inspect-and-test) and [transcription logs](logging.md#transcription-record-fields). Use [regex rules](#user-rules) for phrases and patterns.
+Follow the [config validation and reload workflow](configuration.md#validation-and-recovery). Find individual corrections by name, such as `replace-word:quan`, in the [rule list](#inspect-and-test) and [transcription logs](logging.md#transcription-record-fields). Use [regex rules](#user-rules) for phrases and patterns.
 
 ## Profiles
 
@@ -39,21 +36,33 @@ By default, parakit drops a single final period for messaging. It keeps a final 
 parakit start --keep-trailing-period
 ```
 
-For raw model text, such as multilingual dictation, set `cleaning.enabled = false` or pass `--no-cleaning`.
-
-```bash
-parakit start --no-cleaning
-```
+For raw model text, use the [cleaning toggle](config_reference.toml).
 
 ## Built-in Rules
 
 ### Function-word Punctuation
 
-Both profiles include `merge-sentence-breaks` and `function-word-commas` for every model. Disable either by name with `--disable-rule` or [`cleaning.disabled_rules`](config_reference.toml); see [Inspect and Test](#inspect-and-test).
+Both profiles include `merge-sentence-breaks` and `function-word-commas` for every model. [Disable individual passes](#inspect-and-test).
 
 The passes consult closed grammatical classes only (conjunctions, articles and possessives, pronouns, prepositions, wh-words, auxiliaries), and a mark goes only when those words show that the sentence continues. A boundary that only ordinary vocabulary could settle, such as an adjective split from its noun (`Logical. Pieces`), stays as transcribed. A token in all capitals (`OR`, `IT`, `US`, `WHO`) is an abbreviation rather than a function word, so `We moved to Portland, OR. The new job starts Monday` keeps its period and `Talk to the. IT team` merges.
 
-Sentence merging removes a period after a word that cannot end a sentence. A coordinator or a subordinator such as `because` or `if` joins whatever follows, as in `and. Fails` and `because. The roof leaked`, except that different consecutive coordinators such as `but. And` keep their boundary. An article or possessive joins an ordinary word (`the. Larger file`) but not a function word or a word set off by a comma, so `the. They are late` and `the. Sorry, the big one` keep their periods. Question marks merge only after conjunctions and those articles and possessives. When the merged question mark splits a sentence that opens as an inverted question, it moves to the end of the merged sentence, so `Do you want tea or? Coffee. I can make some` becomes `Do you want tea or coffee? I can make some`. An ellipsis, typed as `...` or `…`, ends a sentence both ways: the sentence that ends in one keeps it and gets no mark, and the one that follows one is read from its own start, so `Can we stop… I want the? Blue one` stays a statement, as it does with `...`. A period after an abbreviation such as `p.m.` or `etc.` also ends a sentence when a capitalized function word follows, so `Can you get the? Report by 5 p.m. I can wait` becomes `Can you get the report by 5 p.m.? I can wait` and `We left at 5 p.m. Can we take the? Bus` reads its question from `Can`. Any other word goes on (`5 p.m. tomorrow`, `Mr. Smith`), and a title such as `Dr.` or `Mr.` never ends a sentence. A sentence with no terminal of its own gets the mark after its last word and inside the quotes and brackets that enclose the question, meaning those whose opener comes before its first letter: `“Do you want tea or? Coffee”` becomes `“Do you want tea or coffee?”`, but a closer that ends a phrase inside it stays before the mark (`Do you want tea or? Coffee from “Central Perk”` becomes `Do you want tea or coffee from “Central Perk”?`), and so does a plural possessive (`the cats’?`). A terminal that closes a quote opened inside the question belongs to that quote, not to the question: when a lowercase word follows the quote the question goes on (`Can you send the? Text “I agree.” to Sam` becomes `Can you send the text “I agree.” To Sam?`), and otherwise it ended with the quote and no mark is added (`Can you send the? Text “I agree.” I can wait`). A closer whose quote opened before the question encloses it, so `“Do you want tea or? Coffee.” I can make some` still becomes `“Do you want tea or coffee?” I can make some`. An inverted question opens with an auxiliary (`do`, `can`, `is`) or its negative contraction (`Shouldn't`, `Can't`, `Won't`) followed by a subject: a subject pronoun, an article or possessive, `this`, `that`, `these`, `those`, or `there` (`Is the? Build ready`, `Shouldn't we take the? Train`). After `do` and `have` only a subject pronoun counts (`Do you want tea or? Coffee`), because `Do the dishes` and `Have it ready` are imperatives. Their negative contractions take any subject (`Haven't the? Tests finished yet`), since a negative imperative takes a verb (`Don't forget`). A wh-word followed by an auxiliary (`What is the? Plan`, `Why didn't the? Build run`) or with an attached `'s`, `'re`, `'ll`, or `'d` (`What's the? Plan`) opens one too. Other sentences drop the mark, because Qwen also marks rising intonation on statements: `I went to the? Store` becomes `I went to the store`, and so do an imperative (`Do the? Dishes before bed`), a sentence that opens with a name that spells an auxiliary (`Will said the? Build failed`), and a question with an open-class subject (`Is Peter coming or? Not`). A wh-word that opens a statement (`What I need is the? Red one`) and a subject question (`Who broke the? Build`) also drop it. A boundary that an earlier merge of the same pass removed does not cut the sentence, so `Can we take the. Train or? Bus. We could drive` becomes `Can we take the train or bus? We could drive`, while a boundary that stays does (`Can we go. I took the? Bus` becomes `Can we go. I took the bus`).
+Sentence merging removes a period after a word that cannot end a sentence. A coordinator or a subordinator such as `because` or `if` joins whatever follows, as in `and. Fails` and `because. The roof leaked`, except that different consecutive coordinators such as `but. And` keep their boundary. An article or possessive joins an ordinary word (`the. Larger file`) but not a function word or a word set off by a comma, so `the. They are late` and `the. Sorry, the big one` keep their periods.
+
+Question marks merge only after conjunctions and those articles and possessives. When the merged question mark splits a sentence that opens as an inverted question, it moves to the end of the merged sentence, so `Do you want tea or? Coffee. I can make some` becomes `Do you want tea or coffee? I can make some`.
+
+An ellipsis (`...` or `…`) ends a sentence and keeps its punctuation. The next sentence is read from its own start, so `Can we stop… I want the? Blue one` becomes `Can we stop… I want the blue one`.
+
+A period after an abbreviation such as `p.m.` or `etc.` also ends a sentence before a capitalized function word. For example, `Can you get the? Report by 5 p.m. I can wait` becomes `Can you get the report by 5 p.m.? I can wait`. In `We left at 5 p.m. Can we take the? Bus`, the question starts at `Can`. Other words continue the sentence, as in `5 p.m. tomorrow`. Titles such as `Dr.` and `Mr.` always continue it.
+
+When a question has no closing punctuation, the carried question mark goes after its last word. Quotes and brackets opened before the first letter enclose the mark, so `“Do you want tea or? Coffee”` becomes `“Do you want tea or coffee?”`. Quotes and brackets opened within the question close before the mark. For example, `Do you want tea or? Coffee from “Central Perk”` becomes `Do you want tea or coffee from “Central Perk”?`. A plural possessive also stays before the mark, as in `the cats’?`.
+
+Closing punctuation inside a quoted phrase stays with the quote. A following lowercase word continues the question, so `Can you send the? Text “I agree.” to Sam` becomes `Can you send the text “I agree.” To Sam?`. Otherwise, the question ends with the quote and gets no added mark, as in `Can you send the? Text “I agree.” I can wait`. When the quote encloses the whole question, the carried mark replaces its final punctuation. For example, `“Do you want tea or? Coffee.” I can make some` becomes `“Do you want tea or coffee?” I can make some`.
+
+An inverted question opens with an auxiliary (`do`, `can`, `is`) or its negative contraction (`Shouldn't`, `Can't`, `Won't`) followed by a subject: a subject pronoun, an article or possessive, `this`, `that`, `these`, `those`, or `there` (`Is the? Build ready`, `Shouldn't we take the? Train`). After `do` and `have` only a subject pronoun counts (`Do you want tea or? Coffee`), because `Do the dishes` and `Have it ready` are imperatives. Their negative contractions take any subject (`Haven't the? Tests finished yet`), since a negative imperative takes a verb (`Don't forget`). A wh-word followed by an auxiliary (`What is the? Plan`, `Why didn't the? Build run`) or with an attached `'s`, `'re`, `'ll`, or `'d` (`What's the? Plan`) opens one too.
+
+Other sentences drop the mark, because Qwen also marks rising intonation on statements: `I went to the? Store` becomes `I went to the store`, and so do an imperative (`Do the? Dishes before bed`), a sentence that opens with a name that spells an auxiliary (`Will said the? Build failed`), and a question with an open-class subject (`Is Peter coming or? Not`). A wh-word that opens a statement (`What I need is the? Red one`) and a subject question (`Who broke the? Build`) also drop it.
+
+A boundary that an earlier merge of the same pass removed does not cut the sentence, so `Can we take the. Train or? Bus. We could drive` becomes `Can we take the train or bus? We could drive`, while a boundary that stays does (`Can we go. I took the? Bus` becomes `Can we go. I took the bus`).
 
 The prepositions `to`, `of`, `into`, `from`, `with`, `for`, and `without` join an article or possessive, as in `to. The previous task`. They keep the period when a wh-clause or relative clause can supply their object, as in `what they tied it to. The second rope`, and when an indefinite pronoun such as `something`, `nothing`, or `no one` is followed by an infinitive that precedes them, as in `There's nothing to be afraid of. The dog is friendly`. They also keep it after an infinitive such as `to take care of. Please help`. Adverbial particles such as `on` and nominative pronouns never merge: `Hold on. Dinner is ready`, `Then they. Painted the fence`, and `Where shall we? Let's start` stay as spoken.
 
@@ -61,7 +70,9 @@ The only merge into a following clause is the relative clause split after `which
 
 After a merge, the next word loses its sentence-initial capital. The pass preserves `I` and its contractions, acronyms and other mixed-case tokens, dotted tokens, and English weekday and month names except `March` and `May`. Use [word replacements](#word-replacements) for personal names.
 
-Comma removal uses the same evidence. It repairs `the, larger file` and `of, a pile` while preserving a pair of commas around an aside, as in `my, frankly, terrible advice`. Inside a noun or prepositional phrase an aside is a word or two, so only a comma within the next two words closes it. After the subject pronoun that opens a sentence, even inside quotes or brackets, an aside can be a whole phrase, as in `They, tired from the trip, went straight home`, so the next comma closes it, unless that comma comes before a coordinator, a subordinator, or a wh-word, which ends the clause (`We, went to the store, and bought milk` loses its first comma). A comma in the next sentence or on the next line does not close it. A coordinator keeps its comma. A subordinator keeps it at the start of a sentence, and elsewhere loses it only before a pronoun subject (`because, it was raining`, but `because, the roof leaked`). Single-letter labels such as `A, then B` are left alone.
+Comma removal uses the same evidence. It repairs `the, larger file` and `of, a pile` while preserving a pair of commas around an aside, as in `my, frankly, terrible advice`. Inside a noun or prepositional phrase an aside is a word or two, so only a comma within the next two words closes it. After the subject pronoun that opens a sentence, even inside quotes or brackets, an aside can be a whole phrase, as in `They, tired from the trip, went straight home`, so the next comma closes it, unless that comma comes before a coordinator, a subordinator, or a wh-word, which ends the clause (`We, went to the store, and bought milk` loses its first comma).
+
+A comma in the next sentence or on the next line does not close it. A coordinator keeps its comma. A subordinator keeps it at the start of a sentence, and elsewhere loses it only before a pronoun subject (`because, it was raining`, but `because, the roof leaked`). Single-letter labels such as `A, then B` are left alone.
 
 ### Filled Pauses
 
@@ -83,7 +94,7 @@ English cardinal and ordinal recognition uses [`text2num`](https://crates.io/cra
 
 #### Threshold And Adjacent Numbers
 
-`cleaning.number_threshold` defaults to 4. Eligible cardinal and ordinal values at or above it render as digits; smaller values retain the model's wording, so `zero` through `three` and `first` through `third` stay as produced. A threshold of `100` also leaves `fifty` as a word. At `0`, every eligible standalone value converts; adjacent groups, shared-scale bounds, and the [protected quantities](#preserved-quantities-and-times) below still retain their wording.
+Eligible cardinal and ordinal values at or above [`cleaning.number_threshold`](config_reference.toml) render as digits. At the default, `zero` through `three` and `first` through `third` stay as produced. At `0`, every eligible standalone value converts. Adjacent groups, shared-scale bounds, and [protected quantities](#preserved-quantities-and-times) still retain their wording.
 
 Adjacent parsed counts connected by spaces or tabs stay intact at every threshold, including mixed digits and words and a final size suffix: `GPU fifty ninety`, `one twenty eight K`, and `three 50 K` retain their wording. This also gates compaction when `spoken-numbers` is disabled. Cardinal and ordinal lists or ranges joined by commas, `and`, `or`, `to`, or `through` retain their wording when any member is below the threshold: `one, two, three, four, five` and `between three and five days` stay words at the default.
 
@@ -117,7 +128,9 @@ Fractions before ordinary nouns are protected too (`five hundredths of a second`
 
 A separate exact quantity before an indefinite phrase still follows the threshold (`year two thousand a few hundred` becomes `year 2000 a few hundred`). A count joined to a fraction by `and` stays with it, including after `both` or `between`. Without punctuation, a following article-plus-scale phrase can belong to the fraction even after an ordinal; a comma separates it: `six quarters a million` stays intact, but `six quarters, a million` becomes `6 quarters, a million`. Other enabled cleanup still applies.
 
-`Second` defaults to a time unit after a number, including before a noun (`the thirty second timeout` becomes `the 30 second timeout`). `One second`, `the fifth second`, `per second`, `split-second`, and elapsed plural `seconds` retain the unit. A compound ordinal is selected by a following `of` or supported calendar word (`day`, `week`, `month`, `year`, `decade`, `century`, `millennium`, or their plurals), preceding month, an `and` directly before `second`, or phrase-ending punctuation/end: `May twenty second` becomes `May 22nd`, `the one hundred and second file` becomes `the 102nd file`, and `the twenty second century` becomes `the 22nd century`. Before the entire numeric phrase, `every`, `each`, `per`, `a`, or `an` selects a duration even at phrase end, unless a stronger `of`, calendar-word, month, or `and` cue applies. A definite article alone does not select the ordinal. Genuine ordinals, including lists, follow the threshold. Single-count clock expressions have no separate threshold bypass: `five o'clock` becomes `5 o'clock`, while `two o'clock` stays words at the default.
+`Second` defaults to a time unit after a number, including before a noun (`the thirty second timeout` becomes `the 30 second timeout`). `One second`, `the fifth second`, `per second`, `split-second`, and elapsed plural `seconds` retain the unit. A compound ordinal is selected by a following `of` or supported calendar word (`day`, `week`, `month`, `year`, `decade`, `century`, `millennium`, or their plurals), preceding month, an `and` directly before `second`, or phrase-ending punctuation/end: `May twenty second` becomes `May 22nd`, `the one hundred and second file` becomes `the 102nd file`, and `the twenty second century` becomes `the 22nd century`. Before the entire numeric phrase, `every`, `each`, `per`, `a`, or `an` selects a duration even at phrase end, unless a stronger `of`, calendar-word, month, or `and` cue applies. A definite article alone does not select the ordinal. Genuine ordinals, including lists, follow the threshold.
+
+Single-count clock expressions have no separate threshold bypass: `five o'clock` becomes `5 o'clock`, while `two o'clock` stays words at the default.
 
 Hour/minute pairs follow the same adjacent-count protection as other groups: `at seven thirty pm`, `at 7 thirty pm`, and `use five thirty files` stay intact at every threshold.
 
@@ -215,14 +228,14 @@ pattern = "(?i)\\bweights and biases\\b"
 replacement = "wandb"
 ```
 
-The [reference](config_reference.toml) defines the regex syntax and the positions `first`, `standard`, and `last`. The default `standard` position fits ordinary vocabulary substitutions. Use the same [named controls](#inspect-and-test) to disable regex rules.
+See `[[rules.user]]` in the [config reference](config_reference.toml) for regex syntax and rule positions. The default position fits ordinary vocabulary substitutions. Use the same [named controls](#inspect-and-test) to disable regex rules.
 
 ### Edit Rules Without Rebuilding
 
-Follow the [edit, validation, and restart workflow](configuration.md#validation-and-recovery). User rules need no Cargo build, model download, or conversion.
+[Validate and reload the config](configuration.md#validation-and-recovery) to apply edited rules.
 
 A built-in rule can be replaced by disabling it and adding a differently named regex rule. Behavior such as numeric parsing and sentence capitalization is implemented by [built-in passes](dev/architecture.md#cleaner-rules).
 
 ## Regression Workflow
 
-Use [word replacements](#word-replacements) for personal vocabulary. To diagnose a built-in pass or test a fix with saved transcripts, follow the [cleaning regression workflow](dev/quality.md#cleaning-corpus-replay).
+To diagnose a built-in pass or test a fix with saved transcripts, use the [cleaning regression workflow](dev/quality.md#cleaning-corpus-replay).

@@ -96,6 +96,12 @@ pub(crate) fn run_client(command: IpcCommand, quiet: bool, verbose: bool) -> Res
             }
             Ok(())
         }
+        IpcResponse::Err { message }
+            if matches!(command, IpcCommand::Restart)
+                && message.starts_with("invalid control command") =>
+        {
+            bail!("this daemon predates `parakit restart`. Run `parakit stop`, then start it again with your usual arguments")
+        }
         IpcResponse::Err { message } => bail!("{message}"),
     }
 }
@@ -118,10 +124,10 @@ fn print_status_versions(daemon_version: Option<&str>, daemon_cleaner: Option<u3
                 daemon_cleaner.map_or_else(|| "unreported".to_owned(), |value| value.to_string());
             outln!("daemon version: {version} (cleaner {cleaner})")?;
             if version != cli_version || daemon_cleaner.is_some_and(|value| value != cli_cleaner) {
-                outln!("parakit: CLI and daemon versions differ; run `parakit stop`, then start again with your usual options")?;
+                outln!("parakit: CLI and daemon versions differ. If Cargo replaced the binary at its original path and the daemon is 0.5.6 or newer, use `parakit restart`. Otherwise use `parakit stop` and start the new binary with your usual options. For Windows bundles, run `parakit stop` before installing.")?;
             }
         }
-        None => outln!("daemon version: unreported (restart the daemon after upgrading)")?,
+        None => outln!("daemon version: unreported. For upgrades, run `parakit stop` before installing, then start the new binary with your usual options.")?,
     }
     Ok(())
 }
@@ -289,7 +295,12 @@ fn daemon_not_running_disposition(
         IpcCommand::Stop => {
             DaemonNotRunningDisposition::Success("parakit: not running; nothing to stop")
         }
-        IpcCommand::CopyLast { .. } | IpcCommand::History { .. } | IpcCommand::TestPaste { .. } | IpcCommand::HistoryText { .. } | IpcCommand::CopyHistory { .. } => {
+        IpcCommand::Restart
+        | IpcCommand::CopyLast { .. }
+        | IpcCommand::History { .. }
+        | IpcCommand::TestPaste { .. }
+        | IpcCommand::HistoryText { .. }
+        | IpcCommand::CopyHistory { .. } => {
             DaemonNotRunningDisposition::Error(
                 "daemon is not running; start it with `parakit start` first",
             )
@@ -350,7 +361,7 @@ fn print_history(entries: &[HistoryEntry]) -> Result<()> {
     Ok(())
 }
 
-/// Print the `--verbose status` detail block.
+/// Print the `status --verbose` detail block.
 ///
 /// # Arguments
 ///

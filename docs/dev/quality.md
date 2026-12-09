@@ -18,6 +18,8 @@ cargo check --workspace --all-targets --all-features
 
 The all-features check can request accelerator toolchains that the current host does not have. Follow [GPU Feature Validation](#gpu-feature-validation) for the host-specific fallback, then run the native GPU build and runtime checks on each supported platform.
 
+For changes to the quantizer, run `cargo test --all-targets --features quantizer` with the daemon's bundled inference library enabled. This covers explicit selection of the quantizer binary in the test harness. On Linux it also tests that an output write failure returns an error, using a GGUF with a long tensor name.
+
 Run `cargo test --lib preset_artifacts_and_source_revisions_exist_on_hub -- --ignored` when changing preset metadata. This opt-in network test checks every hosted Q8_0 filename and original checkpoint revision against the public Hugging Face Hub without downloading model weights.
 
 `tests/native_correctness_build.rs` verifies bundled source-patch application, the CMake hook that compiles the generated copies, and model-free native decoder fault and correctness checks. Readiness option restoration on success and failure is covered by the Rust inference tests. The opt-in loaded-Qwen test checks that readiness restores a one-token budget, incomplete decodes return errors, and the same session recovers with a sufficient budget and repeats its complete transcript. Point `PARAKIT_LIVE_MODEL` at a Qwen GGUF inside the checkout and run:
@@ -75,13 +77,15 @@ export XDG_CACHE_HOME="$PWD/target/tmp/validation/cache"
 export PARAKIT_MODELS_DIR="$XDG_CACHE_HOME/parakit/models"
 ```
 
-Fetch the selected preset into this isolated cache first, or reuse an existing test cache by setting `PARAKIT_MODELS_DIR` to it. Check backend visibility before inference:
+Fetch the selected preset into this isolated cache first, or set `PARAKIT_MODELS_DIR` to an existing test cache. On a live Linux desktop, `doctor` can still find the current daemon's lock through [`XDG_RUNTIME_DIR`](../configuration.md#xdg_runtime_dir). Stop the running daemon before checking full readiness. For device visibility alone, read the verbose diagnostics even if the daemon check fails. The worker simulation bypasses the lock.
+
+Check backend visibility before inference.
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 GGML_VK_VISIBLE_DEVICES= \
-  "$CARGO_TARGET_DIR/debug/parakit" --verbose doctor
+  "$CARGO_TARGET_DIR/debug/parakit" doctor --verbose
 env -u GGML_VK_VISIBLE_DEVICES CUDA_VISIBLE_DEVICES= \
-  "$CARGO_TARGET_DIR/debug/parakit" --verbose doctor
+  "$CARGO_TARGET_DIR/debug/parakit" doctor --verbose
 ```
 
 The first command exposes CUDA and hides Vulkan; the second hides CUDA and lets Vulkan select a discrete GPU. Check the device name in the native diagnostics. Use `GGML_VK_VISIBLE_DEVICES` to pin a Vulkan device when necessary, as described in [environment variables](../configuration.md#environment-variables). `--device gpu` alone does not distinguish CUDA from Vulkan in a build containing both.
@@ -97,7 +101,7 @@ CUDA_VISIBLE_DEVICES=0 GGML_VK_VISIBLE_DEVICES= \
   --audio local-scratch/juniper-voicememo-DO_NOT_DELETE.wav \
   --warmup --repeat 2
 CUDA_VISIBLE_DEVICES=0 GGML_VK_VISIBLE_DEVICES= \
-  "$CARGO_TARGET_DIR/debug/parakit" --verbose start \
+  "$CARGO_TARGET_DIR/debug/parakit" start --verbose \
   --model-preset qwen3-asr-0.6b --device gpu --threads 8 --no-cleaning \
   --simulate-ptt-audio local-scratch/juniper-voicememo-DO_NOT_DELETE.wav \
   --model-idle-minutes 1 --simulate-ptt-repeat 2 --simulate-ptt-idle-seconds 63 \
@@ -106,7 +110,7 @@ CUDA_VISIBLE_DEVICES=0 GGML_VK_VISIBLE_DEVICES= \
 
 For Vulkan, replace the CUDA environment prefix on both commands with `env -u GGML_VK_VISIBLE_DEVICES CUDA_VISIBLE_DEVICES=` or pin a Vulkan device explicitly. Apply these commands to the matrix and acceptance cases in [native model validation](model-validation.md). The worker's two idle waits take at least 126 seconds per model/backend pair.
 
-Retain commands, device diagnostics, raw transcripts, exit statuses, timings, and per-process memory samples under the ignored `target/tmp/` tree. Follow the [reload measurement checklist](model-validation.md#qwen-options-long-input-and-reload) and [memory accounting guidance](memory.md#measuring-memory).
+Keep raw transcripts and timings with the other [matrix evidence](model-validation.md#shared-test-matrix) under `target/tmp/`.
 
 ## Rust Source Coverage
 
@@ -184,7 +188,7 @@ Use the same executable and isolated configuration for worker simulation, `confi
 
 Run the pinned WAV with `--no-cleaning` to check recognition, then with `--cleaning --log-dir PATH` to check post-processing. Feed that run's exact JSONL `raw` text to `rules test`. Compare `Clean:` with JSONL `cleaned` and check rule names and order. Match the worker's effective cleaning overrides in the preview. [Rule preview options](../cleaning-rules.md#inspect-and-test)
 
-Restart with the same configuration and compare config read-back, `ruleset_id`, and `cleaner_version`. On a quiet run with a prepared model, verify empty stdout, record any stderr warnings, and check the JSONL for a cleaned transcript and a skipped insertion with no paste event. [Transcription and insertion fields](../logging.md)
+Rerun the simulation with the same configuration and compare config read-back, `ruleset_id`, and `cleaner_version`. On a quiet run with a prepared model, verify empty stdout, record any stderr warnings, and check the JSONL for a cleaned transcript and a skipped insertion with no paste event. [Transcription and insertion fields](../logging.md)
 
 ## NeMo Reference Helper
 
@@ -287,15 +291,13 @@ Record failures, cold/warm latency, and host/GPU memory. Keep downloaded referen
 
 ### Parakeet CPU Comparison
 
-Use the [WAV quality target](#wav-quality-target) with `--device cpu --repeat 3` and each `--model-preset` on the same recordings. Keep the build profile, native libraries, thread counts, and BLAS settings fixed. Record loading separately from inference, and distinguish the first inference from repeated calls on one loaded engine.
-
-Measure peak process RSS across loading and inference; see [memory measurement](memory.md#measuring-memory). Check raw-text fidelity alongside timing, especially omissions, negations, numbers, and names. Keep the per-run results under ignored `target/tmp/`.
+Use the [WAV quality target](#wav-quality-target) with `--device cpu --repeat 3` and each `--model-preset` on the same recordings. Keep the build profile, native libraries, thread counts, and BLAS settings fixed. Record loading separately from inference, and distinguish the first inference from repeated calls on one loaded engine. Keep each run's timings, [raw-text comparison](#recommended-ab-procedure), and [peak process RSS](memory.md#measuring-memory) under `target/tmp/`.
 
 ### Checkpoint Conversion Acceptance
 
 Use the [source-rebuild commands](README.md#source-rebuild) with an isolated model cache and `--keep-f16 --force` to exercise original checkpoint download, F16 conversion, and Q8_0 quantization for both Qwen sizes and both Moondream models. Also run one rebuild from a local original snapshot with `--checkpoint-dir`; verify that the supplied snapshot remains after success and failure. Existing Parakeet v3 `.nemo` rebuilding must continue to work.
 
-For each rebuilt model, open the retained F16 and resulting Q8_0 artifacts through `transcribe-file` and the actual daemon worker. Compare both against the original implementation on the same audio using the quality procedure above. A successful converter or quantizer exit alone is insufficient: check consequential omissions, negations, numbers/entities, silence, and chunk-boundary speech. Treat any existing runtime quality limitation as unresolved until these comparisons establish otherwise.
+For each rebuilt model, open the retained F16 and resulting Q8_0 artifacts through `transcribe-file` and the actual daemon worker. Follow the [reference comparison procedure](#recommended-ab-procedure) on the same audio, including silence and chunk-boundary speech. Keep known runtime quality limitations open until these comparisons establish a change.
 
 Check the [source-rebuild cache and retention behavior](README.md#source-rebuild) with the converter/network unavailable, `--force`, and injected conversion/quantization failures. Failed rebuilds must preserve the completed cached model. Confirm named-preset startup selects the completed artifact. Keep generated models and reports in ignored test directories.
 
@@ -344,7 +346,7 @@ Check:
 - releasing Control before Space, and Space before Control, each stops recording once;
 - releasing Alt or Option during contextual recording preserves the press-time mode and recording;
 - an occupied optional context shortcut warns without disabling the original shortcut on registered backends;
-- enabling `qwen.context_on_default_hotkey` and restarting applies context to the original shortcut and leaves the extra shortcut unregistered; disabling it and restarting restores ordinary dictation and the extra shortcut;
+- enabling `qwen.context_on_default_hotkey` and running `parakit restart` applies context to the original shortcut and leaves the extra shortcut unregistered. Disable it and run `parakit restart` again to check that ordinary dictation and the extra shortcut return;
 - on Windows, `Ctrl+Right Alt+Space` and, on AltGr layouts, `AltGr+Space` are consumed without recording while the extra shortcut is registered;
 - focus changes do not paste into the new target;
 - short speech is padded and transcribed, with ordinary inference below one second; silence leaves history and the receiving application unchanged;

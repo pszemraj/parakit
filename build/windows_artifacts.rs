@@ -232,8 +232,10 @@ fn write_windows_runtime_manifest(
     cuda: Option<CudaManifest>,
     vulkan: Option<VulkanManifest>,
 ) {
-    let mut required_files = Vec::with_capacity(runtime_dlls.len() + 1);
-    required_files.push("parakit.exe".to_string());
+    let mut required_files = vec!["parakit.exe".to_string()];
+    if cfg!(feature = "quantizer") {
+        required_files.push("crispasr-quantize.exe".to_string());
+    }
     required_files.extend(runtime_dlls.iter().cloned());
 
     let accelerator = if accelerators.cuda_enabled {

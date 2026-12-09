@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Run [`parakit doctor`](running.md#first-run) in the desktop session that launches parakit. Read the failing check first. For a running daemon, inspect [`parakit --verbose status`](running.md#daemon-control).
+Start with the failing [doctor check](running.md#first-run) or inspect the running daemon's [status](running.md#daemon-control).
 
 ## Hotkey Problems
 
@@ -12,7 +12,7 @@ If the helper fails to attach or `Ctrl+Space` passes through after an upgrade, f
 
 ## Qwen Context Has No Effect
 
-Check the active model in `parakit --verbose status` and recent dictations in `parakit history --plain`. For Qwen3-ASR, check the [context shortcut and history requirements](models/qwen3-asr.md#prior-dictation-context). On Windows or X11 with the registered hotkey backend, `parakit --verbose doctor` can check the optional shortcut before startup.
+Check the active model in `parakit status --verbose` and recent dictations in `parakit history --plain`. Follow the [context shortcut and history requirements](models/qwen3-asr.md#prior-dictation-context) and check shortcut registration on [Windows](windows-desktop.md#hotkey) or [X11](linux-desktop.md#shortcut-conflicts).
 
 ## Literal Space Appears
 
@@ -20,20 +20,29 @@ Follow the checks for [passive X11](linux-desktop.md#passive-x11-listen), [focus
 
 ## Text Does Not Insert
 
-1. Run `parakit test-paste "hello from parakit"` from a disposable text prompt with the daemon running. This exercises insertion without recording audio.
-2. Check `parakit doctor --deep` on [Linux](linux-desktop.md#deep-doctor-check), [macOS](macos-desktop.md#doctor---deep), or [Windows](windows-desktop.md#doctor---deep). The check depends on the selected insertion backend and mode.
-3. Inspect the target before retrying. For an unconfirmed paste, check the [logged outcome](logging.md#insertion-outcomes) and recover the transcript from [daemon history](running.md#daemon-control) or an enabled clipboard history manager.
-4. If the shortcut is wrong for the target, stop the daemon and restart with [the appropriate paste mode](running.md#insertion). For a target switch, focus rejection, or elevated Windows application, see [focus changes](running.md#focus-changes).
+With the daemon running, start a delayed [`test-paste`](running.md#daemon-control) from a terminal, then focus an empty field in the target app before the delay ends. The request sends input to the focused field.
+
+```bash
+sleep 3 && parakit test-paste "hello from parakit"
+```
+
+```powershell
+Start-Sleep -Seconds 3; parakit test-paste "hello from parakit"
+```
+
+1. Inspect the target before retrying. Check the [logged outcome](logging.md#insertion-outcomes) and use [transcript recovery](running.md#clipboard-staging-and-restore) if needed.
+2. Compare the configured [paste mode](running.md#insertion) and [focus checks](running.md#focus-changes) with the target. See [how to apply configuration or flag changes](configuration.md#validation-and-recovery).
+3. For a diagnostic that uses its own probe, see `parakit doctor --deep` on [Linux](linux-desktop.md#deep-doctor-check), [macOS](macos-desktop.md#doctor---deep), or [Windows](windows-desktop.md#doctor---deep). The check depends on the insertion backend and mode.
 
 ## macOS Paste Could Not Be Confirmed
 
 Inspect the target first. If the transcript is missing and the notification says it was copied, press `Cmd+V`. If the notification says the clipboard changed, recover the transcript with `parakit copy-last` when history is enabled.
 
-For a recurring warning in one app, run `sleep 3 && parakit test-paste "hello from parakit"` in a terminal and focus an empty field in the app during the delay. If the text lands but [paste confirmation](macos-desktop.md#insertion) keeps timing out, stop the daemon and restart with `parakit start --paste-mode direct` for that application.
+For recurring warnings in one app, use the [delayed paste test](#text-does-not-insert). If the text lands and [paste confirmation](macos-desktop.md#insertion) keeps timing out, try [direct mode](running.md#insertion).
 
 ## Wrong Microphone
 
-If speaking triggers the error tone or `parakit: no speech detected`, check `mic` in `parakit doctor` or `parakit --verbose status`. Select the desired default input in desktop sound settings, macOS System Settings > Sound > Input, or Windows Settings > System > Sound. On PipeWire or PulseAudio, compare the default source with the available inputs.
+If speaking triggers the error tone or `parakit: no speech detected`, check `mic` in `parakit doctor` or `parakit status --verbose`. Select the desired default input in desktop sound settings, macOS System Settings > Sound > Input, or Windows Settings > System > Sound. On PipeWire or PulseAudio, compare the default source with the available inputs.
 
 ```bash
 pactl get-default-source
@@ -45,11 +54,13 @@ See [microphone switching](running.md#microphone) for Bluetooth and device chang
 
 ## Model Reload Fails After Idle
 
-Read `model error` and the model filename in `parakit --verbose status`. Locate a cached model with `parakit cache list`, or check the custom path supplied with `-m` or `daemon.model`. Use `parakit --verbose doctor` to inspect visible devices, then press the hotkey to retry. Restart after changing the model path or device setting. See [idle model offload](running.md#idle-model-offload) or, for high memory use after offload, [allocation ownership](dev/memory.md#allocation-ownership).
+Read `model error` and the model filename in `parakit status --verbose`. Check the [model path or cache](running.md#model-cache) and [device visibility](running.md#device-selection), then press the hotkey to retry. To change the model or device, follow [configuration and recovery](configuration.md#validation-and-recovery). See [idle model offload](running.md#idle-model-offload) and [allocation ownership](dev/memory.md#allocation-ownership) for high memory use after offload.
 
 ## Build And Model Issues
 
 For a missing CrispASR path dependency, follow [submodule setup](build.md#install). For missing headers or libraries, check [native dependencies](build.md#native-dependencies). For model paths, cache inspection, or a fresh download, see [model cache](running.md#model-cache).
+
+If `crispasr-quantize` or `crispasr-quantize.exe` is missing, [add the quantizer to your existing install](build.md#install-the-q6_k-quantizer) and retry the failed `fetch` or `start` command.
 
 ## Downloads Behind A Corporate Proxy
 

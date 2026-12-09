@@ -29,9 +29,9 @@ An absent file at the default location uses the built-in defaults. An empty `PAR
 | `parakit config show` | Validate the file and display resolved values. Bare `parakit config` does the same. |
 | `parakit config edit` | Open the file with the [configured editor](#editor), creating the template first if needed. |
 
-`config show` prints a summary of file settings merged with built-in defaults. Use `parakit --verbose status` to inspect the [running daemon's settings](running.md#daemon-control). On Linux, the config summary lists the configured [insertion and hotkey backends](linux-desktop.md#insertion-selection-and-recovery). With `daemon.model` set, it reports the preset as inapplicable and precision as `(from model file)`.
+`config show` prints a summary of file settings merged with built-in defaults. Use `parakit status --verbose` to inspect the [running daemon's settings](running.md#daemon-control). On Linux, the config summary lists the configured [insertion and hotkey backends](linux-desktop.md#insertion-selection-and-recovery). With `daemon.model` set, it reports the preset as inapplicable and precision as `(from model file)`.
 
-Use `parakit --quiet config show` to validate without stdout. The flag also suppresses normal stdout from `config path` and `config init`.
+Use `parakit config show --quiet` to validate without stdout. The flag also suppresses normal stdout from `config path` and `config init`.
 
 ### Editor
 
@@ -63,7 +63,7 @@ parakit rules test "A representative dictation to clean."
 parakit rules list
 ```
 
-Run `parakit stop` and start it again with your usual [command and flags](running.md#background-use). Startup checks the model file, device, desktop input, microphone, and permissions. [Logging](logging.md) checks its output directory when a record is ready to write.
+Use [`parakit restart`](running.md#daemon-control) to load the edited file in a running daemon. Launch flags still take precedence. See [startup and diagnostics](running.md#first-run) for checks that run when the daemon opens.
 
 `config show`, `doctor`, `rules`, daemon startup, and PTT simulation load the file. You can repair invalid TOML with `config edit` and stop a running daemon with `parakit stop`. The other config and daemon control commands, `fetch`, `cache`, and Linux `ibus` commands run independently of the file contents.
 
@@ -104,7 +104,7 @@ Inherit it from the desktop session. An XWayland DISPLAY never enables XTest ins
 
 ### `XDG_SESSION_TYPE`
 
-Linux. A case-insensitive `wayland` selects Wayland session handling. See [Linux desktop input](linux-desktop.md). An empty value counts as present for the `WAYLAND_DISPLAY` check.
+Linux. A case-insensitive `wayland` selects Wayland session handling. Any other set value, including an empty string, skips the `WAYLAND_DISPLAY` fallback. See [Linux desktop input](linux-desktop.md).
 
 ### `WAYLAND_DISPLAY`
 
@@ -112,7 +112,7 @@ Linux. Consulted only when XDG_SESSION_TYPE is absent. A nonempty value is then 
 
 ### `XAUTHORITY`
 
-Linux. Only reported by `parakit --verbose doctor` and by startup failure messages. parakit makes no decision from it. The X11 libraries read it themselves.
+Linux. Only reported by `parakit doctor --verbose` and by startup failure messages. parakit makes no decision from it. The X11 libraries read it themselves.
 
 ### `USER`
 
@@ -124,7 +124,7 @@ Windows. Each model open sets these to the effective daemon.threads count, 1, an
 
 ### Native Inference Controls
 
-These controls have no TOML keys or CLI flags. Parakit preserves existing values, including empty strings. Set overrides in the launching environment and restart after changes.
+These controls have no TOML keys or CLI flags. Parakit preserves existing values, including empty strings. See [daemon control](running.md#daemon-control) to change the launch environment.
 
 Every command defaults `CRISPASR_FC_PW_Q8` and `CRISPASR_FC_FUSED_QKV` to `0` at process start. The native library caches these two controls after the first read.
 
@@ -161,7 +161,7 @@ The CUDA runtime accepts a comma-separated list of NVIDIA GPU indices or UUIDs. 
 
 ### `GGML_VK_VISIBLE_DEVICES`
 
-The Vulkan backend accepts a comma-separated list of physical-device indices in the GPU0, GPU1 order of `vulkaninfo --summary`. An empty value hides all Vulkan devices. An invalid index disables the Vulkan backend. The Vulkan0, Vulkan1 names in `parakit --verbose doctor` number only the visible devices, so they can differ from driver indices.
+The Vulkan backend accepts a comma-separated list of physical-device indices in the GPU0, GPU1 order of `vulkaninfo --summary`. An empty value hides all Vulkan devices. An invalid index disables the Vulkan backend. The Vulkan0, Vulkan1 names in `parakit doctor --verbose` number only the visible devices, so they can differ from driver indices.
 
 ### `HF_ENDPOINT`
 
@@ -182,5 +182,4 @@ Read by the HTTP client library (reqwest's system-proxy support), in upper and l
 
 ### `PATH`
 
-`parakit fetch --from-source` searches it for `python3` or `python`, the model's converter (`convert-parakeet-to-gguf.py` or `convert-qwen3-asr-to-gguf.py`), and `download_asr_checkpoint.py` when downloading an original Hugging Face checkpoint. Both source rebuilds and Q6_K preparation require `crispasr-quantize` here (`crispasr-quantize.exe` on Windows).
-`parakit config edit` relies on it to find the editor program.
+See [source rebuild tools](dev/README.md#source-rebuild), [quantizer lookup](build.md#install-the-q6_k-quantizer), and [editor selection](#editor).

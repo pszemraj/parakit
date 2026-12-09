@@ -480,6 +480,7 @@ fn template_documents_exactly_the_accepted_keys() {
     assert_documents_accepted_keys("config::TEMPLATE", TEMPLATE);
 
     assert_model_alternatives_load("template-uncommented", TEMPLATE);
+    assert!(TEMPLATE.contains("Uncached q6_k requires the optional crispasr-quantize helper"));
 }
 
 #[test]

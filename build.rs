@@ -33,6 +33,8 @@ use native_link::cmake_bool;
 mod native_correctness;
 #[path = "build/openblas_roots.rs"]
 mod openblas_roots;
+#[path = "build/quantizer.rs"]
+mod quantizer;
 #[path = "build/static_link.rs"]
 mod static_link;
 use openblas_roots::{
@@ -69,11 +71,13 @@ fn main() {
     println!("cargo:rerun-if-env-changed=BLAS_LIBRARIES");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=build/ibus.rs");
+    println!("cargo:rerun-if-changed=build/quantizer.rs");
     println!("cargo:rerun-if-changed=build/native_link.rs");
     println!("cargo:rerun-if-changed=build/static_link.rs");
     println!("cargo:rerun-if-changed=build/native_correctness.rs");
     println!("cargo:rerun-if-changed=build/native_correctness.cmake");
     println!("cargo:rerun-if-changed=build/native/qwen_correctness.hpp");
+    println!("cargo:rerun-if-changed=build/native/gguf_loader_windows.cpp");
     println!("cargo:rerun-if-changed=build/openblas_roots.rs");
     println!("cargo:rerun-if-changed=build/unix_openblas.rs");
     println!("cargo:rerun-if-changed=build/windows_openblas.rs");
@@ -86,6 +90,9 @@ fn main() {
     ibus::build();
     native_link::emit_cpp_runtime();
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    if cargo_feature("quantizer") {
+        quantizer::build(&manifest_dir.join("vendor/CrispASR"));
+    }
     if bundled {
         native_link::build_device_shim(
             &locate_source(&manifest_dir),
@@ -156,6 +163,16 @@ fn main() {
         .define("CMAKE_BUILD_WITH_INSTALL_RPATH", "OFF")
         .define("CMAKE_INSTALL_RPATH_USE_LINK_PATH", "OFF");
 
+    if target_is_windows() {
+        println!(
+            "cargo:rerun-if-changed={}",
+            src_dir.join("src/core/gguf_loader.cpp").display()
+        );
+        cfg.define(
+            "PARAKIT_WINDOWS_GGUF_LOADER_SOURCE",
+            manifest_dir.join("build/native/gguf_loader_windows.cpp"),
+        );
+    }
     configure_windows_msvc_release(&mut cfg);
     let accelerators = AcceleratorConfig::from_env();
 

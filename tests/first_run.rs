@@ -23,6 +23,58 @@ fn fresh_parakit(root: &Path) -> Command {
     command
 }
 
+#[cfg(unix)]
+#[test]
+fn replacement_attempts_a_desktop_notification_only_after_preflight_passes() {
+    use std::io::Read;
+
+    let root = common::fixture_root_with_files("first-run", "restart-notification", &["blocked"])
+        .canonicalize()
+        .unwrap();
+    let config = root.join("config.toml");
+    for (replacement, valid) in [(false, true), (true, false), (true, true)] {
+        std::fs::write(&config, if valid { "" } else { "[daemon" }).unwrap();
+        let (mut reply, writer) = std::io::pipe().unwrap();
+        let mut cmd = fresh_parakit(&root);
+        cmd.arg("start")
+            .env("PARAKIT_CONFIG_PATH", &config)
+            .env("XDG_SESSION_TYPE", "x11")
+            .env("DISPLAY", ":99")
+            // A regular file in the lock path fails startup after the checks.
+            .env("XDG_RUNTIME_DIR", root.join("blocked"))
+            .env("XDG_CACHE_HOME", root.join("blocked"))
+            // Make delivery fail without contacting the user's desktop on Linux or macOS.
+            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null")
+            .env("PATH", &root)
+            .env_remove("PARAKIT_RESTART_WAIT_FOR_LOCK");
+        if replacement {
+            cmd.env("PARAKIT_RESTART_WAIT_FOR_LOCK", "preflight");
+        }
+        let output = cmd.stdin(writer).output().unwrap();
+        drop(cmd); // Close the parent's copy of the preflight writer.
+        let mut response = String::new();
+        reply.read_to_string(&mut response).unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        if valid {
+            assert!(stderr.contains("create daemon lock dir"), "{stderr}");
+        } else {
+            assert!(
+                response.contains("failed to parse config file"),
+                "{response}"
+            );
+        }
+        if replacement && valid {
+            assert_eq!(response.trim(), r#""Ready""#);
+        }
+        assert_eq!(
+            stderr.contains("desktop notification failed:"),
+            replacement && valid,
+            "{stderr}"
+        );
+    }
+}
+
 #[test]
 fn cached_fetch_confirms_success_and_prints_an_exact_start_command_offline() {
     let root = common::fixture_root_with_files(
@@ -60,6 +112,55 @@ fn cached_fetch_confirms_success_and_prints_an_exact_start_command_offline() {
     );
     assert!(String::from_utf8_lossy(&rebuilt.stdout)
         .contains("parakit start --model-preset parakeet-ultra --quantize q8_0"));
+    #[cfg(windows)]
+    {
+        use parakit::model::{F16_FILENAME, NEMO_FILENAME};
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let models = root.join("models");
+        let v3_f16 = models.join(F16_FILENAME);
+        common::touch(&v3_f16);
+        for (preset, input) in [
+            (
+                "parakeet-ultra",
+                ultra.with_file_name("parakeet-ultra-f16.gguf"),
+            ),
+            ("parakeet-v3", models.join(NEMO_FILENAME)),
+        ] {
+            common::touch(&input);
+            let held = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1) // FILE_SHARE_READ, without FILE_SHARE_DELETE
+                .open(&input)
+                .unwrap();
+            let fetch = || {
+                fresh_parakit(&root)
+                    .args(["fetch", "--from-source", "--model-preset", preset])
+                    .output()
+                    .unwrap()
+            };
+            let blocked = fetch();
+            assert!(blocked.status.success(), "{blocked:?}");
+            assert!(String::from_utf8_lossy(&blocked.stdout).contains("model ready:"));
+            assert!(
+                String::from_utf8_lossy(&blocked.stderr).contains("temporary input cleanup failed")
+            );
+            assert!(input.is_file());
+            if preset == "parakeet-v3" {
+                assert!(
+                    !v3_f16.exists(),
+                    "the other intermediate can still be removed"
+                );
+            }
+            drop(held);
+            let retry = fetch();
+            assert!(
+                retry.status.success() && retry.stderr.is_empty(),
+                "{retry:?}"
+            );
+            assert!(!input.exists());
+        }
+    }
     let legacy = fresh_parakit(&root)
         .args(["fetch", "--model-preset", "parakeet-v3"])
         .output()

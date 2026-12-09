@@ -83,6 +83,8 @@ pub(crate) enum Commands {
     Status,
     /// Stop a running daemon over the local control socket.
     Stop,
+    /// Relaunch the running daemon with its original arguments.
+    Restart,
     /// Copy a transcript remembered by the running daemon.
     CopyLast(HistoryRefCli),
     /// Browse remembered transcripts in a terminal, or print their listing in a pipe.
@@ -160,7 +162,7 @@ pub(crate) struct StartCli {
     #[arg(long, value_enum)]
     pub(crate) model_preset: Option<ModelPreset>,
 
-    /// Preset precision: q8_0 (default) or locally cached q6_k. Acquire it automatically when missing.
+    /// Preset precision: q8_0 (default) or q6_k. First-time Q6_K preparation requires the optional crispasr-quantize tool.
     #[arg(long, value_enum, conflicts_with = "model")]
     pub(crate) quantize: Option<ModelQuantization>,
 
@@ -299,6 +301,33 @@ impl StartCli {
             config.daemon.model.as_deref(),
             config.daemon.model_preset,
         )
+    }
+
+    /// Resolve the model and check that it can use the supplied CLI options.
+    ///
+    /// # Returns
+    ///
+    /// The selected local model path or hosted preset.
+    ///
+    /// # Errors
+    ///
+    /// Reports conflicting model options or a preset that cannot use explicit Qwen controls.
+    pub(crate) fn checked_model_selection(
+        &self,
+        config: &ConfigFile,
+    ) -> anyhow::Result<ModelSelection> {
+        let selection = self.effective_model_selection(config)?;
+        if matches!(selection, ModelSelection::Local(_)) && self.quantize.is_some() {
+            anyhow::bail!(
+                "--quantize selects a preset's precision; use --model-preset to override daemon.model"
+            );
+        }
+        if self.has_qwen_controls()
+            && matches!(&selection, ModelSelection::Preset(preset) if preset.backend() != "qwen3")
+        {
+            anyhow::bail!("Qwen controls require a Qwen3-ASR model");
+        }
+        Ok(selection)
     }
 
     /// Resolve and validate Qwen controls before model acquisition.
@@ -498,7 +527,7 @@ pub(crate) struct FetchCli {
     #[arg(long, value_enum, conflicts_with_all = ["source", "file", "sha256"])]
     pub(crate) model_preset: Option<ModelPreset>,
 
-    /// Acquire hosted q8_0 or cache local q6_k made from the preset's F16 GGUF.
+    /// Download hosted q8_0 or use the optional crispasr-quantize tool to prepare q6_k from the preset's F16 GGUF.
     #[arg(
         long,
         value_enum,

@@ -36,6 +36,14 @@ function Get-DefaultInstallDir {
     return (Join-Path $env:LOCALAPPDATA "Programs\parakit")
 }
 
+function Assert-ExistingParakitInstall {
+    param([string]$Path)
+
+    if (-not (Test-Path -LiteralPath (Join-Path $Path "parakit.exe") -PathType Leaf)) {
+        throw "No Parakit installation found at $Path. Use --with-quantizer for a full install, or pass --install-dir with the existing app directory."
+    }
+}
+
 function Test-Command {
     param(
         [Parameter(Mandatory = $true)]

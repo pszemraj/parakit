@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const SINGLETON_START_WAIT: Duration = Duration::from_millis(100);
+// The replacement may start before the old daemon finishes worker shutdown.
+const SINGLETON_RESTART_WAIT: Duration = Duration::from_secs(10);
 const SINGLETON_RETRY_INTERVAL: Duration = Duration::from_millis(5);
 
 use super::hotkey::HotkeyBackend;
@@ -56,6 +58,7 @@ pub fn ensure_hotkey_ready(backend: HotkeyBackend) -> Result<()> {
 /// * `deep` - Run the platform insertion smoke test when true.
 /// * `backend` - Selected hotkey backend to validate.
 /// * `focus_source` - Resolved insertion transport and native connection.
+/// * `model_device` - Result of checking the local model and requested device prerequisites.
 ///
 /// # Returns
 ///
@@ -67,6 +70,7 @@ pub fn print_doctor(
     deep: bool,
     backend: HotkeyBackend,
     focus_source: &FocusSource,
+    model_device: &Result<()>,
 ) -> bool {
     #[cfg(target_os = "linux")]
     let native_probe = focus_source
@@ -108,7 +112,7 @@ pub fn print_doctor(
     } else {
         format!("{} preflight", paste_mode.label())
     };
-    let ok = doctor_ready(&report, &daemon_lock, &mic, &insertion);
+    let ok = doctor_ready(&report, &daemon_lock, &mic, &insertion, model_device);
 
     if quiet {
         return ok;
@@ -117,7 +121,14 @@ pub fn print_doctor(
     // Readiness decides the exit status; a closed stdout only cuts the report
     // short.
     let _ = if verbose {
-        print_doctor_details(&report, &daemon_lock, &mic, &insertion, &insertion_label)
+        print_doctor_details(
+            &report,
+            &daemon_lock,
+            &mic,
+            &insertion,
+            &insertion_label,
+            model_device,
+        )
     } else {
         print_doctor_summary(
             &report,
@@ -125,6 +136,7 @@ pub fn print_doctor(
             &mic,
             &insertion,
             &insertion_label,
+            model_device,
             ok,
         )
     };
@@ -152,6 +164,7 @@ fn print_doctor_summary(
     mic: &Result<super::audio::MicInfo>,
     insertion: &Result<()>,
     insertion_label: &str,
+    model_device: &Result<()>,
     ok: bool,
 ) -> Result<()> {
     outln!("parakit doctor: {}", if ok { "OK" } else { "FAIL" })?;
@@ -168,18 +181,26 @@ fn print_doctor_summary(
         Ok(()) => print_status_line("insertion", true, insertion_label)?,
         Err(err) => print_status_line("insertion", false, &format!("{err:#}"))?,
     }
+    print_model_device_status(model_device)?;
 
     if !ok {
-        outln!("  details:   parakit --verbose doctor")?;
+        outln!("  details:     parakit doctor --verbose")?;
     }
     Ok(())
 }
 
 fn print_status_line(label: &str, ok: bool, detail: &str) -> Result<()> {
     outln!(
-        "  {label:<10} {} ({detail})",
+        "  {label:<12} {} ({detail})",
         if ok { "OK " } else { "FAIL" }
     )
+}
+
+fn print_model_device_status(model_device: &Result<()>) -> Result<()> {
+    match model_device {
+        Ok(()) => print_status_line("model/device", true, "local prerequisites"),
+        Err(err) => print_status_line("model/device", false, &format!("{err:#}")),
+    }
 }
 
 fn print_doctor_details(
@@ -188,6 +209,7 @@ fn print_doctor_details(
     mic: &Result<super::audio::MicInfo>,
     insertion: &Result<()>,
     insertion_label: &str,
+    model_device: &Result<()>,
 ) -> Result<()> {
     outln!("{}", report.details.trim_end())?;
     match daemon_lock {
@@ -211,6 +233,7 @@ fn print_doctor_details(
         Ok(()) => outln!("  insertion:     OK ({insertion_label})")?,
         Err(err) => outln!("  insertion:     FAIL ({err:#})")?,
     }
+    print_model_device_status(model_device)?;
     outln!("  build:")?;
     for line in build_info::diagnostic_lines() {
         outln!("    {line}")?;
@@ -254,8 +277,13 @@ fn doctor_ready(
     daemon_lock: &Result<()>,
     mic: &Result<super::audio::MicInfo>,
     insertion: &Result<()>,
+    model_device: &Result<()>,
 ) -> bool {
-    !report.blocking && daemon_lock.is_ok() && mic.is_ok() && insertion.is_ok()
+    !report.blocking
+        && daemon_lock.is_ok()
+        && mic.is_ok()
+        && insertion.is_ok()
+        && model_device.is_ok()
 }
 
 /// Acquire the per-user daemon lock.
@@ -268,9 +296,14 @@ fn doctor_ready(
 ///
 /// Returns an error if the runtime directory cannot be created, the lock file
 /// cannot be opened, or another process already holds the lock.
-pub(crate) fn acquire_singleton_lock() -> Result<DaemonLock> {
+pub(crate) fn acquire_singleton_lock(restarting: bool) -> Result<DaemonLock> {
     let path = singleton_lock_path()?;
-    acquire_singleton_lock_at(&path, SINGLETON_START_WAIT)
+    let wait = if restarting {
+        SINGLETON_RESTART_WAIT
+    } else {
+        SINGLETON_START_WAIT
+    };
+    acquire_singleton_lock_at(&path, wait)
 }
 
 /// Check an existing daemon lock without creating runtime state.
