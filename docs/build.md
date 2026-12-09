@@ -141,7 +141,7 @@ When `PARAKIT_BLAS` is set, Cargo reports the requested and selected modes. The 
 
 ## CrispASR And Backends
 
-Parakit's [build script](../build.rs) obtains archives and runtime dependencies from CMake's File API. The [native manifests](../native) compile the Rust bindings from the submodule. See the pinned [CrispASR v0.8.49 source](https://github.com/CrispStrobe/CrispASR/tree/d94264379dada437aa4ea9163eb34ffe4554422a) and the [IBus thread model](dev/architecture.md#thread-model).
+Parakit's [build script](../build.rs) obtains archives and runtime dependencies from CMake's File API. The [native manifests](../native) compile the Rust bindings from the submodule. See the pinned [CrispASR v0.8.58 source](https://github.com/CrispStrobe/CrispASR/tree/ce620b0cf3686d3a1a98ad1777ab85005aba5d7f) and the [IBus thread model](dev/architecture.md#thread-model).
 
 The [native build hook](../build/native_correctness.cmake) substitutes patched session and orchestration sources generated under Cargo's `OUT_DIR`. The patches reject partial utterances on chunk failure, require Qwen to reach EOS, restrict language-metadata parsing to the output header, and retain recoverable quiet clauses around louder speech. Gap recovery stays quiet while native warnings such as the streamed-encoding fallback remain visible.
 

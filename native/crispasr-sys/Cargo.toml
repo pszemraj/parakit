@@ -1,6 +1,6 @@
 [package]
 name = "crispasr-sys"
-version = "0.8.49"
+version = "0.8.58"
 edition = "2021"
 license = "MIT"
 publish = false

@@ -760,14 +760,14 @@ dependencies = [
 
 [[package]]
 name = "crispasr"
-version = "0.8.49"
+version = "0.8.58"
 dependencies = [
  "crispasr-sys",
 ]
 
 [[package]]
 name = "crispasr-sys"
-version = "0.8.49"
+version = "0.8.58"
 
 [[package]]
 name = "crossbeam-channel"
