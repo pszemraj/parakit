@@ -1,9 +1,10 @@
 //! Command-line interface definitions for the `parakit` binary.
 
 use clap::{Args, Parser, Subcommand};
-use parakit::inference::DeviceMode;
-use parakit::model::{resolve_model_selection, ModelPreset, ModelQuantization, ModelSelection};
-use parakit::qwen::QwenOptions;
+use parakit::inference::{DeviceMode, InferenceOptions};
+use parakit::model::{
+    resolve_model_selection, BackendFamily, ModelPreset, ModelQuantization, ModelSelection,
+};
 use parakit::rules::CleaningProfile;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
@@ -323,32 +324,32 @@ impl StartCli {
             );
         }
         if self.has_qwen_controls()
-            && matches!(&selection, ModelSelection::Preset(preset) if preset.backend() != "qwen3")
+            && matches!(&selection, ModelSelection::Preset(preset) if preset.backend() != BackendFamily::Qwen3)
         {
             anyhow::bail!("Qwen controls require a Qwen3-ASR model");
         }
         Ok(selection)
     }
 
-    /// Resolve and validate Qwen controls before model acquisition.
+    /// Resolve and validate inference controls before model acquisition.
     ///
     /// # Returns
-    /// The effective Qwen options.
+    /// The effective inference options.
     ///
     /// # Errors
     /// Returns an error for an unsupported language or token budget.
-    pub(crate) fn effective_qwen_options(
+    pub(crate) fn effective_inference_options(
         &self,
         config: &ConfigFile,
-    ) -> anyhow::Result<QwenOptions> {
-        let mut options = config.qwen.options();
+    ) -> anyhow::Result<InferenceOptions> {
+        let mut options = config.inference_options();
         if let Some(language) = &self.qwen_language {
-            options.language = Some(language.clone());
+            options.qwen.language = Some(language.clone());
         }
         if let Some(max_new_tokens) = self.qwen_max_new_tokens {
-            options.max_new_tokens = max_new_tokens as usize;
+            options.qwen.max_new_tokens = max_new_tokens as usize;
         }
-        options.validate().map_err(anyhow::Error::msg)?;
+        options.qwen.validate().map_err(anyhow::Error::msg)?;
         Ok(options)
     }
 

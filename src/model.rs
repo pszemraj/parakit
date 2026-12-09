@@ -5,6 +5,84 @@ use anyhow::{Context, Result};
 use directories::BaseDirs;
 use std::path::{Path, PathBuf};
 
+/// A CrispASR backend family with Parakit-specific inference controls.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BackendFamily {
+    /// NVIDIA Parakeet and its derivatives.
+    Parakeet,
+    /// Qwen3-ASR.
+    Qwen3,
+    /// Cohere Transcribe 2 and Transcribe 2 Nano.
+    CohereV2,
+}
+
+impl BackendFamily {
+    /// Return the canonical backend name used by CrispASR.
+    ///
+    /// # Returns
+    /// The native backend identifier.
+    pub const fn as_crispasr_str(self) -> &'static str {
+        match self {
+            Self::Parakeet => "parakeet",
+            Self::Qwen3 => "qwen3",
+            Self::CohereV2 => "cohere_v2",
+        }
+    }
+
+    /// Map a native backend name to a known family.
+    ///
+    /// # Returns
+    /// The matching family, or `None` for other backend names.
+    pub fn from_crispasr_str(backend: &str) -> Option<Self> {
+        match backend {
+            "parakeet" => Some(Self::Parakeet),
+            "qwen3" => Some(Self::Qwen3),
+            "cohere_v2" => Some(Self::CohereV2),
+            _ => None,
+        }
+    }
+
+    /// # Returns
+    /// Whether the backend accepts prior dictation as context.
+    pub const fn supports_prior_context(self) -> bool {
+        matches!(self, Self::Qwen3)
+    }
+
+    /// # Returns
+    /// Whether the backend exposes clean and verbatim transcription modes.
+    pub const fn supports_transcript_mode(self) -> bool {
+        matches!(self, Self::CohereV2)
+    }
+
+    /// # Returns
+    /// Whether warmup must decode a speech sample to verify readiness.
+    pub const fn needs_readiness_probe(self) -> bool {
+        matches!(self, Self::Qwen3)
+    }
+
+    /// # Returns
+    /// Whether the backend accepts a source language hint.
+    pub const fn supports_language_hint(self) -> bool {
+        matches!(self, Self::Qwen3 | Self::CohereV2)
+    }
+
+    /// # Returns
+    /// The prefix used for the backend's native stderr messages.
+    pub const fn native_stderr_prefix(self) -> &'static str {
+        match self {
+            Self::Parakeet => "parakeet: ",
+            Self::Qwen3 => "qwen3_asr: ",
+            Self::CohereV2 => "cohere_v2: ",
+        }
+    }
+}
+
+impl std::fmt::Display for BackendFamily {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_crispasr_str())
+    }
+}
+
 /// Weight format acquired for a named preset.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, clap::ValueEnum, serde::Deserialize)]
 pub enum ModelQuantization {
@@ -80,7 +158,7 @@ struct PresetMetadata {
     revision: &'static str,
     source_revision: Option<&'static str>,
     source_repo: Option<&'static str>,
-    backend: &'static str,
+    backend: BackendFamily,
 }
 
 impl ModelPreset {
@@ -95,7 +173,7 @@ impl ModelPreset {
                 revision: "8878172f3c45ba231fac8cfd4aff2542b13bc875",
                 source_revision: None,
                 source_repo: None,
-                backend: "parakeet",
+                backend: BackendFamily::Parakeet,
             },
             Self::ParakeetV3 => &PresetMetadata {
                 id: "parakeet-v3",
@@ -104,7 +182,7 @@ impl ModelPreset {
                 revision: "main",
                 source_revision: None,
                 source_repo: None,
-                backend: "parakeet",
+                backend: BackendFamily::Parakeet,
             },
             Self::Qwen3Asr06b => &PresetMetadata {
                 id: "qwen3-asr-0.6b",
@@ -113,7 +191,7 @@ impl ModelPreset {
                 revision: "58bd3202f835f46b24b17142cb503b0860c737a5",
                 source_revision: Some("5eb144179a02acc5e5ba31e748d22b0cf3e303b0"),
                 source_repo: Some("Qwen/Qwen3-ASR-0.6B"),
-                backend: "qwen3",
+                backend: BackendFamily::Qwen3,
             },
             Self::Qwen3Asr17b => &PresetMetadata {
                 id: "qwen3-asr-1.7b",
@@ -122,7 +200,7 @@ impl ModelPreset {
                 revision: "674df5d44b50a63e7102a18895ed20e3f91de301",
                 source_revision: Some("7278e1e70fe206f11671096ffdd38061171dd6e5"),
                 source_repo: Some("Qwen/Qwen3-ASR-1.7B"),
-                backend: "qwen3",
+                backend: BackendFamily::Qwen3,
             },
             Self::ParakeetUltra => &PresetMetadata {
                 id: "parakeet-ultra",
@@ -131,7 +209,7 @@ impl ModelPreset {
                 revision: "252cd632a21e98ba5edbdeb61c7274d01c54cb73",
                 source_revision: Some("73175eb7aeb0d82f1e2a6b53b3aabc10a90bcd0b"),
                 source_repo: Some("moondream/parakeet-ultra"),
-                backend: "parakeet",
+                backend: BackendFamily::Parakeet,
             },
             Self::ParakeetRedux => &PresetMetadata {
                 id: "parakeet-redux",
@@ -140,7 +218,7 @@ impl ModelPreset {
                 revision: "3f288b7fb33caff80f1424bd5ea1cecaf9808209",
                 source_revision: Some("2bf128600aac4b16946f7ed8372e56117fe5e23b"),
                 source_repo: Some("moondream/parakeet-redux"),
-                backend: "parakeet",
+                backend: BackendFamily::Parakeet,
             },
         }
     }
@@ -203,8 +281,8 @@ impl ModelPreset {
     ///
     /// # Returns
     ///
-    /// `qwen3` for Qwen3-ASR or `parakeet` for the Parakeet models.
-    pub const fn backend(self) -> &'static str {
+    /// The inference backend family for this preset.
+    pub const fn backend(self) -> BackendFamily {
         self.metadata().backend
     }
 }
@@ -469,6 +547,37 @@ mod preset_tests {
     use clap::ValueEnum;
 
     #[test]
+    fn backend_names_and_capabilities_follow_family() {
+        for (family, name, context, mode, readiness, language) in [
+            (
+                BackendFamily::Parakeet,
+                "parakeet",
+                false,
+                false,
+                false,
+                false,
+            ),
+            (BackendFamily::Qwen3, "qwen3", true, false, true, true),
+            (
+                BackendFamily::CohereV2,
+                "cohere_v2",
+                false,
+                true,
+                false,
+                true,
+            ),
+        ] {
+            assert_eq!(family.as_crispasr_str(), name);
+            assert_eq!(BackendFamily::from_crispasr_str(name), Some(family));
+            assert_eq!(family.supports_prior_context(), context, "{family}");
+            assert_eq!(family.supports_transcript_mode(), mode, "{family}");
+            assert_eq!(family.needs_readiness_probe(), readiness, "{family}");
+            assert_eq!(family.supports_language_hint(), language, "{family}");
+        }
+        assert_eq!(BackendFamily::from_crispasr_str("whisper"), None);
+    }
+
+    #[test]
     fn preset_names_round_trip_and_artifacts_follow_acquisition_policy() {
         let pinned_revision = |revision: &str| {
             revision.len() == 40 && revision.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -498,9 +607,9 @@ mod preset_tests {
                 "{id}: hosted artifact must be Q8_0"
             );
             let backend = if matches!(preset, ModelPreset::Qwen3Asr06b | ModelPreset::Qwen3Asr17b) {
-                "qwen3"
+                BackendFamily::Qwen3
             } else {
-                "parakeet"
+                BackendFamily::Parakeet
             };
             assert_eq!(preset.backend(), backend);
             if preset == ModelPreset::ParakeetV3 {

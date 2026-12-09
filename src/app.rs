@@ -12,11 +12,10 @@ use config_command::run_config_command;
 use parakit::data_log::DataLogger;
 use parakit::fetch::{self, FetchOptions, FetchSource};
 use parakit::gguf;
-use parakit::inference::{default_thread_count, DeviceMode, Engine};
+use parakit::inference::{default_thread_count, DeviceMode, Engine, InferenceOptions};
 use parakit::model;
-use parakit::model::{ModelPreset, ModelQuantization, ModelSelection};
+use parakit::model::{BackendFamily, ModelPreset, ModelQuantization, ModelSelection};
 use parakit::outln;
-use parakit::qwen::QwenOptions;
 use parakit::rules;
 use simulation::run_ptt_audio_simulation;
 use std::ffi::{c_char, c_void, CStr};
@@ -493,7 +492,9 @@ fn run_daemon(
         recipe,
     } = opened?;
     let model_dtype = model_dtype_label(&model_path);
-    let context_shortcut_enabled = engine.qwen_options().is_some()
+    let context_shortcut_enabled = engine
+        .backend_family()
+        .is_some_and(BackendFamily::supports_prior_context)
         && config
             .qwen
             .context_shortcut_enabled(config.daemon.effective_transcript_history());
@@ -889,15 +890,13 @@ fn open_cli_engine(
         model_preset: engine_config.model_preset,
         threads: engine_config.threads,
         device_mode: engine_config.device_mode,
-        #[cfg(feature = "bundled")]
-        backend: String::new(),
-        qwen: engine_config.qwen,
+        backend: None,
+        inference: engine_config.inference,
         verbose,
     };
     let (engine, device_summary) = recipe.open(log)?;
-    #[cfg(feature = "bundled")]
     let recipe = EngineRecipe {
-        backend: engine.backend().to_owned(),
+        backend: engine.backend_family(),
         ..recipe
     };
     Ok(OpenedEngine {
@@ -921,7 +920,7 @@ struct EngineConfig {
     model_preset: Option<ModelPreset>,
     threads: usize,
     device_mode: DeviceMode,
-    qwen: QwenOptions,
+    inference: InferenceOptions,
 }
 
 fn resolve_engine_config<F>(
@@ -949,7 +948,7 @@ where
     V: FnOnce(DeviceMode) -> Result<()>,
 {
     let device_mode = start.effective_device(config);
-    let qwen = start.effective_qwen_options(config)?;
+    let inference = start.effective_inference_options(config)?;
     let selection = start.checked_model_selection(config)?;
     let quantization = start.effective_quantization(config);
     validate_device(device_mode)?;
@@ -973,7 +972,7 @@ where
         model_preset,
         threads,
         device_mode,
-        qwen,
+        inference,
     })
 }
 
@@ -981,7 +980,7 @@ fn ensure_qwen_model(path: &Path) -> Result<()> {
     model::validate_model_file(path)?;
     let path = path.to_str().context("model path is not valid UTF-8")?;
     let backend = crispasr::Session::detect_backend(path).map_err(anyhow::Error::msg)?;
-    if backend != "qwen3" {
+    if BackendFamily::from_crispasr_str(&backend) != Some(BackendFamily::Qwen3) {
         anyhow::bail!("Qwen controls require a Qwen3-ASR model (detected {backend})");
     }
     Ok(())

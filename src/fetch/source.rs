@@ -4,7 +4,7 @@ use super::{
     acquire_artifact_lock, clean_model_intermediate, convert_f16, ensure_q8, find_quantizers,
     preset_cache_path, python_with_imports, run_command, tool_path, FetchOptions,
 };
-use crate::model::{ModelPreset, HF_ENDPOINT_ENV, HF_TOKEN_ENV};
+use crate::model::{BackendFamily, ModelPreset, HF_ENDPOINT_ENV, HF_TOKEN_ENV};
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -99,7 +99,7 @@ pub(super) fn run(
             }
             run_command(&mut command, "download original Hugging Face checkpoint")?;
         }
-        let input_flag = if preset.backend() == "qwen3" {
+        let input_flag = if preset.backend() == BackendFamily::Qwen3 {
             "--input"
         } else {
             "--hf"
@@ -128,7 +128,7 @@ fn converter_path(preset: ModelPreset) -> Result<PathBuf> {
 }
 
 fn converter_filename(preset: ModelPreset) -> &'static str {
-    if preset.backend() == "qwen3" {
+    if preset.backend() == BackendFamily::Qwen3 {
         "convert-qwen3-asr-to-gguf.py"
     } else {
         "convert-parakeet-to-gguf.py"
@@ -137,7 +137,7 @@ fn converter_filename(preset: ModelPreset) -> &'static str {
 
 fn conversion_python(preset: ModelPreset, download: bool) -> Result<PathBuf> {
     let mut imports = "import gguf, numpy, torch, safetensors".to_string();
-    if preset.backend() == "parakeet" {
+    if preset.backend() == BackendFamily::Parakeet {
         imports.push_str(", sentencepiece, yaml, librosa");
     }
     if download {

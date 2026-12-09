@@ -9,8 +9,8 @@ use clap::Parser;
 use parakit::audio_file::prepare_wav_for_model;
 use parakit::fetch;
 use parakit::gguf;
-use parakit::inference::{default_thread_count, DeviceMode, Engine};
-use parakit::model::{resolve_model_selection, ModelPreset, ModelSelection};
+use parakit::inference::{default_thread_count, DeviceMode, Engine, InferenceOptions};
+use parakit::model::{resolve_model_selection, BackendFamily, ModelPreset, ModelSelection};
 use parakit::qwen::{normalize_qwen_language, QwenOptions};
 use parakit::warmup;
 use std::num::NonZeroUsize;
@@ -86,7 +86,7 @@ fn main() -> Result<()> {
     let explicit_qwen = cli.qwen_language.is_some() || cli.qwen_max_new_tokens.is_some();
     let selection = resolve_model_selection(cli.model.as_deref(), cli.model_preset, None, None)?;
     if explicit_qwen
-        && matches!(&selection, ModelSelection::Preset(preset) if preset.backend() != "qwen3")
+        && matches!(&selection, ModelSelection::Preset(preset) if preset.backend() != BackendFamily::Qwen3)
     {
         anyhow::bail!("Qwen controls require a Qwen3-ASR model");
     }
@@ -112,7 +112,7 @@ fn main() -> Result<()> {
             .to_str()
             .context("model path is not valid UTF-8")?;
         let backend = crispasr::Session::detect_backend(model_str).map_err(anyhow::Error::msg)?;
-        if backend != "qwen3" {
+        if BackendFamily::from_crispasr_str(&backend) != Some(BackendFamily::Qwen3) {
             anyhow::bail!("Qwen controls require a Qwen3-ASR model (detected {backend})");
         }
     }
@@ -120,10 +120,15 @@ fn main() -> Result<()> {
         .threads
         .map(NonZeroUsize::get)
         .unwrap_or_else(default_thread_count);
-    let engine = Engine::open_with_options(&model_path, threads, cli.device, &qwen)
+    let options = InferenceOptions { qwen };
+    let engine = Engine::open_with_options(&model_path, threads, cli.device, &options)
         .with_context(|| format!("could not open model {}", model_path.display()))?;
     let dtype = gguf::dtype_label(&model_path);
-    if engine.backend() == "qwen3" && !cli.warmup_seconds.is_empty() {
+    if engine
+        .backend_family()
+        .is_some_and(BackendFamily::needs_readiness_probe)
+        && !cli.warmup_seconds.is_empty()
+    {
         anyhow::bail!("--warmup-seconds is synthetic Parakeet warmup; use --warmup for Qwen");
     }
 

@@ -2,8 +2,8 @@
 
 use super::logging::Logger;
 use anyhow::{Context, Result};
-use parakit::inference::{DeviceMode, Engine};
-use parakit::qwen::QwenOptions;
+use parakit::inference::{DeviceMode, Engine, InferenceOptions};
+use parakit::model::BackendFamily;
 use parakit::warmup::{self, engine_warmup_seconds};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -19,11 +19,10 @@ pub(crate) struct EngineRecipe {
     pub(crate) threads: usize,
     /// Requested device policy, revalidated on every reload.
     pub(crate) device_mode: DeviceMode,
-    /// Backend identified at startup, used to size GPU reload workspace.
-    #[cfg(feature = "bundled")]
-    pub(crate) backend: String,
-    /// Qwen options resolved at startup and reapplied after idle offload.
-    pub(crate) qwen: QwenOptions,
+    /// Known backend identified at startup, used to size GPU reload workspace.
+    pub(crate) backend: Option<BackendFamily>,
+    /// Inference options resolved at startup and reapplied after idle offload.
+    pub(crate) inference: InferenceOptions,
     /// Whether native informational diagnostics should be emitted.
     pub(crate) verbose: bool,
 }
@@ -75,7 +74,7 @@ impl EngineRecipe {
             &self.model_path,
             self.threads,
             device_mode,
-            &self.qwen,
+            &self.inference,
             self.verbose,
             policy,
         )
@@ -131,7 +130,7 @@ impl EngineRecipe {
             let model_bytes =
                 std::fs::metadata(&self.model_path).map_or(0, |metadata| metadata.len());
             let needed_bytes = reload_gpu_required_bytes(
-                &self.backend,
+                self.backend,
                 model_bytes,
                 gpu.map(|device| device.name.as_str()),
             );
@@ -151,33 +150,9 @@ impl EngineRecipe {
 
         #[cfg(not(feature = "bundled"))]
         {
-            let _ = log;
+            let _ = (log, self.backend);
             Ok(self.device_mode)
         }
-    }
-}
-
-/// GPU workspace for typical Parakeet dictation, beyond the model file size.
-/// Longer audio can exceed this allowance; see docs/dev/memory.md.
-#[cfg(feature = "bundled")]
-const RELOAD_GPU_WORKSPACE_BYTES: u64 = 1 << 30;
-
-/// Size reload workspace for the backend identified by the startup session.
-///
-/// # Arguments
-///
-/// * `backend` - Native backend name retained from the initial session.
-///
-/// # Returns
-///
-/// Two GiB for Qwen, whose Q8_0 CUDA/Vulkan runs needed more than one GiB
-/// beyond weights, or the existing one-GiB allowance for other backends.
-#[cfg(feature = "bundled")]
-fn reload_gpu_workspace_bytes(backend: &str) -> u64 {
-    if backend == "qwen3" {
-        2 << 30
-    } else {
-        RELOAD_GPU_WORKSPACE_BYTES
     }
 }
 
@@ -185,7 +160,7 @@ fn reload_gpu_workspace_bytes(backend: &str) -> u64 {
 ///
 /// # Arguments
 ///
-/// * `backend` - Native speech backend identified at startup.
+/// * `backend` - Known speech backend identified at startup.
 /// * `model_bytes` - Size of the selected GGUF file.
 /// * `gpu_name` - Preferred ggml device name, such as Metal's `MTL0`.
 ///
@@ -194,17 +169,28 @@ fn reload_gpu_workspace_bytes(backend: &str) -> u64 {
 /// Model bytes plus workspace. Qwen's main model and shared audio tower each
 /// register a full-file mmap view on Metal, including the filtered tower load.
 /// Count both views in the same accounting domain as Metal's free-memory API.
+/// Longer audio can exceed the workspace allowance; see docs/dev/memory.md.
 #[cfg(feature = "bundled")]
-fn reload_gpu_required_bytes(backend: &str, model_bytes: u64, gpu_name: Option<&str>) -> u64 {
-    let model_views = if backend == "qwen3" && gpu_name.is_some_and(|name| name.starts_with("MTL"))
-    {
-        2
-    } else {
-        1
+fn reload_gpu_required_bytes(
+    backend: Option<BackendFamily>,
+    model_bytes: u64,
+    gpu_name: Option<&str>,
+) -> u64 {
+    let (model_views, workspace) = match backend {
+        Some(BackendFamily::Qwen3) => {
+            let views = if gpu_name.is_some_and(|name| name.starts_with("MTL")) {
+                2
+            } else {
+                1
+            };
+            // Qwen Q8_0 CUDA/Vulkan runs needed more than one GiB beyond weights.
+            (views, 2 << 30)
+        }
+        Some(BackendFamily::Parakeet | BackendFamily::CohereV2) | None => (1, 1 << 30),
     };
     model_bytes
         .saturating_mul(model_views)
-        .saturating_add(reload_gpu_workspace_bytes(backend))
+        .saturating_add(workspace)
 }
 
 /// Decide the reload device from free GPU memory.
@@ -255,23 +241,23 @@ fn open_engine(
     path: &Path,
     threads: usize,
     device_mode: DeviceMode,
-    qwen: &QwenOptions,
+    options: &InferenceOptions,
     verbose: bool,
     policy: LoadPolicy,
 ) -> Result<Engine> {
     if verbose {
-        return Engine::open_with_options(path, threads, device_mode, qwen);
+        return Engine::open_with_options(path, threads, device_mode, options);
     }
     match policy {
         // Non-verbose startup suppresses process-wide stderr, including capture
         // and IPC diagnostics. The returned error points to --verbose for details.
         LoadPolicy::Startup => super::stderr::with_stderr_suppressed(|| {
-            Engine::open_with_options(path, threads, device_mode, qwen)
+            Engine::open_with_options(path, threads, device_mode, options)
         }),
         // Reload runs beside capture, cues, and IPC. Remove only the loader's
         // direct informational prints; native and concurrent errors must survive.
-        LoadPolicy::Reload => super::stderr::with_parakeet_info_suppressed(|| {
-            Engine::open_with_options(path, threads, device_mode, qwen)
+        LoadPolicy::Reload => super::stderr::with_loader_info_suppressed(|| {
+            Engine::open_with_options(path, threads, device_mode, options)
         }),
     }
 }
@@ -390,7 +376,10 @@ fn resolve_runtime_device(device_mode: DeviceMode) -> (String, bool) {
 fn warm_up_engine(engine: &Engine, sequence: &[usize], log: &Logger) -> Result<()> {
     let started = Instant::now();
     warmup::run(engine, sequence).context("engine warmup transcription failed")?;
-    let input = if engine.backend() == "qwen3" {
+    let input = if engine
+        .backend_family()
+        .is_some_and(BackendFamily::needs_readiness_probe)
+    {
         "11s speech".to_owned()
     } else {
         format!("{} synthetic input", format_warmup_sequence(sequence))
@@ -427,9 +416,8 @@ mod tests {
                 model_preset: None,
                 threads: 1,
                 device_mode: DeviceMode::Cpu,
-                #[cfg(feature = "bundled")]
-                backend: String::new(),
-                qwen: QwenOptions::default(),
+                backend: None,
+                inference: InferenceOptions::default(),
                 verbose,
             };
             let log = Logger::new(super::super::logging::LogLevel::Quiet);
@@ -468,8 +456,9 @@ mod tests {
     fn qwen_reload_requires_room_for_its_larger_workspace() {
         let model_bytes = 960 * 1_048_576;
         let free_bytes = model_bytes + (1 << 30);
-        let qwen_needed = model_bytes + reload_gpu_workspace_bytes("qwen3");
-        let parakeet_needed = model_bytes + reload_gpu_workspace_bytes("parakeet");
+        let qwen_needed = reload_gpu_required_bytes(Some(BackendFamily::Qwen3), model_bytes, None);
+        let parakeet_needed =
+            reload_gpu_required_bytes(Some(BackendFamily::Parakeet), model_bytes, None);
         assert_eq!(
             reload_device_for_free_memory(DeviceMode::Auto, Some(free_bytes), qwen_needed),
             Some(DeviceMode::Cpu)
@@ -493,8 +482,10 @@ mod tests {
     fn metal_qwen_reload_counts_both_registered_model_views() {
         let model_bytes = 2390 * 1_048_576;
         let free_bytes = 5 << 30;
-        let metal_needed = reload_gpu_required_bytes("qwen3", model_bytes, Some("MTL0"));
-        let cuda_needed = reload_gpu_required_bytes("qwen3", model_bytes, Some("CUDA0"));
+        let metal_needed =
+            reload_gpu_required_bytes(Some(BackendFamily::Qwen3), model_bytes, Some("MTL0"));
+        let cuda_needed =
+            reload_gpu_required_bytes(Some(BackendFamily::Qwen3), model_bytes, Some("CUDA0"));
 
         // Five GiB passed the old guard but is below measured 1.7B Q8 Metal
         // readiness allocation. Auto must fall back; explicit GPU must refuse.
@@ -511,7 +502,8 @@ mod tests {
             Some(DeviceMode::Gpu)
         );
         for name in ["CUDA0", "Vulkan0"] {
-            let needed = reload_gpu_required_bytes("qwen3", model_bytes, Some(name));
+            let needed =
+                reload_gpu_required_bytes(Some(BackendFamily::Qwen3), model_bytes, Some(name));
             assert_eq!(needed, cuda_needed);
             assert_eq!(
                 reload_device_for_free_memory(DeviceMode::Gpu, Some(free_bytes), needed),
@@ -519,8 +511,8 @@ mod tests {
             );
         }
         assert_eq!(
-            reload_gpu_required_bytes("parakeet", model_bytes, Some("MTL0")),
-            model_bytes + RELOAD_GPU_WORKSPACE_BYTES
+            reload_gpu_required_bytes(Some(BackendFamily::Parakeet), model_bytes, Some("MTL0")),
+            model_bytes + (1 << 30)
         );
     }
 

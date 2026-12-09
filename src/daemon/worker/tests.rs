@@ -288,10 +288,9 @@ fn test_worker_ctx<E>(
             model_path: std::path::PathBuf::new(),
             model_preset: None,
             threads: 1,
-            qwen: parakit::qwen::QwenOptions::default(),
+            inference: parakit::inference::InferenceOptions::default(),
             device_mode: parakit::inference::DeviceMode::Cpu,
-            #[cfg(feature = "bundled")]
-            backend: String::new(),
+            backend: None,
             verbose: false,
         },
         settings: WorkerSettings {

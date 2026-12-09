@@ -16,7 +16,7 @@
 //! fails with a diagnostic naming the config path.
 
 use anyhow::{bail, Context, Result};
-use parakit::inference::DeviceMode;
+use parakit::inference::{DeviceMode, InferenceOptions};
 use parakit::model::{ModelPreset, ModelQuantization};
 use parakit::qwen::QwenOptions;
 use parakit::rules::{CleaningProfile, UserRule};
@@ -91,6 +91,14 @@ impl WordReplacement {
 }
 
 impl ConfigFile {
+    /// # Returns
+    /// Inference controls from the model configuration sections.
+    pub(crate) fn inference_options(&self) -> InferenceOptions {
+        InferenceOptions {
+            qwen: self.qwen.options(),
+        }
+    }
+
     /// Combine regex rules with literal word corrections in their application order.
     ///
     /// # Returns

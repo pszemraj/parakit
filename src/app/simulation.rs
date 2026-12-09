@@ -53,7 +53,9 @@ pub(super) fn run_ptt_audio_simulation(
     ));
     let OpenedEngine { engine, recipe, .. } =
         open_cli_engine(start, config, verbose, cli.quiet || !verbose, &log, None)?;
-    let context_enabled = engine.qwen_options().is_some()
+    let context_enabled = engine
+        .backend_family()
+        .is_some_and(BackendFamily::supports_prior_context)
         && settings.context_on_default_hotkey
         && config
             .qwen

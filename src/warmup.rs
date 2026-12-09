@@ -2,6 +2,7 @@
 
 use crate::constants::TARGET_RATE;
 use crate::inference::Engine;
+use crate::model::BackendFamily;
 use anyhow::{Context, Result};
 use std::io::Cursor;
 
@@ -26,7 +27,10 @@ const QWEN_SPEECH: &[u8] = include_bytes!("../vendor/CrispASR/bindings/go/sample
 /// restore Qwen's user options. Qwen temporarily uses automatic language and
 /// 512 tokens, independently of the user's language and generation budget.
 pub fn run(engine: &Engine, synthetic_seconds: &[usize]) -> Result<()> {
-    if engine.backend() == "qwen3" {
+    if engine
+        .backend_family()
+        .is_some_and(BackendFamily::needs_readiness_probe)
+    {
         engine.transcribe_readiness(&qwen_speech_pcm()?)
     } else {
         for seconds in synthetic_seconds {

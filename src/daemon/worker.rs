@@ -164,7 +164,8 @@ impl WorkerEngine for Engine {
     }
 
     fn supports_context(&self) -> bool {
-        self.qwen_options().is_some()
+        self.backend_family()
+            .is_some_and(parakit::model::BackendFamily::supports_prior_context)
     }
 
     fn inference_metadata(&self, recipe: &EngineRecipe) -> Option<InferenceLogFields> {

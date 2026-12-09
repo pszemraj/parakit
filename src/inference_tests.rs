@@ -382,7 +382,9 @@ fn loaded_qwen_restores_budget_and_recovers_after_incomplete_decode() {
     )
     .unwrap()
     .samples;
-    let options = user_qwen_options();
+    let options = InferenceOptions {
+        qwen: user_qwen_options(),
+    };
     let engine = Engine::open_with_options(model, 8, DeviceMode::Cpu, &options).unwrap();
     assert_eq!(engine.backend(), "qwen3");
 

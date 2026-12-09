@@ -1,5 +1,6 @@
 //! Native stderr suppression for noisy C/C++ calls with structured Rust output.
 
+use parakit::model::BackendFamily;
 use std::io::{self, BufRead, BufReader, Read, Write};
 
 const STDERR_FD: libc::c_int = 2;
@@ -28,7 +29,7 @@ pub(crate) fn with_stderr_suppressed<T>(f: impl FnOnce() -> T) -> T {
 ///
 /// The closure return value. If stderr cannot be redirected, the closure still
 /// runs normally. Other stderr, including warnings and errors, is forwarded.
-pub(crate) fn with_parakeet_info_suppressed<T>(f: impl FnOnce() -> T) -> T {
+pub(crate) fn with_loader_info_suppressed<T>(f: impl FnOnce() -> T) -> T {
     with_stderr_redirected(true, f)
 }
 
@@ -159,14 +160,14 @@ fn forward_diagnostics(reader: &mut impl BufRead, output: &mut impl Write) -> io
     let info = LOADER_INFO.get_or_init(|| {
         // Match the complete native fprintf formats, not their prefixes: a
         // warning that includes a model field or layer count must stay visible.
-        Regex::new(concat!(
-            r"\A(?:parakeet: (?:vocab=[0-9]+  d_model=[0-9]+  n_layers=[0-9]+  n_heads=[0-9]+  ff=[0-9]+  pred=[0-9]+  joint=[0-9]+|",
+        Regex::new(&format!(concat!(
+            r"\A(?:{}(?:vocab=[0-9]+  d_model=[0-9]+  n_layers=[0-9]+  n_heads=[0-9]+  ff=[0-9]+  pred=[0-9]+  joint=[0-9]+|",
             r"BN folded into conv_dw weights for [0-9]+ layers)|",
-            r"qwen3_asr: (?:loaded [^\r\n]+  \(audio [0-9]+ layers, llm [0-9]+ layers, vocab [0-9]+\)|",
+            r"{}(?:loaded [^\r\n]+  \(audio [0-9]+ layers, llm [0-9]+ layers, vocab [0-9]+\)|",
             r"layer offload: gpu=\[0,[0-9]+\), cpu=\[[0-9]+,[0-9]+\) \(CRISPASR_N_GPU_LAYERS=[0-9]+\)|",
             r"fused QKV for [0-9]+ LLM layers \([0-9]+\+[0-9]+\+[0-9]+→[0-9]+, type=[a-zA-Z0-9_]+\)|",
             r"kv cache [0-9]+ MiB \(head_dim=[0-9]+ max_ctx=[0-9]+ n_kv=[0-9]+ n_layers=[0-9]+\)))\r?\n\z"
-        ))
+        ), BackendFamily::Parakeet.native_stderr_prefix(), BackendFamily::Qwen3.native_stderr_prefix()))
         .expect("native loader info regex must compile")
     });
     let mut line = Vec::new();
@@ -234,7 +235,7 @@ mod tests {
                     .write_all(b"startup noise\n")
                     .unwrap();
             });
-            with_parakeet_info_suppressed(|| {
+            with_loader_info_suppressed(|| {
                 let mut native = StderrWriter(STDERR_FD);
                 native
                     .write_all(b"parakeet: BN folded into conv_dw ")

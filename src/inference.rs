@@ -2,7 +2,7 @@
 
 use crate::constants::TARGET_RATE;
 use crate::crispasr_ext::{crispasr_thread_count, OwnedSession};
-use crate::model::validate_model_file;
+use crate::model::{validate_model_file, BackendFamily};
 use crate::qwen::QwenOptions;
 use anyhow::{bail, Context, Result};
 use clap::ValueEnum;
@@ -90,6 +90,13 @@ impl DeviceMode {
     }
 }
 
+/// Inference controls grouped by the backend that consumes them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct InferenceOptions {
+    /// Qwen language and generation controls, ignored by other families.
+    pub qwen: QwenOptions,
+}
+
 /// Thin wrapper so the rest of the code never touches `crispasr` directly.
 ///
 /// Owned exclusively by the worker thread. The native session is `Send`
@@ -99,6 +106,7 @@ impl DeviceMode {
 pub struct Engine {
     session: OwnedSession,
     backend: String,
+    backend_family: Option<BackendFamily>,
     threads: usize,
     device_mode: DeviceMode,
     qwen: Option<QwenOptions>,
@@ -134,17 +142,22 @@ impl Engine {
         threads: usize,
         device_mode: DeviceMode,
     ) -> Result<Self> {
-        Self::open_with_options(model_path, threads, device_mode, &QwenOptions::default())
+        Self::open_with_options(
+            model_path,
+            threads,
+            device_mode,
+            &InferenceOptions::default(),
+        )
     }
 
-    /// Open a GGUF model, applying Qwen controls when its backend is `qwen3`.
+    /// Open a GGUF model, applying the detected backend's inference controls.
     ///
     /// # Arguments
     ///
     /// * `model_path` - GGUF model file to load.
     /// * `threads` - CPU inference thread count requested from CrispASR.
     /// * `device_mode` - CPU/GPU behavior to request at session open.
-    /// * `options` - Language and generation controls; ignored for other backends.
+    /// * `options` - Controls selected by the model's detected backend family.
     ///
     /// # Returns
     ///
@@ -158,7 +171,7 @@ impl Engine {
         model_path: P,
         threads: usize,
         device_mode: DeviceMode,
-        options: &QwenOptions,
+        options: &InferenceOptions,
     ) -> Result<Self> {
         if threads == 0 {
             return Err(anyhow::anyhow!("thread count must be at least 1"));
@@ -179,9 +192,12 @@ impl Engine {
             .with_context(|| format!("failed to detect backend for model {}", path_str))?;
         let backend = validate_detected_backend(detected_backend)
             .with_context(|| format!("failed to detect backend for model {}", path_str))?;
-        if backend == "qwen3" {
-            options.validate().map_err(anyhow::Error::msg)?;
+        let backend_family = BackendFamily::from_crispasr_str(&backend);
+        match backend_family {
+            Some(BackendFamily::Qwen3) => options.qwen.validate(),
+            _ => Ok(()),
         }
+        .map_err(anyhow::Error::msg)?;
         let session = OwnedSession::open_with_params(
             path_str,
             &backend,
@@ -189,21 +205,31 @@ impl Engine {
             device_mode != DeviceMode::Cpu,
         )
         .map_err(|e| anyhow::anyhow!("crispasr open failed: {e}"))?;
-        if backend == "qwen3" {
-            let language = options.normalized_language().map_err(anyhow::Error::msg)?;
-            configure_qwen(
-                &session,
-                language.as_deref().unwrap_or(""),
-                options.max_new_tokens as i32,
-            )
-            .map_err(anyhow::Error::msg)
-            .context("could not configure Qwen inference")?;
-        }
+        match backend_family {
+            Some(BackendFamily::Qwen3) => {
+                let language = options
+                    .qwen
+                    .normalized_language()
+                    .map_err(anyhow::Error::msg)?;
+                configure_qwen(
+                    &session,
+                    language.as_deref().unwrap_or(""),
+                    options.qwen.max_new_tokens as i32,
+                )
+                .map_err(anyhow::Error::msg)
+                .context("could not configure Qwen inference")
+            }
+            _ => Ok(()),
+        }?;
         let backend = session.backend();
-        let qwen = (backend == "qwen3").then(|| options.clone());
+        let backend_family = BackendFamily::from_crispasr_str(&backend);
+        let qwen = backend_family
+            .is_some_and(BackendFamily::needs_readiness_probe)
+            .then(|| options.qwen.clone());
         Ok(Self {
             session,
             backend,
+            backend_family,
             threads,
             device_mode,
             qwen,
@@ -229,14 +255,21 @@ impl Engine {
     ///
     /// # Returns
     ///
-    /// A backend label such as `parakeet`, or `unknown` if CrispASR did not
-    /// report one.
+    /// A backend label such as `parakeet`, or `unknown` if not reported.
     pub fn backend(&self) -> &str {
         if self.backend.is_empty() {
             "unknown"
         } else {
             &self.backend
         }
+    }
+
+    /// Return the recognized model family for capability dispatch.
+    ///
+    /// # Returns
+    /// The supported family, or `None` for another local CrispASR backend.
+    pub fn backend_family(&self) -> Option<BackendFamily> {
+        self.backend_family
     }
 
     /// Return the resolved Qwen controls, absent for other backends.
@@ -325,7 +358,8 @@ impl Engine {
     ) -> Result<(String, ContextUsage)> {
         transcribe_scoped(
             &self.session,
-            self.qwen.is_some(),
+            self.backend_family
+                .is_some_and(BackendFamily::supports_prior_context),
             raw_qwen_context_enabled(),
             pcm,
             context,
