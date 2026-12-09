@@ -33,13 +33,13 @@ Follow the [config validation and reload workflow](configuration.md#validation-a
 When Parakit's text rules are enabled, the default `safe` profile applies common formatting and spelling repairs. The `aggressive` profile also removes leading discourse markers and contextual uses of phrases such as `like` and `you know`. Those edits can change emphasis or meaning.
 
 ```bash
-parakit start --cleaning --cleaning-profile aggressive
+parakit start --cleaning-profile aggressive
 ```
 
 The default rules drop a single final period for messaging. They keep a final `?`, `!`, or ellipsis. Use the following command to retain periods in prose.
 
 ```bash
-parakit start --cleaning --keep-trailing-period
+parakit start --keep-trailing-period
 ```
 
 For raw model text, use the [cleaning toggle](config_reference.toml).

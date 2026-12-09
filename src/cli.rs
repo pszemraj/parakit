@@ -70,7 +70,7 @@ pub(crate) enum Commands {
     Ibus(crate::ibus_command::IbusCli),
     /// Inspect and test the transcript cleaning rules.
     Rules(RulesCli),
-    /// Acquire a GGUF model: a hosted Q8_0 preset, a Hugging Face repo, or a direct URL.
+    /// Acquire a GGUF model from a named preset, a Hugging Face repo, or a direct URL.
     #[command(
         long_about = "Download a model without starting dictation.\n\nWith no arguments, downloads the default Parakeet Ultra Q8_0 model. Use --model-preset to select another model. With --quantize q6_k, Cohere presets download Q6_K directly and other presets prepare it locally. Run the same command again to resume an interrupted download.\n\nExamples:\n  parakit fetch\n  parakit fetch --model-preset qwen3-asr-1.7b --quantize q6_k\n  parakit fetch --model-preset cohere-transcribe-2-nano --quantize q6_k\n\nFetching does not change the running model. The command prints how to start with the downloaded model. Normal startup downloads missing models automatically, so a separate fetch is optional.\n\nAdvanced: pass a Hugging Face repo or direct GGUF URL as the source, or use --from-source to convert the original checkpoint locally."
     )]
@@ -575,7 +575,7 @@ pub(crate) enum ConfigCommand {
 /// Arguments controlling model acquisition for `parakit fetch`.
 #[derive(Args, Debug)]
 pub(crate) struct FetchCli {
-    /// Select a model's hosted Q8_0 artifact, or rebuild it with --from-source.
+    /// Select a named model preset, or rebuild it with --from-source.
     #[arg(long, value_enum, conflicts_with_all = ["source", "file", "sha256"])]
     pub(crate) model_preset: Option<ModelPreset>,
 

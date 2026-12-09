@@ -45,7 +45,7 @@ See the [config reference](config_reference.toml) for precedence, validation err
 
 Select `cohere-transcribe-2-nano` (450M) or `cohere-transcribe-2` (2B) in `daemon.model_preset` or pass the name with `--model-preset` to [start](running.md#model-presets). Use `[cohere]` to set language and transcript style. The [config reference](config_reference.toml) lists accepted language codes and the corresponding CLI flags.
 
-Cohere's native `clean` mode is the default. Its `verbatim` mode asks the model to retain spoken fillers and repetitions. Parakit's [text rules](cleaning-rules.md) run afterward by default with either mode, just as they do for other models. Cohere uses the audio and language hint without prior dictations. Parakit disables native word timestamps for dictation.
+Cohere's native `clean` mode is the default. Its `verbatim` mode asks the model to retain spoken fillers and repetitions. Cohere uses the audio and language hint without prior dictations. Parakit disables native word timestamps for dictation.
 
 To select the model's `verbatim` mode:
 
@@ -60,7 +60,7 @@ Or save the native mode in your config:
 transcript_mode = "verbatim"
 ```
 
-Selecting `verbatim` changes the model output; Parakit's rules still run afterward unless you disable them using the existing [rule controls](cleaning-rules.md#profiles). For non-English dictation, see the rules' [language assumptions](cleaning-rules.md#language).
+Parakit's [text rules](cleaning-rules.md#profiles) run after either native mode and are enabled by default. For non-English dictation, see the rules' [language assumptions](cleaning-rules.md#language).
 
 ## Preserving Repeated Words
 

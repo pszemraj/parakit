@@ -3,7 +3,7 @@
 #
 # The Rust daemon and default hosted-model fetch do not use these packages.
 # They are only needed to download original checkpoints and run the vendored
-# Parakeet or Qwen3-ASR GGUF converters.
+# GGUF converters.
 gguf
 numpy
 sentencepiece
