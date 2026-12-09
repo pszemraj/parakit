@@ -122,6 +122,84 @@ fn word_replacements_keep_exact_output_case_and_obey_cleaning_controls() {
 }
 
 #[test]
+fn cohere_native_transcript_is_preserved_unless_post_cleaning_is_enabled() {
+    use parakit::cohere::TranscriptMode;
+
+    let cases: &[(Option<bool>, &[&str], TranscriptMode, bool)] = &[
+        (None, &[], TranscriptMode::Clean, false),
+        (
+            None,
+            &["--cohere-transcript-mode", "verbatim"],
+            TranscriptMode::Verbatim,
+            false,
+        ),
+        (
+            None,
+            &["--cleaning-profile", "aggressive"],
+            TranscriptMode::Clean,
+            false,
+        ),
+        (Some(true), &[], TranscriptMode::Clean, true),
+        (Some(false), &[], TranscriptMode::Clean, false),
+        (
+            Some(false),
+            &["--cleaning", "--cohere-transcript-mode", "verbatim"],
+            TranscriptMode::Verbatim,
+            true,
+        ),
+        (Some(true), &["--no-cleaning"], TranscriptMode::Clean, false),
+    ];
+    for preset in [
+        Some(ModelPreset::CohereTranscribe2Nano),
+        Some(ModelPreset::CohereTranscribe2),
+        None,
+    ] {
+        let mut config = ConfigFile::default();
+        config.daemon.model_preset = preset;
+        config.daemon.model = preset.is_none().then(|| PathBuf::from("local-cohere.gguf"));
+        config.replacements.insert(
+            "livro".into(),
+            config::WordReplacement::Text("romance".into()),
+        );
+        for &(configured, flags, native_mode, enabled) in cases {
+            config.cleaning.enabled = configured;
+            let cli = Cli::parse_from(
+                ["parakit", "start"]
+                    .into_iter()
+                    .chain(flags.iter().copied()),
+            );
+            let Some(Commands::Start(start)) = cli.command else {
+                panic!("expected start")
+            };
+            assert_eq!(
+                start
+                    .effective_inference_options(&config)
+                    .unwrap()
+                    .cohere
+                    .transcript_mode,
+                native_mode,
+                "{preset:?}, {flags:?}"
+            );
+            let cleaner = build_cli_cleaner(&start, &config).unwrap();
+            let cleaner = active_cli_cleaner(
+                cleaner,
+                &start,
+                &config,
+                BackendFamily::from_crispasr_str("cohere_v2"),
+            );
+            assert_eq!(cleaner.is_some(), enabled, "{preset:?}, {flags:?}");
+            let raw = "Comprei um livro.";
+            let text = cleaner.map_or_else(|| raw.to_owned(), |cleaner| cleaner.clean_text(raw));
+            assert_eq!(
+                text,
+                if enabled { "Comprei romance" } else { raw },
+                "{preset:?}, {flags:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn calendar_years_convert_before_earlier() {
     for profile in [
         rules::CleaningProfile::Safe,

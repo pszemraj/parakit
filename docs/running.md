@@ -173,7 +173,7 @@ Start with `parakit start --model-preset NAME` or set `daemon.model_preset`. To 
 
 The experimental [Qwen3-ASR presets](models/qwen3-asr.md) add language controls and prior-dictation context. Redux is for checkpoint comparison. It uses the ordinary Parakeet backend with reconstructed weights, without packed ternary acceleration or Moondream's VAD head. Photon's 178 MB footprint, CPU performance, and pause-based segmentation therefore apply only to the original implementation. To compare presets on your machine, use the [CPU comparison procedure](dev/quality.md#parakeet-cpu-comparison).
 
-[Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) and [Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) support [language hints and clean or verbatim transcription](configuration.md#cohere-transcription).
+[Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) and [Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) support language hints and clean or verbatim transcription. See [Cohere transcription](configuration.md#cohere-transcription) for native modes and Parakit's optional text rules.
 
 Parakeet v3 follows the provider's `main` revision and stores Q8_0 at the cache root. The other Q8_0 presets use pinned provider commits and [revision-specific cache paths](#other-gguf-builds). `fetch --force` downloads the catalog's selected revision again.
 

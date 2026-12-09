@@ -39,7 +39,7 @@ fn model_alternatives_and_qwen_controls_are_validated_on_load() {
         config.qwen.options().normalized_language().unwrap(),
         Some("Cantonese".to_owned())
     );
-    assert!(!config.cleaning.enabled());
+    assert!(!config.cleaning.enabled_for(Some(BackendFamily::Qwen3)));
     for text in [
         "[daemon]\nmodel = 'a'\nmodel_preset = 'parakeet-v3'\n",
         "[daemon]\nmodel_preset = 'unknown'\n",

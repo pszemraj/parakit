@@ -1,7 +1,8 @@
 # config_reference.toml: every accepted TOML key. Form: loadable, using the built-in defaults.
 # Commented assignments show examples. Start from [example.toml](example.toml).
 # Config location and commands: [configuration](configuration.md#file-location).
-# Apply edits with the [validation and restart workflow](configuration.md#validation-and-recovery).
+# The daemon reads the file once at startup. [Validate and restart](configuration.md#validation-and-recovery) to apply edits.
+# A missing default file uses built-ins. PARAKIT_CONFIG_PATH must name an existing file.
 # Precedence: command-line flags > this file > built-in defaults. Flags below belong to `parakit start` unless stated.
 # Unknown keys, wrong types, invalid TOML, and constraints fail load with the config path, except stated startup checks.
 # Constraints are checked even for disabled features, unused model settings, and disabled user rules.
@@ -24,8 +25,8 @@
 # See: [file checks and reload paths](running.md#model-cache).
 # model = "/path/to/model.gguf"
 
-# "parakeet-v2" | "parakeet-v3" | "qwen3-asr-0.6b" | "qwen3-asr-1.7b" | "parakeet-ultra" | "parakeet-redux" | "cohere-transcribe-2-nano" | "cohere-transcribe-2" (optional). Preset.
-# Unset: parakeet-ultra. `fetch` does not read this key.
+# "parakeet-v2"|"parakeet-v3"|"qwen3-asr-0.6b"|"qwen3-asr-1.7b"|"parakeet-ultra"|"parakeet-redux"|"cohere-transcribe-2-nano"|"cohere-transcribe-2" (optional).
+# Unset: parakeet-ultra. Selects the daemon's named model. `fetch` ignores this key.
 # Experimental: Qwen presets. Redux is for testing only. [Acquisition and revisions](running.md#model-presets).
 # model_preset = "qwen3-asr-1.7b"
 
@@ -112,14 +113,16 @@ language = "auto"
 transcript_mode = "clean"
 
 # ---------- Cleaning ----------
-# --cleaning/--no-cleaning override enabled. --cleaning-profile overrides profile (`rules --profile`).
 # `rules list` and `rules test` always list or apply rules, regardless of cleaning.enabled.
 
 [cleaning]
-# bool. Apply all cleaning, including regex and word replacements. false preserves raw model text, useful for multilingual dictation.
-enabled = true
+# bool (optional). Apply Parakit's rules after inference, including user rules and word replacements.
+# Unset: off for Cohere presets and local Cohere GGUFs, on for other models.
+# Overridden by: --cleaning/--no-cleaning. See [Cohere transcription](configuration.md#cohere-transcription).
+# enabled = true
 
 # "safe" | "aggressive". Cleanup tier, independent of user rules.
+# Overridden by: --cleaning-profile (`rules --profile`).
 # See: [profile behavior](cleaning-rules.md#profiles). CLI profile values accept either case.
 profile = "safe"
 
@@ -163,7 +166,7 @@ backend = "auto"
 # ---------- User Rules ----------
 # Repeat [[rules.user]] for each regex replacement. The default is no user rules.
 # Uncomment the table header with its keys, or they land in the preceding table.
-# Entries follow cleaning.enabled, not cleaning.profile. Within each position they run in file order.
+# Entries run in file order within each position. The cleaning profile does not change their scope.
 # See: [rule hits and log identity](logging.md#transcription-record-fields).
 
 # [[rules.user]]
@@ -184,13 +187,13 @@ backend = "auto"
 # position = "standard"
 
 # ---------- Word Replacements ----------
-# Table of source words to strings or inline tables. Default: empty. Applies to every model and profile.
-# Source keys are nonempty words (letters, marks, digits or underscores) with distinct lowercase forms.
+# Table of source words to strings or inline tables. Default: empty. Works with every model and profile when cleaning is enabled.
+# Each source key must match Unicode regex \w+ and have a distinct lowercase form.
 # Entries match the same text after all other rules. Overlapping matches use the first sorted key.
 # Disable as replace-word:<lowercase source> through cleaning.disabled_rules.
 # See: [matching and preview](cleaning-rules.md#word-replacements).
 [replacements]
-# string. Literal output retaining case and $ characters; must not be empty or blank, so delete words with a [[rules.user]] rule instead. Whole-word matching ignores case.
+# string. Nonblank literal output preserving case and $. Matches whole words regardless of case. Delete words with a [[rules.user]] rule.
 # quan = "Qwen"
 # inline table. Required replacement (literal string, as above). case_sensitive (bool, default false) matches exact case when true.
 # rust = { replacement = "Rust", case_sensitive = true }

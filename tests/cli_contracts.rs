@@ -258,19 +258,29 @@ fn simulated_ptt_rejects_missing_model_before_loading_output() {
 
 #[test]
 fn simulated_ptt_validates_rule_names_before_audio_or_model_loading() {
-    let output = isolated_parakit_with_empty_config("invalid-simulated-rule")
-        .args([
-            "start",
-            "--disable-rule",
-            "typo",
-            "--simulate-ptt-audio",
-            "target/tmp/nonexistent-audio.wav",
-        ])
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("no rule named 'typo'"));
+    for (name, selection) in [
+        ("invalid-simulated-rule", &[][..]),
+        (
+            "invalid-simulated-rule-cohere",
+            &["--model-preset", "cohere-transcribe-2-nano"][..],
+        ),
+    ] {
+        let output = isolated_parakit_with_empty_config(name)
+            .args([
+                "start",
+                "--disable-rule",
+                "typo",
+                "--simulate-ptt-audio",
+                "target/tmp/nonexistent-audio.wav",
+            ])
+            .args(selection)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{name}: {output:?}");
+        assert!(output.stdout.is_empty(), "{name}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("no rule named 'typo'"), "{name}: {stderr}");
+    }
 }
 
 #[test]
@@ -725,13 +735,14 @@ fn daemon_control_remains_available_during_model_download() {
 
 #[test]
 fn config_show_reports_resolved_model_selection() {
-    for (name, config, model, preset, quantize) in [
+    for (name, config, model, preset, quantize, cleaning) in [
         (
             "default",
             "",
             "(default: hosted Q8_0)",
             "(default: parakeet-ultra)",
             "q8_0",
+            "true",
         ),
         (
             "local",
@@ -739,6 +750,7 @@ fn config_show_reports_resolved_model_selection() {
             "custom.gguf",
             "(not applicable: local model)",
             "(from model file)",
+            "(default: depends on local model)",
         ),
         (
             "default-q6",
@@ -746,6 +758,7 @@ fn config_show_reports_resolved_model_selection() {
             "(default: parakeet-ultra Q6_K)",
             "(default: parakeet-ultra)",
             "q6_k",
+            "true",
         ),
         (
             "preset",
@@ -753,6 +766,7 @@ fn config_show_reports_resolved_model_selection() {
             "(preset: qwen3-asr-0.6b)",
             "qwen3-asr-0.6b",
             "q8_0",
+            "true",
         ),
         (
             "cohere",
@@ -760,6 +774,7 @@ fn config_show_reports_resolved_model_selection() {
             "(preset: cohere-transcribe-2-nano)",
             "cohere-transcribe-2-nano",
             "q6_k",
+            "false",
         ),
         (
             "cohere-2b",
@@ -767,6 +782,15 @@ fn config_show_reports_resolved_model_selection() {
             "(preset: cohere-transcribe-2)",
             "cohere-transcribe-2",
             "q8_0",
+            "false",
+        ),
+        (
+            "cohere-opt-in",
+            "[daemon]\nmodel_preset = 'cohere-transcribe-2-nano'\n[cleaning]\nenabled = true\n",
+            "(preset: cohere-transcribe-2-nano)",
+            "cohere-transcribe-2-nano",
+            "q8_0",
+            "true",
         ),
     ] {
         let root = common::fixture_root_with_files("cli-contracts", name, &["config.toml"]);
@@ -806,6 +830,11 @@ fn config_show_reports_resolved_model_selection() {
                 "{name}: missing {expected:?} in:\n{stdout}"
             );
         }
+        assert_eq!(
+            stdout.lines().skip_while(|line| *line != "  cleaning:").nth(1),
+            Some(format!("    enabled: {cleaning}").as_str()),
+            "{name}: {stdout}"
+        );
         for expected in [
             "    device: (default: auto)",
             "    threads: (default: auto-detected)",
@@ -813,7 +842,6 @@ fn config_show_reports_resolved_model_selection() {
             "    keep_transcript_clipboard: false",
             "    sounds: true",
             "    transcript_history: (default: 10)",
-            "    enabled: true",
             "    profile: safe",
             "    keep_trailing_period: false",
             "    number_threshold: (default: 4)",

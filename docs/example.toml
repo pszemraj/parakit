@@ -1,7 +1,11 @@
-# Save this file at the path printed by `parakit config path`.
+# Use Parakit's post-processing to format dictation for prose.
+# Save this file at the path printed by `parakit config path` and run `parakit start`.
 # See [validation and restart](configuration.md#validation-and-recovery) and the [other settings](config_reference.toml).
 
 [cleaning]
+# Apply the formatting below with any selected model.
+enabled = true
+
 # Keep sentence-final periods for prose.
 keep_trailing_period = true
 

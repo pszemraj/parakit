@@ -180,7 +180,7 @@ pub(crate) struct StartCli {
     #[arg(long, value_name = "LANGUAGE", value_parser = parse_cohere_language)]
     pub(crate) cohere_language: Option<String>,
 
-    /// Cohere's native transcript style (default: clean).
+    /// Cohere's native transcript style (default: clean), independent of Parakit's cleaning rules.
     #[arg(long, value_enum)]
     pub(crate) cohere_transcript_mode: Option<TranscriptMode>,
 
@@ -225,20 +225,20 @@ pub(crate) struct StartCli {
     #[arg(long, conflicts_with = "no_sounds")]
     pub(crate) sounds: bool,
 
-    /// Disable all text cleaning rules (raw transcript inserted as-is).
+    /// Disable Parakit's text cleaning rules. Cohere's native transcript mode still applies.
     /// Overrides a configured `cleaning.enabled = true`; conflicts with
     /// `--cleaning`.
     #[arg(long, conflicts_with = "cleaning")]
     pub(crate) no_cleaning: bool,
 
-    /// Enable the text cleaning pipeline. Overrides a configured
-    /// `cleaning.enabled = false`; conflicts with `--no-cleaning`.
+    /// Enable Parakit's text cleaning, which defaults to off for Cohere.
+    /// Overrides a configured `cleaning.enabled = false`; conflicts with `--no-cleaning`.
     #[arg(long, conflicts_with = "no_cleaning")]
     pub(crate) cleaning: bool,
 
     /// Cleanup behavior tier. `safe` keeps semantic discourse markers such as
     /// comparative `like`; `aggressive` also deletes them. Defaults to
-    /// `config.toml`'s `cleaning.profile`, then `safe`.
+    /// `config.toml`'s `cleaning.profile`, then `safe`. This does not enable cleaning.
     #[arg(long, value_name = "PROFILE", value_parser = <CleaningProfile as std::str::FromStr>::from_str)]
     pub(crate) cleaning_profile: Option<CleaningProfile>,
 
@@ -458,15 +458,26 @@ impl StartCli {
 
     /// Return whether the text-cleaning pipeline is enabled: explicit
     /// `--cleaning` forces `true`, explicit `--no-cleaning` forces `false`;
-    /// with neither flag, falls back to config `cleaning.enabled` (default
-    /// enabled). The two flags conflict with each other, so at most one
-    /// applies per invocation.
+    /// with neither flag, falls back to config `cleaning.enabled` or the
+    /// backend default.
+    ///
+    /// # Arguments
+    /// * `config` - Loaded configuration file values.
+    /// * `backend` - The selected or detected family, if known.
     ///
     /// # Returns
     ///
     /// `true` when the cleaning pipeline should run.
-    pub(crate) fn effective_cleaning_enabled(&self, config: &ConfigFile) -> bool {
-        resolve_bool_override(self.cleaning, self.no_cleaning, config.cleaning.enabled())
+    pub(crate) fn effective_cleaning_enabled(
+        &self,
+        config: &ConfigFile,
+        backend: Option<BackendFamily>,
+    ) -> bool {
+        resolve_bool_override(
+            self.cleaning,
+            self.no_cleaning,
+            config.cleaning.enabled_for(backend),
+        )
     }
 
     /// Return the cleanup behavior tier: CLI `--cleaning-profile`, then config

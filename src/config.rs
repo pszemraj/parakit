@@ -18,7 +18,7 @@
 use anyhow::{bail, Context, Result};
 use parakit::cohere::{CohereOptions, TranscriptMode};
 use parakit::inference::{DeviceMode, InferenceOptions};
-use parakit::model::{ModelPreset, ModelQuantization};
+use parakit::model::{BackendFamily, ModelPreset, ModelQuantization};
 use parakit::qwen::QwenOptions;
 use parakit::rules::{CleaningProfile, UserRule};
 use serde::Deserialize;
@@ -344,10 +344,14 @@ pub(crate) struct CleaningConfig {
 }
 
 impl CleaningConfig {
+    /// # Arguments
+    /// * `backend` - The selected or detected family, if known.
+    ///
     /// # Returns
-    /// Whether transcript cleaning is enabled; enabled by default.
-    pub(crate) fn enabled(&self) -> bool {
-        self.enabled.unwrap_or(true)
+    /// Whether post-cleaning is enabled. Defaults to off for Cohere and on for other backends.
+    pub(crate) fn enabled_for(&self, backend: Option<BackendFamily>) -> bool {
+        self.enabled
+            .unwrap_or(backend != Some(BackendFamily::CohereV2))
     }
 
     /// # Returns
@@ -510,6 +514,7 @@ pub(crate) const TEMPLATE: &str = r#"# parakit config.toml
 
 [cleaning]
 # Enable the text-cleaning pipeline.
+# Unset: false for Cohere Transcribe 2, true for other backends.
 # Set false for raw multilingual dictation without English or user cleaning rules.
 # enabled = true
 

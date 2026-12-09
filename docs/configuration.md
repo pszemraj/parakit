@@ -1,9 +1,10 @@
 # Configuration
 
-Save this TOML at the path printed by `parakit config path` to keep sentence-final periods and leave ordinary numbers below five spelled out.
+Save this TOML at the path printed by `parakit config path` to enable Parakit's text formatting, keep sentence-final periods, and leave ordinary numbers below five spelled out.
 
 ```toml
 [cleaning]
+enabled = true
 keep_trailing_period = true
 number_threshold = 5
 ```
@@ -29,7 +30,7 @@ An absent file at the default location uses the built-in defaults. An empty `PAR
 | `parakit config show` | Validate the file and display resolved values. Bare `parakit config` does the same. |
 | `parakit config edit` | Open the file with the [configured editor](#editor), creating the template first if needed. |
 
-`config show` prints a summary of file settings merged with built-in defaults. Use `parakit status --verbose` to inspect the [running daemon's settings](running.md#daemon-control). On Linux, the config summary lists the configured [insertion and hotkey backends](linux-desktop.md#insertion-selection-and-recovery). With `daemon.model` set, it reports the preset as inapplicable and precision as `(from model file)`.
+`config show` prints a summary of file settings merged with built-in defaults. Use `parakit status --verbose` to inspect the [running daemon's settings](running.md#daemon-control). On Linux, the config summary lists the configured [insertion and hotkey backends](linux-desktop.md#insertion-selection-and-recovery). With `daemon.model` set, it reports the preset as inapplicable and precision as `(from model file)`. If `cleaning.enabled` is unset, it resolves the default for a preset and reports that the default for a local GGUF depends on the model. It does not open the model to inspect it.
 
 Use `parakit config show --quiet` to validate without stdout. The flag also suppresses normal stdout from `config path` and `config init`.
 
@@ -45,7 +46,28 @@ See the [config reference](config_reference.toml) for precedence, validation err
 
 Select `cohere-transcribe-2-nano` (450M) or `cohere-transcribe-2` (2B) in `daemon.model_preset` or pass the name with `--model-preset` to [start](running.md#model-presets). Use `[cohere]` to set language and transcript style. The [config reference](config_reference.toml) lists accepted language codes and the corresponding CLI flags.
 
-Clean mode is the default for dictation. Verbatim mode asks the model to retain spoken fillers and repetitions. Parakit's [text cleaning](cleaning-rules.md) still runs unless you disable it with `--no-cleaning` or `cleaning.enabled = false`. Cohere uses the audio and language hint without prior dictations. Parakit disables native word timestamps for dictation.
+Cohere's native `clean` mode is the default. Its `verbatim` mode asks the model to retain spoken fillers and repetitions. With either mode, Parakit's [text rules](cleaning-rules.md) are off by default for Cohere presets and local Cohere GGUFs. Cohere uses the audio and language hint without prior dictations. Parakit disables native word timestamps for dictation.
+
+To request verbatim text and bypass Parakit's rules even when your config enables them:
+
+```bash
+parakit start --model-preset cohere-transcribe-2-nano --cohere-transcript-mode verbatim --no-cleaning
+```
+
+To save those settings, use:
+
+```toml
+[daemon]
+model_preset = "cohere-transcribe-2-nano"
+
+[cohere]
+transcript_mode = "verbatim"
+
+[cleaning]
+enabled = false
+```
+
+To apply Parakit's formatting and word replacements after either native mode, pass `--cleaning` or set `cleaning.enabled = true`. Some rules assume English. For example, `filled-pauses` treats the Portuguese article `um` as a hesitation and removes it from `Li um livro.`.
 
 ## Preserving Repeated Words
 

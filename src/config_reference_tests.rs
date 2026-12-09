@@ -367,7 +367,15 @@ fn effective_snapshot(config: &ConfigFile) -> BTreeMap<&'static str, String> {
         "daemon.transcript_history",
         config.daemon.effective_transcript_history().to_string(),
     );
-    put("cleaning.enabled", config.cleaning.enabled().to_string());
+    let backend = config
+        .daemon
+        .model
+        .is_none()
+        .then(|| config.daemon.model_preset.unwrap_or_default().backend());
+    put(
+        "cleaning.enabled",
+        config.cleaning.enabled_for(backend).to_string(),
+    );
     put("cleaning.profile", cleaner.profile().to_string());
     put(
         "cleaning.keep_trailing_period",
@@ -501,6 +509,18 @@ fn reference_loads_and_every_value_is_the_default() {
         effective_snapshot(&ConfigFile::default()),
         "a value set in docs/config_reference.toml differs from the program default"
     );
+    for &preset in ModelPreset::value_variants() {
+        let mut loaded =
+            load_from_path(&path).expect("docs/config_reference.toml must load as written");
+        loaded.daemon.model_preset = Some(preset);
+        let mut defaults = ConfigFile::default();
+        defaults.daemon.model_preset = Some(preset);
+        assert_eq!(
+            effective_snapshot(&loaded),
+            effective_snapshot(&defaults),
+            "a value set in docs/config_reference.toml overrides a default for {preset:?}"
+        );
+    }
 }
 
 #[test]
