@@ -54,6 +54,8 @@ transcript_mode = "verbatim"
 
 Cohere uses the audio and language hint without prior dictations. Parakit disables native word timestamps for dictation. Parakit applies text rules after either mode. [Disable cleaning](cleaning-rules.md#language) to prevent those rules from changing verbatim output. The selected [paste mode](running.md#insertion) controls insertion and newline handling.
 
+With the [bundled backend](build.md#crispasr-and-backends), if any audio chunk reaches its decoding limit before the end-of-sequence token, the whole dictation fails. No partial text is inserted or added to history.
+
 ## Preserving Repeated Words
 
 Set [repetition exceptions](cleaning-rules.md#casual-forms-and-stutters) for deliberate repeats.

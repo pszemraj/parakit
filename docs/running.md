@@ -244,7 +244,9 @@ parakit fetch --from-source --model-preset cohere-transcribe-2-nano
 ```
 
 
-Use `--model-preset cohere-transcribe-2` for 2B. To rebuild either model from an existing snapshot, add `--checkpoint-dir PATH`. If conversion is interrupted, rerun the same command to recreate the [temporary converter input](dev/architecture.md#model-preparation). See [tool installation](dev/README.md#source-rebuild) and [conversion checks](dev/quality.md#checkpoint-conversion-acceptance).
+Use `--model-preset cohere-transcribe-2` for 2B. To rebuild either model from an existing snapshot, add `--checkpoint-dir PATH`. See [tool installation](dev/README.md#source-rebuild) and [conversion checks](dev/quality.md#checkpoint-conversion-acceptance).
+
+After an interrupted conversion, rerun the same command. A warning about [temporary input](dev/architecture.md#model-preparation) cleanup does not prevent reuse of a cached Q8_0 or F16. If a nonempty `.cohere-input` directory has no `.parakit-staging` marker, Parakit leaves it untouched. If it blocks a rebuild, inspect it and move it aside before retrying.
 
 ### Other GGUF Builds
 

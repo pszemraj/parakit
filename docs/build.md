@@ -122,7 +122,7 @@ Supported values:
 | unset, `auto` | macOS uses Accelerate. Windows checks OpenBLAS prefixes. Linux checks configured OpenBLAS prefixes, then pkg-config for MKL and OpenBLAS, then conventional OpenBLAS prefixes. Linux and Windows use native ggml kernels if no compatible library is found. |
 | empty, `off`, `none`, `no`, `false`, `0` | Native/OpenMP CPU kernels without BLAS. |
 | `openblas` | `GGML_BLAS=ON`, `GGML_BLAS_VENDOR=OpenBLAS`. |
-| `mkl`, `intel`, `intel-mkl` | Selects Intel MKL (`Intel10_64lp`) and enables Cohere's MKL path. |
+| `mkl`, `intel`, `intel-mkl` | Selects Intel MKL (`Intel10_64lp`) for ggml and requests MKL for the legacy Cohere v1 backend. |
 | `generic`, `system`, `blas`, `on`, `yes`, `true`, `1` | `GGML_BLAS=ON`, `GGML_BLAS_VENDOR=Generic`. |
 | `accelerate`, `apple` | Apple Accelerate. Apple targets only. |
 
