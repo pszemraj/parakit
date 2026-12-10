@@ -495,6 +495,79 @@ fn loaded_qwen_restores_budget_and_recovers_after_incomplete_decode() {
 }
 
 #[test]
+#[ignore = "copies the repo-local Cohere model named by PARAKIT_LIVE_COHERE_MODEL and runs CPU inference"]
+fn loaded_cohere_discards_chunks_that_end_without_eos() {
+    use std::io::{Read, Seek, Write};
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .canonicalize()
+        .unwrap();
+    let model = std::path::PathBuf::from(
+        std::env::var_os("PARAKIT_LIVE_COHERE_MODEL").expect("PARAKIT_LIVE_COHERE_MODEL"),
+    )
+    .canonicalize()
+    .unwrap();
+    assert!(
+        model.starts_with(&root),
+        "model must be inside the checkout"
+    );
+    let jfk = crate::audio_file::prepare_wav_for_model(
+        &root.join("vendor/CrispASR/bindings/go/samples/jfk.wav"),
+    )
+    .unwrap()
+    .samples;
+    // 44 s spans two chunks, which CPU decoding groups into one batch.
+    let long = jfk.repeat(4);
+    let open = |path| {
+        Engine::open_with_options(path, 8, DeviceMode::Cpu, &InferenceOptions::default()).unwrap()
+    };
+
+    let engine = open(model.clone());
+    assert_eq!(engine.backend(), "cohere_v2");
+    for pcm in [&jfk, &long] {
+        let text = engine.transcribe(pcm).unwrap();
+        assert!(text.contains("country"), "{text}");
+    }
+    drop(engine);
+
+    // A copy whose decoder length leaves six tokens after the six-token prompt.
+    let key = b"cohere_transcribe_v2.decoder.max_length";
+    let mut header = vec![0; 8 << 20];
+    std::fs::File::open(&model)
+        .unwrap()
+        .read_exact(&mut header)
+        .unwrap();
+    let hits: Vec<_> = header
+        .windows(key.len())
+        .enumerate()
+        .filter_map(|(at, bytes)| (bytes == key).then_some(at + key.len()))
+        .collect();
+    assert_eq!(hits.len(), 1);
+    // GGUF UINT32 type tag, then the default length 512.
+    assert_eq!(header[hits[0]..hits[0] + 8], [4, 0, 0, 0, 0, 2, 0, 0]);
+    let capped = root.join("target/tmp/cohere-eos-capped.gguf");
+    std::fs::copy(&model, &capped).unwrap();
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&capped)
+        .unwrap();
+    file.seek(std::io::SeekFrom::Start(hits[0] as u64 + 4))
+        .unwrap();
+    file.write_all(&12_u32.to_le_bytes()).unwrap();
+    drop(file);
+
+    let engine = open(capped.clone());
+    for pcm in [&jfk, &long] {
+        let error = engine.transcribe(pcm).unwrap_err().to_string();
+        assert!(
+            error.contains("crispasr_session_transcribe failed"),
+            "{error}"
+        );
+    }
+    drop(engine);
+    std::fs::remove_file(capped).unwrap();
+}
+
+#[test]
 fn device_mode_labels_are_stable() {
     // Exhaustive over ValueEnum::value_variants() with no wildcard arm:
     // adding a DeviceMode variant without a matching label here is a
