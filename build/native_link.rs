@@ -66,7 +66,8 @@ pub(crate) fn emit_direct_ggml_link_if_bundled(bundled: bool) {
 pub(crate) fn configure_pcm_runtime(cfg: &mut cmake::Config, blas_enabled: bool) {
     cfg.define("CRISPASR_OPUS", "OFF")
         .define("CRISPASR_AMR", "OFF")
-        .define("CRISPASR_MEL_BLAS", if blas_enabled { "ON" } else { "OFF" });
+        .define("CRISPASR_MEL_BLAS", cmake_bool(blas_enabled))
+        .define("CRISPASR_CPU_BLAS", cmake_bool(blas_enabled));
 }
 
 /// Compile the device adapter against the selected native ggml headers.
