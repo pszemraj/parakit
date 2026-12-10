@@ -201,12 +201,10 @@ fn main() -> Result<()> {
             if cli.repeat.get() > 1 {
                 println!("run:     {idx}/{}", cli.repeat);
             }
-            println!("infer:   {:.0}ms", infer.as_secs_f32() * 1000.0);
-            println!("rtf:     {:.2}x", real_time_factor(audio_secs, infer));
-            println!(
-                "speed:   {:.2}x realtime",
-                realtime_speed(audio_secs, infer)
-            );
+            let infer_secs = infer.as_secs_f32();
+            println!("infer:   {:.0}ms", infer_secs * 1000.0);
+            println!("rtf:     {:.2}x", ratio(infer_secs, audio_secs));
+            println!("speed:   {:.2}x realtime", ratio(audio_secs, infer_secs));
             println!("Raw:     {}", raw);
         }
 
@@ -220,18 +218,11 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn real_time_factor(audio_secs: f32, infer: Duration) -> f32 {
-    if audio_secs <= 0.0 {
+fn ratio(numerator: f32, denominator: f32) -> f32 {
+    if denominator <= 0.0 {
         return f32::INFINITY;
     }
-    infer.as_secs_f32() / audio_secs
-}
-
-fn realtime_speed(audio_secs: f32, infer: Duration) -> f32 {
-    if infer.is_zero() {
-        return f32::INFINITY;
-    }
-    audio_secs / infer.as_secs_f32()
+    numerator / denominator
 }
 
 #[cfg(test)]
@@ -279,8 +270,9 @@ mod tests {
         ];
 
         for (audio_secs, infer, expected_rtf, expected_speed) in cases {
-            assert_metric_eq(real_time_factor(audio_secs, infer), expected_rtf);
-            assert_metric_eq(realtime_speed(audio_secs, infer), expected_speed);
+            let infer_secs = infer.as_secs_f32();
+            assert_metric_eq(ratio(infer_secs, audio_secs), expected_rtf);
+            assert_metric_eq(ratio(audio_secs, infer_secs), expected_speed);
         }
     }
 
