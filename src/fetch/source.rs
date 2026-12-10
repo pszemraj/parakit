@@ -82,7 +82,11 @@ pub(super) fn run(
         }
         let (converter, input_flag, imports) = converter_recipe(preset.backend());
         let converter = tool_path(converter)?;
-        let python = conversion_python(imports, checkpoint_dir.is_none())?;
+        let mut imports = imports.to_owned();
+        if checkpoint_dir.is_none() {
+            imports.push_str(", huggingface_hub");
+        }
+        let python = python_with_imports(&imports)?;
         if checkpoint_dir.is_none() {
             let downloader = tool_path("download_asr_checkpoint.py")?;
             options.status(format_args!("parakit: downloading checkpoint {repo}"));
@@ -233,17 +237,6 @@ fn converter_recipe(backend: BackendFamily) -> (&'static str, &'static str, &'st
             "import gguf, numpy",
         ),
     }
-}
-
-fn conversion_python(imports: &str, download: bool) -> Result<PathBuf> {
-    let mut imports = imports.to_owned();
-    if download {
-        imports.push_str(", huggingface_hub");
-    }
-    python_with_imports(
-        &imports,
-        "Checkpoint conversion requires Python dependencies. Install with: pip install -r scripts/requirements-convert.txt",
-    )
 }
 
 #[cfg(test)]

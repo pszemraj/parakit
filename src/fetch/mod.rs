@@ -435,7 +435,14 @@ fn run_official_nemo(
     keep_nemo: bool,
     keep_f16: bool,
 ) -> Result<PathBuf> {
-    let paths = FetchPaths::new_prepared()?;
+    let models_dir = models_dir()?;
+    std::fs::create_dir_all(&models_dir)
+        .with_context(|| format!("create {}", models_dir.display()))?;
+    let paths = FetchPaths {
+        nemo: models_dir.join(NEMO_FILENAME),
+        f16: models_dir.join(F16_FILENAME),
+        q8: models_dir.join(Q8_FILENAME),
+    };
     run_official_nemo_with_paths(options, endpoint, token, keep_nemo, keep_f16, paths)
 }
 
@@ -463,7 +470,10 @@ fn run_official_nemo_with_paths(
     let quantizers = find_quantizers()?;
     let nemo_url = net::rewrite_pinned_url(OFFICIAL_NEMO_URL, endpoint);
     let conversion_tools = if options.force || !paths.f16.is_file() {
-        Some((converter_script_path()?, python_with_converter_deps()?))
+        Some((
+            tool_path("convert-parakeet-to-gguf.py")?,
+            python_with_imports("import gguf, numpy, sentencepiece, torch")?,
+        ))
     } else {
         None
     };
@@ -671,19 +681,6 @@ struct FetchPaths {
     q8: PathBuf,
 }
 
-impl FetchPaths {
-    fn new_prepared() -> Result<Self> {
-        let models_dir = models_dir()?;
-        std::fs::create_dir_all(&models_dir)
-            .with_context(|| format!("create {}", models_dir.display()))?;
-        Ok(Self {
-            nemo: models_dir.join(NEMO_FILENAME),
-            f16: models_dir.join(F16_FILENAME),
-            q8: models_dir.join(Q8_FILENAME),
-        })
-    }
-}
-
 fn ensure_nemo(
     paths: &FetchPaths,
     options: &FetchOptions,
@@ -769,15 +766,19 @@ fn publish_generated_model(staging: &Path, dest: &Path, result: Result<()>) -> R
     result
 }
 
-fn python_with_converter_deps() -> Result<PathBuf> {
-    python_with_imports(
-        "import gguf, numpy, sentencepiece, torch",
-        "Conversion requires Python 3 with torch, numpy, gguf, and sentencepiece. Install with: pip install -r scripts/requirements-convert.txt",
-    )
-}
-
-fn python_with_imports(imports: &str, dependency_error: &str) -> Result<PathBuf> {
-    let python = find_python()?;
+fn python_with_imports(imports: &str) -> Result<PathBuf> {
+    let python = ["python3", "python"]
+        .into_iter()
+        .find(|program| {
+            Command::new(program)
+                .arg("--version")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        })
+        .map(PathBuf::from)
+        .context("Conversion requires Python 3. Install Python from https://www.python.org/downloads/ and then run: pip install -r scripts/requirements-convert.txt")?;
     let status = Command::new(&python)
         .arg("-c")
         .arg(imports)
@@ -789,19 +790,7 @@ fn python_with_imports(imports: &str, dependency_error: &str) -> Result<PathBuf>
         return Ok(python);
     }
 
-    bail!("{dependency_error}");
-}
-
-fn find_python() -> Result<PathBuf> {
-    if command_works("python3", ["--version"]) {
-        return Ok(PathBuf::from("python3"));
-    }
-    if command_works("python", ["--version"]) {
-        return Ok(PathBuf::from("python"));
-    }
-    bail!(
-        "Conversion requires Python 3. Install Python from https://www.python.org/downloads/ and then run: pip install -r scripts/requirements-convert.txt"
-    );
+    bail!("Conversion requires Python 3 to run `{imports}`. Install with: pip install -r scripts/requirements-convert.txt");
 }
 
 fn find_quantizers() -> Result<Vec<PathBuf>> {
@@ -855,12 +844,13 @@ fn quantizer_is_executable(path: &Path) -> bool {
     true
 }
 
-fn converter_script_path() -> Result<PathBuf> {
-    tool_path("convert-parakeet-to-gguf.py")
-}
-
 fn tool_path(name: &str) -> Result<PathBuf> {
-    find_on_path(name).with_context(|| {
+    let candidate = env::var_os("PATH").and_then(|paths| {
+        env::split_paths(&paths)
+            .map(|dir| dir.join(name))
+            .find(|path| path.is_file())
+    });
+    candidate.with_context(|| {
         let install = if name == "convert-cohere-asr-v2-to-gguf.py" {
             format!("Copy vendor/CrispASR/models/{name} to a directory on PATH. See docs/running.md#cohere-source-rebuild.")
         } else {
@@ -907,27 +897,6 @@ fn remove_if_exists(path: &Path) -> Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e).with_context(|| format!("remove {}", path.display())),
     }
-}
-
-fn command_works<I, S>(program: &str, args: I) -> bool
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<OsStr>,
-{
-    Command::new(program)
-        .args(args)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|status| status.success())
-        .unwrap_or(false)
-}
-
-fn find_on_path(name: &str) -> Option<PathBuf> {
-    let paths = env::var_os("PATH")?;
-    env::split_paths(&paths)
-        .map(|dir| dir.join(name))
-        .find(|path| path.is_file())
 }
 
 fn exe_name(name: &str) -> String {
