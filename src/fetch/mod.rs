@@ -934,5 +934,4 @@ fn exe_name(name: &str) -> String {
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
 mod tests;
