@@ -191,6 +191,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn loader_filter_regex_tracks_vendored_native_format_strings() {
+        let cohere = include_str!("../../vendor/CrispASR/src/cohere_v2.cpp");
+        let loader = include_str!("../../vendor/CrispASR/src/core/gguf_loader.cpp");
+        let parakeet = include_str!("../../vendor/CrispASR/src/parakeet.cpp");
+        let qwen = include_str!("../../vendor/CrispASR/src/qwen3_asr.cpp");
+        for (source, fragment) in [
+            (cohere, "%s: encoder %d x d=%d, decoder %d x d=%d (%d/%d heads), vocab %d, %zu languages, backend %s\\n"),
+            (cohere, "%s: %d matmul weights in the CPU repack buffer\\n"),
+            (cohere, "%s: options: direct_conv=%d gqa_broadcast=%d batch=%d batch_beam=%d graph_cache=%d flash=%d "),
+            (cohere, "cross_f16=%d\\n"),
+            (cohere, "%s: options: kstep=%d kstep_pipe=%d view_kv=%d kstep_batch=%d step_cache=%d enc_flash=%d fused_glu=%d "),
+            (cohere, "fused_qkv=%d fused_gate_up=%d metal_q8_0_nsg=%s cpu_blas=%d\\n"),
+            (loader, "%s: extra buffer type '%s': %zu MiB (%zu tensors) repacked, %zu MiB (%zu tensors) default\\n"),
+            (parakeet, "parakeet: vocab=%u  d_model=%u  n_layers=%u  n_heads=%u  ff=%u  pred=%u  joint=%u\\n"),
+            (parakeet, "parakeet: BN folded into conv_dw weights for %u layers\\n"),
+            (qwen, "qwen3_asr: loaded %s  (audio %u layers, llm %u layers, vocab %u)\\n"),
+            (qwen, "qwen3_asr: layer offload: gpu=[0,%d), cpu=[%d,%d) (CRISPASR_N_GPU_LAYERS=%d)\\n"),
+            (qwen, "qwen3_asr: fused QKV for %zu LLM layers (%d+%d+%d\u{2192}%d, type=%s)\\n"),
+            (qwen, "qwen3_asr: kv cache %d MiB (head_dim=%d max_ctx=%d n_kv=%d n_layers=%d)\\n"),
+        ] {
+            assert!(
+                source.contains(fragment),
+                "vendored native format changed; update the LOADER_INFO regex and this table: {fragment}"
+            );
+        }
+    }
+
+    #[test]
     fn cohere_loader_info_is_filtered_without_hiding_diagnostics() {
         let diagnostics = concat!(
             "cohere_v2: encoder graph alloc failed\n",
