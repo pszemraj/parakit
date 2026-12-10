@@ -120,7 +120,7 @@ The fetch dispatcher selects hosted download, local quantization, or checkpoint 
 | `build.rs`, `build/{native_link,static_link,openblas_roots,unix_openblas,windows_openblas}.rs` | CrispASR CMake orchestration, accelerator selection, static archive linkage and external-library runtime paths, C++ runtime linkage and device-shim compilation, and cross-platform BLAS discovery. |
 | `build/ibus.rs` | Linux IBus C bridge compilation and target-specific system linkage. |
 | `src/bin/crispasr_quantize.rs`, `build/quantizer.rs`, `build/native/quantizer_windows.cpp` | [Optional quantizer build](../build.md#crispasr-and-backends) and Windows UTF-8 argument and path handling. |
-| `build/native_correctness.{rs,cmake}`, `build/native/{qwen_correctness.hpp,gguf_loader_windows.cpp}` | [Bundled native corrections](../build.md#crispasr-and-backends) compiled from generated sources. |
+| `build/native_correctness.{rs,cmake}`, `build/native/qwen_correctness.hpp` | [Bundled native corrections](../build.md#crispasr-and-backends) compiled from generated sources. |
 | `build/windows_{artifacts,cuda,manifest}.rs`, `scripts/windows/{build,common,toolchains,install}.ps1` | Windows toolchain discovery, runtime-manifest generation, bundle assembly, and per-user installation. |
 
 ## Failure Policy
