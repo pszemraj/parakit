@@ -220,18 +220,8 @@ bool greedy(cohere_v2_context* c, const float* enc, int T_enc, const std::vector
             bool require_eos = true) {"#,
         "Cohere single-chunk decoder",
     )?;
-    let source = replace_once(
-        &source,
-        "        auto br = core_beam_decode::run_hf_batched(lg0.data(), bc, step);",
-        "        auto br = core_beam_decode::run_hf_batched(lg0.data(), bc, step);\n        if (require_eos && !finish_transcript_chunk(!br.tokens.empty() && br.tokens.back() == hp.eos))\n            return false;",
-        "Cohere batched beam completion",
-    )?;
-    let source = replace_once(
-        &source,
-        "            core_beam_decode::run_with_probs_branched(c, logits.data(), save_fn, restore_fn, free_fn, step_fn, bc);",
-        "            core_beam_decode::run_with_probs_branched(c, logits.data(), save_fn, restore_fn, free_fn, step_fn, bc);\n        if (require_eos && !finish_transcript_chunk(!br.tokens.empty() && br.tokens.back() == hp.eos))\n            return false;",
-        "Cohere branched beam completion",
-    )?;
+    // The beam paths stay unpatched: Parakit never sets a session beam size, so
+    // Cohere keeps its greedy default (`beam_size = 1`).
     let source = replace_once(
         &source,
         r#"    for (int step = 0; step < limit; step++) {
