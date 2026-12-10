@@ -4,6 +4,40 @@ use std::env;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// Build a command for the Cargo-built `parakit` binary with isolated runtime and cache dirs.
+///
+/// # Arguments
+///
+/// * `root` - Fixture root that receives `runtime` and `cache` directories.
+///
+/// # Returns
+///
+/// A command with `XDG_RUNTIME_DIR` and `XDG_CACHE_HOME` rooted below `root`.
+#[allow(dead_code)]
+pub(crate) fn isolated_parakit(root: &Path) -> Command {
+    isolated_parakit_from(root, Path::new(env!("CARGO_BIN_EXE_parakit")))
+}
+
+/// Build a command for a specific `parakit` executable with isolated runtime and cache dirs.
+///
+/// # Arguments
+///
+/// * `root` - Fixture root that receives `runtime` and `cache` directories.
+/// * `exe` - Executable to run.
+///
+/// # Returns
+///
+/// A command with `XDG_RUNTIME_DIR` and `XDG_CACHE_HOME` rooted below `root`.
+#[allow(dead_code)]
+pub(crate) fn isolated_parakit_from(root: &Path, exe: &Path) -> Command {
+    let mut command = Command::new(exe);
+    command
+        .env("XDG_RUNTIME_DIR", root.join("runtime"))
+        .env("XDG_CACHE_HOME", root.join("cache"));
+    command
+}
 
 /// Return a clean test fixture root under `target/tmp`.
 ///
