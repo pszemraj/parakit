@@ -5,6 +5,7 @@
 //! open without modifying the submodule.
 
 use crate::ffi_util::c_string_lossy;
+use crate::model::BackendFamily;
 use std::ffi::CString;
 use std::os::raw::{c_char, c_float, c_int};
 
@@ -83,6 +84,7 @@ impl OwnedSession {
         use_gpu: bool,
     ) -> Result<Self, String> {
         let path = CString::new(model_path).map_err(|err| format!("invalid path: {err}"))?;
+        let cohere = backend == BackendFamily::CohereV2.as_crispasr_str();
         let backend =
             CString::new(backend).map_err(|err| format!("invalid backend name: {err}"))?;
         let params = CrispAsrOpenParamsV1 {
@@ -91,7 +93,7 @@ impl OwnedSession {
             use_gpu: c_int::from(use_gpu),
             // Cohere level 1 reports the actual loader backend; chunk text
             // requires level 2. Daemon load policies suppress routine output.
-            verbosity: c_int::from(backend.as_bytes() == b"cohere_v2"),
+            verbosity: c_int::from(cohere),
             flash_attn: 1,
             n_gpu_layers: -1,
             reserved: [0; 6],
