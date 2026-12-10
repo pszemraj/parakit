@@ -157,6 +157,8 @@ The [optional quantizer](../build/quantizer.rs) uses the pinned submodule even w
 
 For CUDA builds, set `PARAKIT_CUDA_ARCHS` to override ggml's native architecture selection. The build passes a nonblank value to `CMAKE_CUDA_ARCHITECTURES`. Use a value such as `89-real` or join multiple architectures with semicolons.
 
+On every platform, the build sets `GGML_CCACHE=OFF` for the native library and the quantizer's GGML archive, so ggml does not add a second cache launcher when ccache is installed. Compiler caching stays with the selected compiler or wrapper.
+
 Cargo features set the corresponding CMake options.
 
 | Cargo feature | CMake option |

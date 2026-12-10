@@ -81,7 +81,7 @@ For CUDA architecture selection, see [`PARAKIT_CUDA_ARCHS`](../../docs/build.md#
 
 GPU builds select Ninja and reuse or activate an amd64 Visual Studio developer environment before Cargo runs. Ninja selects the toolkit through `nvcc` and `CUDA_PATH`. If a direct Cargo build reports an empty CUDA Toolkit directory from MSBuild, use the [bundle script](#backend-selection). The script restores the inherited CMake generator afterward.
 
-The bundled MSVC build sets `GGML_CCACHE=OFF`. Build directories are separate by backend under `CARGO_TARGET_DIR` or the repository's `target`. For a deep checkout, the Vulkan build falls back to `$env:USERPROFILE\parakit-target\vulkan` to keep shader generator paths short. A custom `CARGO_TARGET_DIR` that exceeds the limit fails before CMake starts.
+Build directories are separate by backend under `CARGO_TARGET_DIR` or the repository's `target`. For a deep checkout, the Vulkan build falls back to `$env:USERPROFILE\parakit-target\vulkan` to keep shader generator paths short. A custom `CARGO_TARGET_DIR` that exceeds the limit fails before CMake starts.
 
 Use a short base path if you need to set it explicitly.
 
