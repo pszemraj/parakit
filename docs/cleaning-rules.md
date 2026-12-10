@@ -6,7 +6,7 @@ Parakit's text rules run after ASR and before insertion, enabled by default for 
 
 Built-in rules assume English. Model language hints and automatic language detection do not disable them. Parakit's current inference path does not receive a reliable detected language from Parakeet, Qwen, or Cohere, so it does not switch rules based on the speech language.
 
-For non-English dictation, pass `--no-cleaning` or set `enabled = false` in `[cleaning]`. To retain selected formatting, preview representative text with `parakit rules test` and disable unsuitable passes by name with `--disable-rule` or `cleaning.disabled_rules`. For example, `filled-pauses` removes the Portuguese article `um` from `Li um livro.`. User rules and word replacements are also skipped when cleaning is disabled.
+For non-English dictation, pass `--no-cleaning` or set `enabled = false` in `[cleaning]`. That also skips user rules and word replacements. To keep selected formatting, [preview representative text and disable individual passes](#inspect-and-test). For example, `filled-pauses` removes the Portuguese article `um` from `Li um livro.`.
 
 ## Word Replacements
 
@@ -214,7 +214,7 @@ parakit rules test "um, the the G P T model is gonna work."
 parakit rules test "So, it's like, you know, hard." --profile aggressive
 ```
 
-Use `--profile` for previews and `--cleaning-profile` on `start`. Both accept the same trailing-period and repeatable disable-rule flags. This command disables two passes for a daemon run.
+Use `--profile` for previews and `--cleaning-profile` on `start`. Both accept the same trailing-period and repeatable disable-rule flags. Disabled names from the CLI are added to those in the config. This command disables two passes for a daemon run.
 
 ```bash
 parakit start \
@@ -222,7 +222,7 @@ parakit start \
   --disable-rule filled-pauses
 ```
 
-Set the same names persistently with [`cleaning.disabled_rules`](config_reference.toml).
+Set the same names persistently with [`cleaning.disabled_rules`](config_reference.toml). If a bounded matcher fails, Parakit keeps the original transcript and records the [cleaning failure](logging.md#transcription-record-fields).
 
 ## Rule Order
 

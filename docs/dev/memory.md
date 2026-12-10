@@ -8,7 +8,15 @@ Loading, readiness, and inference have different allocation patterns. Working sp
 
 ## GPU Reload Accounting
 
-Compare measurements with the [GPU reload thresholds](../running.md#idle-model-offload) calculated in [`engine_runtime.rs`](../../src/daemon/engine_runtime.rs).
+When a bundled build can query free memory on its preferred GPU, it compares available memory with these estimates. The automatic and explicit device policies handle an insufficient result differently. See [idle offload](../running.md#idle-model-offload).
+
+| Model and device | Estimated bytes needed |
+| --- | --- |
+| Qwen on Metal | Twice the GGUF file size plus 2 GiB |
+| Qwen on other GPUs | GGUF file size plus 2 GiB |
+| Parakeet, Cohere, or an unknown local model | GGUF file size plus 1 GiB |
+
+The estimate covers model registration and typical dictation workspace. Measure longer inputs separately. See [the estimate](../../src/model.rs) and [device selection on reload](../../src/daemon/engine_runtime.rs).
 
 ### Metal Qwen Reload Accounting
 

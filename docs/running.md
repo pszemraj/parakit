@@ -90,7 +90,7 @@ parakit history --text N
 parakit test-paste "hello from parakit"
 ```
 
-`parakit status` reports the current phase, last transcript size, package versions, and cleaner revisions. `parakit --version` identifies the CLI binary launched by your shell. If Cargo replaced the daemon binary at its original path and the running daemon is 0.5.6 or newer, use `parakit restart` to load the new version. For a [Windows bundle upgrade](../scripts/windows/README.md#install-an-existing-bundle), run `parakit stop` before installing, then start the new binary with your usual options. If the running daemon predates 0.5.6 or the new binary is at a different path, stop the old daemon and start the new binary.
+`parakit status` reports the current phase, last transcript size, package versions, and cleaner revisions. `parakit --version` identifies the CLI binary launched by your shell. If Cargo replaced the daemon binary at its original path and the running daemon is 0.5.6 or newer, use `parakit restart` to load the new version. For a Windows bundle upgrade, follow the [bundle installation steps](../scripts/windows/README.md#install-an-existing-bundle). If the running daemon predates 0.5.6 or the new binary is at a different path, stop the old daemon and start the new binary.
 
 Use `parakit status --verbose` to inspect the live PID, uptime, dictation count, microphone, model, device and effective settings. Linux also shows its hotkey and insertion backends. Some details become available after startup. See [residency and reload reporting](#idle-model-offload).
 
@@ -102,7 +102,7 @@ The replacement uses the configuration it checked and starts a fresh in-memory h
 
 The replacement inherits stdout and stderr and runs in a separate process group. Use `parakit stop` to end it. If restart reports active Q6_K quantization, let preparation finish and retry.
 
-With the endpoint absent and the lock free, `status` and `stop` report that parakit is not running and exit successfully. `restart`, `history`, `copy-last`, and `test-paste` require a running daemon. If `start` finds a responsive daemon already running, it exits successfully and reports any startup options it could not apply. To change launch flags or environment variables, run `parakit stop` and then `parakit start` with the new settings.
+With the endpoint absent and the lock free, `status` and `stop` exit successfully and report that the daemon is stopped. `restart`, `history`, `copy-last`, and `test-paste` require a running daemon. If `start` finds a responsive daemon already running, it exits successfully and reports any startup options it could not apply. To change launch flags or environment variables, run `parakit stop` and then `parakit start` with the new settings.
 
 History holds recent transcripts from the current daemon session, including those whose insertion was blocked or failed. Transcripts that sanitize to whitespace are discarded. `copy-last` copies the newest transcript. For example, `parakit copy-last 3` copies the third-newest. Configure the capacity or turn history off with `daemon.transcript_history` in the [configuration reference](config_reference.toml).
 
@@ -134,7 +134,8 @@ After offload, press PTT as usual. A three-note cue announces the reload, and re
 
 If opening fails at PTT start, parakit plays its two-pulse error cue and retries on release. If the retry fails, it plays the error cue again and reports the discarded dictation. The next PTT attempts another reload.
 
-Before a bundled build reloads on a GPU, parakit checks free memory for the model and its working space. [Qwen on Metal](dev/memory.md#metal-qwen-reload-accounting) needs twice the model file size plus 2 GiB. Qwen on other GPU backends needs one file size plus 2 GiB. Other models need one file size plus 1 GiB. If memory is insufficient, `auto` warns, sends a desktop notification, and reloads on CPU until the next offload. `--device gpu` reports the free and required amounts and fails the reload.
+
+Before a bundled GPU reload, Parakit checks [estimated memory requirements](dev/memory.md#gpu-reload-accounting) against available memory. With `auto`, insufficient memory triggers a warning and a CPU reload that lasts until the next offload. Linux and macOS also attempt a desktop notification. With `--device gpu`, it reports the free and required amounts and fails the reload.
 
 This check uses a snapshot of available memory. Later allocations can exhaust memory and abort the daemon. Set `model_idle_minutes = 0` to keep the session resident if reload delays are unwelcome or another workload could claim the GPU memory while the model is offloaded.
 
@@ -179,7 +180,17 @@ Start with `parakit start --model-preset NAME` or set `daemon.model_preset`. To 
 | `cohere-transcribe-2-nano` (450M) | [cstr/cohere-transcribe-2.0-nano-GGUF](https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF) | `cohere-transcribe-2-nano-q8_0.gguf` |
 | `cohere-transcribe-2` (2B) | [cstr/cohere-transcribe-2.0-GGUF](https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF) | `cohere-transcribe-2-q8_0.gguf` |
 
-See [Qwen3-ASR](models/qwen3-asr.md) for language and context behavior, and [Cohere transcription](configuration.md#cohere-transcription) for language and native transcript modes. Redux is for checkpoint comparison. Its reconstructed weights use the ordinary Parakeet backend without packed ternary acceleration or Moondream's VAD head. Photon's 178 MB footprint, CPU performance, and pause-based segmentation apply to its original implementation. See [CPU comparisons](dev/quality.md#parakeet-cpu-comparison).
+
+See [Qwen3-ASR](models/qwen3-asr.md) for language and context behavior. Redux is for checkpoint comparison. Its reconstructed weights use the ordinary Parakeet backend without packed ternary acceleration or Moondream's VAD head. Photon's 178 MB footprint, CPU performance, and pause-based segmentation apply to its original implementation. See [CPU comparisons](dev/quality.md#parakeet-cpu-comparison).
+
+To dictate in Japanese with Cohere Nano, select verbatim mode and turn off cleaning.
+
+```bash
+parakit start --model-preset cohere-transcribe-2-nano --cohere-language ja \
+  --cohere-transcript-mode verbatim --no-cleaning
+```
+
+See [Cohere transcription](configuration.md#cohere-transcription) for native modes and their relationship to Parakit's text rules.
 
 Parakeet v3 follows the provider's `main` revision and stores Q8_0 at the cache root. The other Q8_0 presets use pinned provider commits and [revision-specific cache paths](#other-gguf-builds). `fetch --force` downloads the catalog's selected revision again.
 
@@ -217,9 +228,12 @@ parakit fetch --from-source --model-preset parakeet-v3 --keep-f16 --keep-nemo
 parakit fetch --from-source --model-preset qwen3-asr-1.7b --checkpoint-dir /path/to/Qwen3-ASR-1.7B
 ```
 
-The first command rebuilds the default Ultra preset. Parakeet v2 uses its hosted Q8_0 or locally prepared Q6_K. The v3 source rebuild downloads the official NVIDIA `.nemo` file. Other rebuilds use [Hugging Face snapshots](dev/README.md#source-rebuild). Supply the original weights, configuration and tokenizer with `--checkpoint-dir PATH`. Parakit leaves that directory intact.
 
-Rebuilt models use the hosted preset's cache path. A cached Q8_0 skips conversion and network access. A cached F16 is quantized directly. Use `--force` to convert the selected checkpoint again and `--keep-f16` to keep the converted intermediate. For v3, `--keep-nemo` retains the original download. The source workflow cleans unkept intermediates after success, including on cache hits, and warns if removal fails. Downloaded Hugging Face snapshots remain under `<model cache>/checkpoints/<preset-id>/<source-commit>/`.
+The first command rebuilds the default Ultra preset. Parakeet v2 has no source-rebuild command. Use its hosted Q8_0 or locally prepared Q6_K. Parakeet v3 rebuilds from the official NVIDIA `.nemo` file, while Ultra, Redux, Qwen and Cohere use [Hugging Face snapshots](dev/README.md#source-rebuild). For those snapshots, supply `--checkpoint-dir PATH` with the original weights, configuration and tokenizer. Parakit leaves the supplied directory intact. `--checkpoint-dir` is unavailable for v3.
+
+Rebuilt Q8_0 models use the same cache path as hosted Q8_0. A cached Q8_0 requires no download or conversion. If only F16 is cached, Parakit quantizes it directly. Use `--force` to ignore both cached artifacts and convert the supplied snapshot or fetch the pinned source again. Conversion publishes the Q8_0 model only after quantization succeeds, so a failed rebuild leaves the previous Q8_0 available.
+
+Pass `--keep-f16` to keep the converted intermediate. For v3, `--keep-nemo` retains the downloaded checkpoint. After success, including on a cache hit, Parakit removes intermediates unless you requested them and warns if cleanup fails. It retains downloaded Hugging Face snapshots under `<model cache>/checkpoints/<preset-id>/<source-commit>/`.
 
 #### Cohere source rebuild
 
@@ -227,7 +241,8 @@ Rebuilt models use the hosted preset's cache path. A cached Q8_0 skips conversio
 parakit fetch --from-source --model-preset cohere-transcribe-2-nano
 ```
 
-Use `--model-preset cohere-transcribe-2` for 2B, or add `--checkpoint-dir PATH` for an existing snapshot. Both presets follow the [same cache and cleanup rules](#source-rebuild).
+
+Use `--model-preset cohere-transcribe-2` for 2B. To rebuild either model from an existing snapshot, add `--checkpoint-dir PATH`. If conversion is interrupted, rerun the same command to recreate the [temporary converter input](dev/architecture.md#model-preparation). See [tool installation](dev/README.md#source-rebuild) and [conversion checks](dev/quality.md#checkpoint-conversion-acceptance).
 
 ### Other GGUF Builds
 

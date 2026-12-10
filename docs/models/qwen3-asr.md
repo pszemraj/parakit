@@ -4,7 +4,7 @@ Parakit's experimental Qwen3-ASR presets support language hints and context from
 
 ## Start
 
-Select a Qwen preset after [installing parakit](../../README.md#install).
+Select a Qwen preset after [installing parakit](../build.md#install).
 
 ```bash
 parakit start --model-preset qwen3-asr-1.7b --no-cleaning
@@ -14,7 +14,7 @@ See [model presets](../running.md#model-presets) for the 0.6B variant, advance d
 
 The example disables English transcript cleanup for multilingual speech. See [model selection](../running.md#model-presets) and [cleaning language assumptions](../cleaning-rules.md#language) to save your preferences.
 
-`--qwen-language en` selects English as the source language for a Qwen preset or a local Qwen GGUF. See `[qwen]` in the [configuration reference](../config_reference.toml) for automatic detection, accepted language hints, and the per-chunk generation budget.
+`--qwen-language en` selects English as the source language for a Qwen preset or a local Qwen GGUF. Use `--qwen-language auto` to override a saved language for one launch. See `[qwen]` in the [configuration reference](../config_reference.toml) for accepted languages and the per-chunk generation budget.
 
 ## Prior Dictation Context
 
@@ -35,14 +35,14 @@ Context comes from [daemon history](../running.md#daemon-control) across all app
 
 Captures shorter than one second and captures with empty, expired, disabled, or unusable context use ordinary transcription. Short captures keep their silence padding.
 
-Qwen can copy earlier text or exhaust the generation budget when context is long. Parakit retries once without context if inference fails, returns empty output, or repeats at least five consecutive words from context. For results shorter than five words, all output words must match a phrase in the context. The check compares lowercase Unicode alphanumeric words and ignores punctuation. Repeated speech can also trigger it, and earlier mistranscriptions can still bias the output. If clearing the session context fails, parakit reports the error. If the retry stays empty, it reports no speech detected.
+Qwen can copy earlier text or exhaust the generation budget when context is long. Parakit retries once without context if inference fails, returns empty output, or repeats at least five consecutive words from context. For results shorter than five words, all output words must match a phrase in the context. The check compares lowercase Unicode alphanumeric words and ignores punctuation. Repeated speech can also trigger it, and earlier mistranscriptions can still bias the output. If clearing the session context fails, parakit reports the error and aborts the dictation. If the retry stays empty, it reports no speech detected.
 
 In an evaluation of the 1.7B model, same-conversation context left the word error rate against a model consensus roughly unchanged and improved some names and jargon, such as "cloud code" to "Claude Code" and "Flash Extension" to "Flash Attention". Context from an unrelated recording raised the measured error rate from 7.6% to 8.6%, with 52 captures worse and 29 better. In about 1% of those captures, the model skipped the start of the audio and transcribed only the end, which the retry check can miss. Generic encyclopedia text had no clear effect. About 1,000 characters of context added roughly 40 to 55% to inference time before any retry.
 
 > [!NOTE]
 > The evaluation used 228 English voice notes of 15 to 40 seconds from one user, about 100 minutes of audio, mostly from one two-speaker technical conversation. Context came from the model's own earlier transcripts. The reference was a word-level consensus from three Parakeet variants and Qwen3-ASR 0.6B running without context. The scores measure agreement with those models.
 
-Inspect which context was used through [inference diagnostics](../logging.md#transcription-record-fields).
+Use `--verbose` or the [inference fields](../logging.md#transcription-record-fields) to see the shortcut intent, how many context characters were sent, and whether inference retried without context.
 
 The extra shortcut is inactive for other models. If another application owns the optional shortcut, parakit warns and keeps the original shortcut usable. Follow the [context troubleshooting steps](../troubleshooting.md#qwen-context-has-no-effect) if the shortcut has no effect.
 

@@ -6,7 +6,7 @@ Initialize the submodules and place `laptop-fixtures.zip` under `target/tmp/new-
 
 ## Shared test matrix
 
-Run Q8_0 and Q6_K for every [preset](../running.md#model-presets) on each tested backend. Start with an empty isolated model directory to exercise first-time acquisition. Install the [quantizer](../build.md#install-the-q6_k-quantizer) for local Q6_K preparation. Keep the command output and exit status for each case.
+Run Q8_0 and Q6_K for every [preset](../running.md#model-presets) on each tested backend. Start with an empty isolated model directory to exercise first-time acquisition. Keep the command output and exit status for each case.
 
 Compare the [WAV helper](quality.md#wav-quality-target) and [worker simulation](quality.md#ptt-worker-simulation) on the same inputs. The 16 kHz `short.wav` bypasses resampling. Its upsampled derivatives cover 44.1 kHz mono, 48 kHz stereo downmix, and full and partial 1024-frame source blocks. Run `cargo test resampl` on each host to check chunk and tail drain, reset and reuse, callback parity, recording boundaries, and the 16 kHz bypass.
 
@@ -167,7 +167,7 @@ Keep the isolated `CARGO_HOME` short too: Cargo nests Git checkouts and submodul
 
 Use the language, token, and chunking controls described in the [Qwen3-ASR guide](../models/qwen3-asr.md). Keep Qwen attention overrides unset for acceptance; the default and diagnostic alternatives are described in the [Qwen comparison procedure](quality.md#qwen-and-moondream-comparisons).
 
-The short/270-second/short sequence uses forced English and a 4096-token budget. Check option restoration and reload state independently of recognition. The long fixture repeats public JFK speech for memory and chunk-boundary stress. Compare its clipped ending with the waveform and reference. Check short-input parity separately.
+The short/270-second/short sequence uses forced English and a 4096-token budget. The reload command in each platform matrix is a separate check of the default options and replay. Run reload separately with the same forced language and budget to verify that the reopened engine reapplies those options. The long fixture repeats public JFK speech for memory and chunk-boundary stress. Compare its clipped ending with the waveform and reference. Check short-input parity separately.
 
 Also record default auto/512, forced German on `fleurs-de_de-0.wav`, and forced English on `fleurs-en_us-422.wav` (containing the spoken word "language"). Use a budget of 1 for a separate failure-path check: readiness should complete, while actual transcription fails without a successful JSONL row or history entry.
 
@@ -179,9 +179,16 @@ Record first-time [Q6_K acquisition](../running.md#model-presets). Repeat fetchi
 
 Use `silence.wav` and `noise-only.wav` as synthetic controls for unwanted insertion and history changes. For `quiet-rms26-complete.wav`, `quiet-rms26-complete-lowgain.wav`, `human-speech-noise-tail.wav`, and `quiet-loud-quiet.wav`, use the fixture README to check expected opening and closing phrases and tail behavior. Listen when the transcripts disagree.
 
+## Cohere controls and reload
+
+- Run both Cohere presets with a speech fixture containing audible fillers or repetitions. Run the [native modes](../configuration.md#cohere-transcription) on the same clip with Parakit cleaning disabled. Compare raw text against the recording. Repeat with an explicit language hint and with automatic detection.
+- Replay a clip after idle offload. Check that the worker reopens the intended model and retains the configured language and mode. In non-verbose mode, check stderr for errors and warnings while confirming that routine Cohere loader lines from [the reload filter](architecture.md#state-machine) stay quiet.
+- On a bundled CPU-only build, replay the same clip with `--device auto` and `--device cpu` at a small nondefault thread count such as `--threads 2`. Confirm CPU selection in the verbose Cohere loader output and compare the transcripts. If measuring native thread use, inspect the compute threads during inference. The thread count in the startup banner reports the request.
+- Use [checkpoint conversion acceptance](quality.md#checkpoint-conversion-acceptance) for Cohere source rebuilds, interruption recovery, and cache reuse.
+
 ## Physical desktop checks
 
-Use isolated configuration for the tested preset, precision, device, and Qwen options; leave installed settings intact. Check both Qwen sizes, both precisions, and one Parakeet preset on each available native device path. Follow the general [desktop smoke checks](quality.md#runtime-smoke-checks) as well.
+Use isolated configuration for the tested preset, precision, device, and Qwen options; leave installed settings intact. Check both Qwen sizes, both precisions, one Cohere preset, and one Parakeet preset on each available native device path. Follow the general [desktop smoke checks](quality.md#runtime-smoke-checks) as well.
 
 1. Dictate a sentence with a negation, number, and the word language. Confirm one insertion, inspect the transcript, and repeat with normal cleaning enabled.
 2. Launch the isolated daemon without CLI overrides. Use `parakit restart`, then verify the new PID, saved selection, and Qwen options with `parakit status --verbose`.

@@ -156,7 +156,7 @@ cargo run --release --no-default-features --features bundled --example transcrib
   --qwen-language auto --qwen-max-new-tokens 512
 ```
 
-For latency work, use short real clips around 2s, 5s, 15s, and 25s. Longer quality clips help catch transcription drift, but should not drive startup or post-release latency policy. Use `transcribe-file --warmup` to apply the [daemon readiness policy](../running.md#idle-model-offload). Repeatable `--warmup-seconds N` flags remain available for Parakeet shape diagnostics and are rejected for Qwen.
+For latency work, use short real clips around 2s, 5s, 15s, and 25s. Longer quality clips help catch transcription drift, but should not drive startup or post-release latency policy. Use `transcribe-file --warmup` to apply the [daemon readiness policy](../running.md#idle-model-offload). For Parakeet or Cohere diagnostics, repeat `--warmup-seconds N` to choose synthetic audio lengths. Qwen always needs the speech-based probe when warming up, so use `--warmup` for Qwen.
 
 ## PTT Worker Simulation
 
@@ -295,11 +295,13 @@ Use the [WAV quality target](#wav-quality-target) with `--device cpu --repeat 3`
 
 ### Checkpoint Conversion Acceptance
 
-Use the [source-rebuild commands](README.md#source-rebuild) with an isolated model cache and `--keep-f16 --force` to exercise original checkpoint download, F16 conversion, and Q8_0 quantization for both Qwen sizes and both Moondream models. Also run one rebuild from a local original snapshot with `--checkpoint-dir`; verify that the supplied snapshot remains after success and failure. Existing Parakeet v3 `.nemo` rebuilding must continue to work.
+Install the [conversion tools](README.md#source-rebuild). Run the [source rebuild](../running.md#source-rebuild) with an isolated model cache and `--keep-f16 --force` for both Qwen sizes, both Moondream models, and both Cohere sizes. Exercise Parakeet v3's `.nemo` path separately. Rebuild from a local snapshot using `--checkpoint-dir` and check that its files remain unchanged after success and failure.
+
+For Cohere, use an original snapshot with the compact `alignment_head_config` keys. Interrupt conversion after the generated `.cohere-input` directory appears. Retry the same preset and verify that the run reclaims its staging directory, produces the Q8_0 model, and leaves the original snapshot and the other preset's staging untouched. The [source conversion tests](../../src/fetch/source.rs) cover staging ownership and the generated config aliases.
 
 For each rebuilt model, open the retained F16 and resulting Q8_0 artifacts through `transcribe-file` and the actual daemon worker. Follow the [reference comparison procedure](#recommended-ab-procedure) on the same audio, including silence and chunk-boundary speech. Keep known runtime quality limitations open until these comparisons establish a change.
 
-Check the [source-rebuild cache and retention behavior](README.md#source-rebuild) with the converter/network unavailable, `--force`, and injected conversion/quantization failures. Failed rebuilds must preserve the completed cached model. Confirm named-preset startup selects the completed artifact. Keep generated models and reports in ignored test directories.
+Check [cache reuse and retention](../running.md#source-rebuild) with conversion tools and network disabled. Separately force a rebuild and inject conversion or quantization failure. The previous completed artifact must remain usable. Read back `parakit cache list` and confirm named-preset startup selects that model. Keep generated models and reports in ignored test directories.
 
 ## Cleaning Corpus Replay
 
@@ -326,7 +328,7 @@ Number-rule invariants and personal vocabulary handling are in [cleaning rules](
 
 Before adding a built-in rule or exception, count hits over a log replay. For merge acceptance, compare the candidate with the released cleaner over the same corpus and settings. When simplifying an existing rule, also compare with the branch baseline. Inspect every changed row for meaning. Keep raw logs and generated excerpts in ignored storage.
 
-TODO: Review the existing backtracking-regex path in a separate follow-up, including the `fancy-regex` dependency, backtrack limits, fail-open behavior, and failure log field. Keep that work separate from numeric and repetition-rule simplification.
+For changes to backreference matching, run `cargo test --lib fancy_regex_failure_fails_open_to_the_original_transcript`. It forces the backtrack budget to zero and checks that the cleaner preserves the original text, reports a failure, and clears partial rule hits.
 
 ## Runtime Smoke Checks
 
