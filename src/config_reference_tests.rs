@@ -44,21 +44,16 @@ fn join(parent: &str, name: &str) -> String {
     }
 }
 
-/// Build a document whose only content is an unknown key inside `table`.
-fn probe_document(table: &str) -> String {
-    if table.is_empty() {
-        return format!("{PROBE_KEY} = 1\n");
-    }
-    match table.strip_suffix("[]") {
-        Some(array) => format!("[[{array}]]\n{PROBE_KEY} = 1\n"),
-        None => format!("[{table}]\n{PROBE_KEY} = 1\n"),
-    }
-}
-
 /// Return the key names `table` accepts, as listed by serde's unknown-key error.
 fn accepted_names(table: &str) -> BTreeSet<String> {
-    let error = toml::from_str::<ConfigFile>(&probe_document(table))
-        .expect_err("an unknown key must be rejected");
+    let probe = if table.is_empty() {
+        format!("{PROBE_KEY} = 1\n")
+    } else if let Some(array) = table.strip_suffix("[]") {
+        format!("[[{array}]]\n{PROBE_KEY} = 1\n")
+    } else {
+        format!("[{table}]\n{PROBE_KEY} = 1\n")
+    };
+    let error = toml::from_str::<ConfigFile>(&probe).expect_err("an unknown key must be rejected");
     let message = error.message();
     assert!(
         message.contains(&format!("unknown field `{PROBE_KEY}`")),
@@ -123,17 +118,6 @@ fn is_table_header(text: &str) -> bool {
             || (text.starts_with('[') && text.ends_with(']') && !text.starts_with("[[")))
 }
 
-/// Return the dotted path a header opens, with `[]` marking an array of tables.
-fn header_path(header: &str) -> String {
-    match header.strip_prefix("[[") {
-        Some(array) => format!("{}[]", array.trim_end_matches("]]")),
-        None => header
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .to_owned(),
-    }
-}
-
 /// Return `text` with every commented-out example key and table header
 /// uncommented, so the examples can be parsed and loaded.
 fn uncomment_examples(text: &str) -> String {
@@ -193,12 +177,6 @@ struct KeyBlock {
     comments: Vec<String>,
 }
 
-impl KeyBlock {
-    fn first_line(&self) -> &str {
-        self.comments.first().map_or("", String::as_str)
-    }
-}
-
 /// Group the keys of a reference file with the comment block above each.
 ///
 /// A blank line or a table header ends a comment block, so a section
@@ -213,7 +191,13 @@ fn key_blocks(text: &str) -> BTreeMap<String, KeyBlock> {
             _ => line,
         };
         if is_table_header(body) {
-            table = header_path(body);
+            table = match body.strip_prefix("[[") {
+                Some(array) => format!("{}[]", array.trim_end_matches("]]")),
+                None => body
+                    .trim_start_matches('[')
+                    .trim_end_matches(']')
+                    .to_owned(),
+            };
             comments.clear();
         } else if is_key_assignment(body) {
             let name = body.split_once(" = ").expect("checked above").0;
@@ -602,7 +586,9 @@ fn assert_values_listed(key: &str, values: &[String]) {
     let type_line = blocks
         .get(key)
         .unwrap_or_else(|| panic!("{key}: not documented"))
-        .first_line()
+        .comments
+        .first()
+        .map_or("", String::as_str)
         .to_owned();
     for value in values {
         assert!(
@@ -624,17 +610,13 @@ fn closed_value_sets_are_fully_enumerated() {
         "daemon.insertion_backend",
         &variant_names::<crate::daemon::desktop::linux_insertion::InsertionBackend>(),
     );
+    #[cfg(target_os = "linux")]
+    assert_values_listed("hotkey.backend", &variant_names::<HotkeyBackend>());
     assert_values_listed("cleaning.profile", &variant_names::<CleaningProfile>());
     assert_values_listed(
         "rules.user[].position",
         &variant_names::<parakit::rules::RulePosition>(),
     );
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn hotkey_backend_values_are_fully_enumerated() {
-    assert_values_listed("hotkey.backend", &variant_names::<HotkeyBackend>());
 }
 
 #[test]
