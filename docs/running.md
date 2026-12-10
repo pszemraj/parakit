@@ -207,6 +207,8 @@ Install the [quantizer](build.md#install-the-q6_k-quantizer) and run `python -m 
 
 Run `parakit fetch --from-source --model-preset cohere-transcribe-2-nano` for Nano, or use `--model-preset cohere-transcribe-2` for the 2B model. To use an existing Hugging Face snapshot, add `--checkpoint-dir PATH`. Both paths produce a cached Q8_0 GGUF and leave the original weights and configuration intact.
 
+If Q8_0 is already cached, `fetch` reuses it. If only F16 is cached, `fetch` quantizes that file. Add `--force` to convert the selected checkpoint again in either case.
+
 ### Other GGUF Builds
 
 Download a custom GGUF by repository, exact filename, revision, or URL.
