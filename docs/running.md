@@ -307,7 +307,9 @@ Successful native IBus delivery and direct typing skip this transaction. `--keep
 
 If the previous clipboard cannot be read or changes while parakit saves it, the daemon stages and pastes the transcript and leaves it active. A clipboard history manager may retain the earlier copy.
 
-After staging, parakit checks that the text and clipboard state still match. A replacement or unreadable clipboard before the final focus check causes one re-stage. Parakit rechecks focus and leaves the newly staged transcript active after paste. Restoration preserves newer copies made after dispatch. The checks cannot lock the clipboard until the target app consumes the text. See the platform checks for [Linux](linux-desktop.md#focus-guard), [Windows](windows-desktop.md#insertion), and [macOS](macos-desktop.md#insertion).
+Before sending the paste shortcut, Parakit checks the staged text, clipboard state and [target focus](#focus-changes). If the clipboard changed or could not be read, Parakit copies the transcript once more, checks focus again and leaves the transcript on the clipboard after paste. On Windows and macOS, a competing write detected during that second focus check cancels the paste and preserves the newer copy.
+
+Restoration preserves newer copies made after dispatch. The target app can still read a different value if the clipboard changes before it processes the shortcut.
 
 `--keep-transcript-clipboard` keeps the transcript active after successful paste or blocked fallback. On macOS and Linux, parakit waits up to two seconds for held modifiers to release before sending the shortcut. If a modifier stays held, parakit skips the paste and keeps the transcript on the clipboard regardless of the setting. This logs `copied_only`, prints a warning, sends a "Transcript copied" notification, and plays the success tone.
 

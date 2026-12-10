@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Start with the failing [doctor check](running.md#first-run) or inspect the running daemon's [status](running.md#daemon-control).
+Use [doctor](running.md#first-run) before startup. If your daemon is already running, use its [status](running.md#daemon-control). An active daemon can hold both the startup lock and the dictation shortcut.
 
 ## Hotkey Problems
 
@@ -40,7 +40,7 @@ pactl list sources
 parakit doctor
 ```
 
-See [microphone switching](running.md#microphone) for Bluetooth and device changes, or [Windows microphone permissions](windows-desktop.md#microphone-permissions) if access was denied.
+See [microphone switching](running.md#microphone) for Bluetooth and device changes, or the microphone permissions for [macOS](macos-desktop.md#permissions) or [Windows](windows-desktop.md#microphone-permissions) if access was denied.
 
 ## Model Reload Fails After Idle
 
