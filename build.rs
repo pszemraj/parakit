@@ -105,7 +105,9 @@ fn main() {
         native_link::emit_external_search_paths(Some(Path::new(&dir)));
         println!("cargo:rustc-link-lib=dylib=crispasr");
         emit_rpath(Path::new(&dir));
-        native_link::emit_direct_ggml_link_if_bundled(bundled);
+        if bundled {
+            println!("cargo:rustc-link-lib=dylib=ggml");
+        }
         return;
     }
 

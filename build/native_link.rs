@@ -46,17 +46,6 @@ pub(crate) fn emit_external_search_paths(explicit_dir: Option<&Path>) {
     }
 }
 
-/// Link ggml directly when its device registry is used by the bundled build.
-///
-/// # Arguments
-///
-/// * `bundled` - Whether bundled device enumeration is compiled.
-pub(crate) fn emit_direct_ggml_link_if_bundled(bundled: bool) {
-    if bundled {
-        println!("cargo:rustc-link-lib=dylib=ggml");
-    }
-}
-
 /// Configure the raw-PCM runtime without optional file-decoder dependencies.
 ///
 /// # Arguments
