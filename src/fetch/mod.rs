@@ -851,12 +851,9 @@ fn tool_path(name: &str) -> Result<PathBuf> {
             .find(|path| path.is_file())
     });
     candidate.with_context(|| {
-        let install = if name == "convert-cohere-asr-v2-to-gguf.py" {
-            format!("Copy vendor/CrispASR/models/{name} to a directory on PATH. See docs/running.md#cohere-source-rebuild.")
-        } else {
-            "Install the optional conversion tools described in docs/dev/README.md#source-rebuild.".to_owned()
-        };
-        format!("{name} was not found on PATH. {install} Hosted downloads do not need them.")
+        format!(
+            "{name} was not found on PATH. Install the optional conversion tools described in docs/dev/README.md#source-rebuild. Hosted downloads do not need them."
+        )
     })
 }
 
