@@ -264,6 +264,8 @@ mod tests {
                     model_preset: None,
                     qwen_language: None,
                     qwen_max_new_tokens: None,
+                    cohere_language: None,
+                    cohere_transcript_mode: None,
                     dtype: "Q8_0".into(),
                     mic_summary: mic.summary(),
                     cleaning_summary: "off".into(),

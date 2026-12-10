@@ -553,6 +553,8 @@ fn sample_daemon_info() -> DaemonInfo {
         model_preset: None,
         qwen_language: None,
         qwen_max_new_tokens: None,
+        cohere_language: None,
+        cohere_transcript_mode: None,
         dtype: "Q8_0 (745 MB)".to_string(),
         mic_summary: "Test Mic, 48000 Hz mono input -> 16000 Hz mono model, F32".to_string(),
         backend: "CPU".to_string(),
@@ -645,6 +647,8 @@ fn status_detail_serde_round_trips() {
         model_preset: None,
         qwen_language: None,
         qwen_max_new_tokens: None,
+        cohere_language: None,
+        cohere_transcript_mode: None,
         dtype: "Q8_0".to_string(),
         device: "cpu".to_string(),
         backend: "CPU".to_string(),
@@ -836,4 +840,36 @@ fn qwen_status_retains_selection_and_options_when_device_changes() {
     assert_eq!(older.model_preset, None);
     assert_eq!(older.qwen_language, None);
     assert_eq!(older.qwen_max_new_tokens, None);
+    assert_eq!(older.cohere_language, None);
+    assert_eq!(older.cohere_transcript_mode, None);
+    let json = serde_json::to_value(&detail).unwrap();
+    assert!(json.get("cohere_language").is_none());
+    assert!(json.get("cohere_transcript_mode").is_none());
+}
+
+#[test]
+fn cohere_status_carries_language_and_mode_and_tolerates_older_peers() {
+    let state = SharedState::new();
+    let mut info = sample_daemon_info();
+    info.cohere_language = Some("auto".into());
+    info.cohere_transcript_mode = Some("verbatim");
+    state.set_info(info);
+    let IpcResponse::Status {
+        detail: Some(detail),
+        ..
+    } = state.status()
+    else {
+        panic!("missing status");
+    };
+    assert_eq!(detail.cohere_language.as_deref(), Some("auto"));
+    assert_eq!(detail.cohere_transcript_mode.as_deref(), Some("verbatim"));
+    assert_eq!(detail.qwen_language, None);
+    let mut json = serde_json::to_value(&detail).unwrap();
+    assert_eq!(json["cohere_transcript_mode"], "verbatim");
+    for key in ["cohere_language", "cohere_transcript_mode"] {
+        json.as_object_mut().unwrap().remove(key);
+    }
+    let older: StatusDetail = serde_json::from_value(json).unwrap();
+    assert_eq!(older.cohere_language, None);
+    assert_eq!(older.cohere_transcript_mode, None);
 }

@@ -55,6 +55,15 @@ impl CohereOptions {
             .as_deref()
             .map_or(Ok(None), normalize_cohere_language)
     }
+
+    /// # Returns
+    /// The language sent to the native session, or `auto` for detection; shared by status and logs.
+    pub fn language_label(&self) -> String {
+        self.normalized_language()
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "auto".to_owned())
+    }
 }
 
 /// Normalize a Cohere Transcribe 2 language hint.

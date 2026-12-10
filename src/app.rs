@@ -552,6 +552,12 @@ fn run_daemon(
             .transpose()
             .map_err(anyhow::Error::msg)?,
         qwen_max_new_tokens: engine.qwen_options().map(|options| options.max_new_tokens),
+        cohere_language: engine
+            .cohere_options()
+            .map(parakit::cohere::CohereOptions::language_label),
+        cohere_transcript_mode: engine
+            .cohere_options()
+            .map(|options| options.transcript_mode.as_str()),
         dtype: model_dtype,
         mic_summary: mic_info.summary(),
         backend: engine.backend().to_string(),
