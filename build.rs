@@ -632,10 +632,6 @@ fn detect_cuda_toolkit_version() -> Option<String> {
         return None;
     }
     let text = String::from_utf8_lossy(&output.stdout);
-    parse_nvcc_release(&text)
-}
-
-fn parse_nvcc_release(text: &str) -> Option<String> {
     for line in text.lines() {
         let Some((_, after_release)) = line.split_once("release ") else {
             continue;
