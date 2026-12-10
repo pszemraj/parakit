@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const SOURCE: &str = include_str!("../vendor/CrispASR/src/crispasr_c_api.cpp");
 const PARAKEET_SOURCE: &str = include_str!("../vendor/CrispASR/src/parakeet_orchestrate.cpp");
 const COHERE_SOURCE: &str = include_str!("../vendor/CrispASR/src/cohere_v2.cpp");
+const MEL_SOURCE: &str = include_str!("../vendor/CrispASR/src/core/mel.cpp");
 
 struct Scratch(PathBuf);
 
@@ -143,6 +144,10 @@ fn windows_line_endings_apply_the_same_corrections() {
         native_correctness::patch_cohere_source(&COHERE_SOURCE.replace('\n', "\r\n")).unwrap()
             == native_correctness::patch_cohere_source(COHERE_SOURCE).unwrap()
     );
+    assert!(
+        native_correctness::patch_mel_source(&MEL_SOURCE.replace('\n', "\r\n")).unwrap()
+            == native_correctness::patch_mel_source(MEL_SOURCE).unwrap()
+    );
 }
 
 #[test]
@@ -170,10 +175,13 @@ fn preparation_writes_only_the_output_copy() {
     fs::write(&orchestration, PARAKEET_SOURCE).unwrap();
     let cohere = source_dir.join("src/cohere_v2.cpp");
     fs::write(&cohere, COHERE_SOURCE).unwrap();
+    let mel = source_dir.join("src/core/mel.cpp");
+    fs::create_dir_all(mel.parent().unwrap()).unwrap();
+    fs::write(&mel, MEL_SOURCE).unwrap();
     let output_dir = scratch.0.join("out");
-    let (output, parakeet_output, cohere_output) =
-        native_correctness::prepare(&source_dir, &output_dir).unwrap();
-    assert!(output.starts_with(&output_dir));
+    let generated = native_correctness::prepare(&source_dir, &output_dir).unwrap();
+    assert!(generated.starts_with(&output_dir));
+    let output = generated.join("crispasr_c_api.cpp");
     assert_eq!(fs::read_to_string(&input).unwrap(), SOURCE);
     assert_eq!(
         fs::read_to_string(&output).unwrap(),
@@ -189,16 +197,19 @@ fn preparation_writes_only_the_output_copy() {
     native_correctness::prepare(&source_dir, &output_dir).unwrap();
     assert_eq!(fs::metadata(&output).unwrap().modified().unwrap(), old_time);
     assert_eq!(fs::read_to_string(&orchestration).unwrap(), PARAKEET_SOURCE);
-    assert!(parakeet_output.starts_with(&output_dir));
     assert_eq!(
-        fs::read_to_string(&parakeet_output).unwrap(),
+        fs::read_to_string(generated.join("parakeet_orchestrate.cpp")).unwrap(),
         native_correctness::patch_parakeet_source(PARAKEET_SOURCE).unwrap()
     );
     assert_eq!(fs::read_to_string(&cohere).unwrap(), COHERE_SOURCE);
-    assert!(cohere_output.starts_with(&output_dir));
     assert_eq!(
-        fs::read_to_string(&cohere_output).unwrap(),
+        fs::read_to_string(generated.join("cohere_v2.cpp")).unwrap(),
         native_correctness::patch_cohere_source(COHERE_SOURCE).unwrap()
+    );
+    assert_eq!(fs::read_to_string(&mel).unwrap(), MEL_SOURCE);
+    assert_eq!(
+        fs::read_to_string(generated.join("core/mel.cpp")).unwrap(),
+        native_correctness::patch_mel_source(MEL_SOURCE).unwrap()
     );
     let revised = format!("// revised source\n{SOURCE}");
     fs::write(&input, &revised).unwrap();
@@ -278,8 +289,9 @@ fn loaded_qwen_session_faults_discard_partial_text_and_recover() {
         "model must be inside the checkout"
     );
     let scratch = Scratch::new();
-    let (api, parakeet, cohere) =
+    let generated =
         native_correctness::prepare(&manifest.join("vendor/CrispASR"), &scratch.0).unwrap();
+    let api = generated.join("crispasr_c_api.cpp");
     let source = fs::read_to_string(&api).unwrap();
     let source = source
         .replace("qwen3_asr_embed_tokens", "parakit_test::embed")
@@ -354,9 +366,10 @@ add_test(NAME qwen-loaded-faults COMMAND qwen-loaded-faults "${PARAKIT_MODEL}" "
             .arg(&build)
             .arg(format!("-DPARAKIT_ROOT={}", manifest.display()))
             .arg(format!("-DPARAKIT_MODEL={}", model.display()))
-            .arg(format!("-DPARAKIT_CRISPASR_C_API_SOURCE={}", api.display()))
-            .arg(format!("-DPARAKIT_PARAKEET_SOURCE={}", parakeet.display()))
-            .arg(format!("-DPARAKIT_COHERE_SOURCE={}", cohere.display()))
+            .arg(format!(
+                "-DPARAKIT_NATIVE_CORRECTNESS_DIR={}",
+                generated.display()
+            ))
             .arg(format!(
                 "-DPARAKIT_NATIVE_CORRECTNESS_INCLUDE={}",
                 manifest.join("build/native").display()
@@ -403,7 +416,7 @@ fn cmake_hook_compiles_the_copy_and_excludes_the_original() {
     .unwrap();
     fs::write(
         root.join("src/CMakeLists.txt"),
-        "add_library(crispasr-lib STATIC crispasr_c_api.cpp)\nadd_library(parakeet STATIC parakeet_orchestrate.cpp)\nadd_library(cohere_v2 STATIC cohere_v2.cpp)\n",
+        "add_library(crispasr-lib STATIC crispasr_c_api.cpp)\nadd_library(parakeet STATIC parakeet_orchestrate.cpp)\nadd_library(cohere_v2 STATIC cohere_v2.cpp)\nadd_library(crispasr-core STATIC core/mel.cpp)\n",
     )
     .unwrap();
     fs::write(
@@ -421,14 +434,26 @@ fn cmake_hook_compiles_the_copy_and_excludes_the_original() {
         "#error original must not compile\n",
     )
     .unwrap();
-    let copy = root.join("patched.cpp");
+    let generated = root.join("native-correctness");
+    fs::create_dir_all(generated.join("core")).unwrap();
+    let copy = generated.join("crispasr_c_api.cpp");
     fs::write(&copy, "#include \"qwen_correctness.hpp\"\nint answer() { return parakit_asr::decode_completed({5}, 5, 8, 1) ? 42 : 0; }\n").unwrap();
-    let parakeet_copy = root.join("patched-parakeet.cpp");
+    let parakeet_copy = generated.join("parakeet_orchestrate.cpp");
     fs::write(&parakeet_copy, "int parakeet_answer() { return 42; }\n").unwrap();
-    let cohere_copy = root.join("patched-cohere.cpp");
+    let cohere_copy = generated.join("cohere_v2.cpp");
     fs::write(&cohere_copy, "int cohere_answer() { return 42; }\n").unwrap();
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     fs::create_dir_all(root.join("src/core")).unwrap();
+    fs::write(
+        root.join("src/core/mel.cpp"),
+        "#error original must not compile\n",
+    )
+    .unwrap();
+    fs::write(
+        generated.join("core/mel.cpp"),
+        "int mel_answer() { return 42; }\n",
+    )
+    .unwrap();
     fs::copy(
         manifest.join("vendor/CrispASR/src/core/audio_chunking.h"),
         root.join("src/core/audio_chunking.h"),
@@ -445,14 +470,9 @@ fn cmake_hook_compiles_the_copy_and_excludes_the_original() {
                 manifest.join("build/native_correctness.cmake").display()
             ))
             .arg(format!(
-                "-DPARAKIT_CRISPASR_C_API_SOURCE={}",
-                copy.display()
+                "-DPARAKIT_NATIVE_CORRECTNESS_DIR={}",
+                generated.display()
             ))
-            .arg(format!(
-                "-DPARAKIT_PARAKEET_SOURCE={}",
-                parakeet_copy.display()
-            ))
-            .arg(format!("-DPARAKIT_COHERE_SOURCE={}", cohere_copy.display()))
             .arg(format!(
                 "-DPARAKIT_NATIVE_CORRECTNESS_INCLUDE={}",
                 manifest.join("build/native").display()

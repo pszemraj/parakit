@@ -9,12 +9,15 @@ function(parakit_correct_native_session)
         "${PROJECT_SOURCE_DIR}/src/crispasr_c_api.cpp"
         "${PROJECT_SOURCE_DIR}/src/parakeet_orchestrate.cpp"
         "${PROJECT_SOURCE_DIR}/src/cohere_v2.cpp"
+        "${PROJECT_SOURCE_DIR}/src/core/mel.cpp"
         DIRECTORY "${PROJECT_SOURCE_DIR}/src"
         PROPERTIES HEADER_FILE_ONLY TRUE
     )
-    target_sources(crispasr-lib PRIVATE "${PARAKIT_CRISPASR_C_API_SOURCE}")
-    target_sources(parakeet PRIVATE "${PARAKIT_PARAKEET_SOURCE}")
-    target_sources(cohere_v2 PRIVATE "${PARAKIT_COHERE_SOURCE}")
+    target_sources(crispasr-lib PRIVATE "${PARAKIT_NATIVE_CORRECTNESS_DIR}/crispasr_c_api.cpp")
+    target_sources(parakeet PRIVATE "${PARAKIT_NATIVE_CORRECTNESS_DIR}/parakeet_orchestrate.cpp")
+    target_sources(cohere_v2 PRIVATE "${PARAKIT_NATIVE_CORRECTNESS_DIR}/cohere_v2.cpp")
+    target_sources(crispasr-core PRIVATE "${PARAKIT_NATIVE_CORRECTNESS_DIR}/core/mel.cpp")
+    target_include_directories(crispasr-core PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
     target_include_directories(crispasr-lib PRIVATE
         "${PROJECT_SOURCE_DIR}/src"
         "${PARAKIT_NATIVE_CORRECTNESS_INCLUDE}"
