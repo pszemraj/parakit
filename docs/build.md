@@ -126,7 +126,7 @@ Supported values:
 | `generic`, `system`, `blas`, `on`, `yes`, `true`, `1` | `GGML_BLAS=ON`, `GGML_BLAS_VENDOR=Generic`. |
 | `accelerate`, `apple` | Apple Accelerate. Apple targets only. |
 
-Bundled builds use the selected BLAS mode for ggml and CrispASR's shared mel and CPU kernels. Each configure passes these switches explicitly so reusing a CMake build directory with `PARAKIT_BLAS=off` also disables those previously enabled BLAS kernels. The legacy Cohere v1 backend separately discovers OpenBLAS and may still link it. See the [Windows OpenBLAS layout and bundling rules](../scripts/windows/README.md#blas).
+The provider selection applies to ggml. When BLAS is enabled, CrispASR discovers libraries for its shared mel and CPU kernels separately. For example, with `PARAKIT_BLAS=generic`, ggml can use the system BLAS while those kernels use OpenBLAS. Setting `PARAKIT_BLAS=off` disables all three paths, including on reconfigure. The legacy Cohere v1 backend can still link OpenBLAS. See the [Windows OpenBLAS layout and bundling rules](../scripts/windows/README.md#blas).
 
 Choose OpenBLAS on Ubuntu/Debian with the development package installed.
 

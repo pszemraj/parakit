@@ -55,7 +55,7 @@ A full reinstall or backend switch keeps the installed quantizer. Include `--wit
 
 ## BLAS
 
-An OpenBLAS prefix needs `cblas.h` under `include\` or `include\openblas\`, a runtime DLL under `bin\`, and an import library under `lib\` (`.lib` for MSVC or `.dll.a` for GNU). For a Conda installation, use the environment's `Library` directory as the prefix. See the [BLAS search order](../../docs/build.md#blas-and-mkl).
+Use the OpenBLAS directory that contains `include\`, `bin\`, and `lib\` as the prefix. It needs `cblas.h` under `include\` or `include\openblas\`, a runtime DLL under `bin\`, and an import library under `lib\` (`.lib` for MSVC or `.dll.a` for GNU). See the [BLAS search order](../../docs/build.md#blas-and-mkl).
 
 Set the prefix explicitly when OpenBLAS is installed in a custom directory.
 
