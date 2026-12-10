@@ -6,7 +6,7 @@ Initialize the submodules and place `laptop-fixtures.zip` under `target/tmp/new-
 
 ## Shared test matrix
 
-Run Q8_0 and Q6_K for every [preset](../running.md#model-presets) on each tested backend. Start with an empty isolated model directory to exercise first-time acquisition. Keep the command output and exit status for each case.
+Run Q8_0 and Q6_K for every [preset](../running.md#model-presets) on each tested backend. Start with an empty isolated model directory to exercise first-time acquisition. Install the [quantizer](../build.md#install-the-q6_k-quantizer) for the Q6_K files of the presets that are not hosted as Q6_K; both Cohere Transcribe 2 presets download theirs. Keep the command output and exit status for each case.
 
 Compare the [WAV helper](quality.md#wav-quality-target) and [worker simulation](quality.md#ptt-worker-simulation) on the same inputs. The 16 kHz `short.wav` bypasses resampling. Its upsampled derivatives cover 44.1 kHz mono, 48 kHz stereo downmix, and full and partial 1024-frame source blocks. Run `cargo test resampl` on each host to check chunk and tail drain, reset and reuse, callback parity, recording boundaries, and the 16 kHz bypass.
 
