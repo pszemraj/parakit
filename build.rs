@@ -158,6 +158,9 @@ fn main() {
         .define("GGML_OPENMP", "ON")
         .define("GGML_CPU_REPACK", "ON")
         .define("GGML_BACKEND_DL", "OFF")
+        // Keep compiler caching with the selected compiler/wrapper instead of
+        // letting ggml add a second cache launcher when ccache is installed.
+        .define("GGML_CCACHE", "OFF")
         // Optional conversion tools are installed separately on PATH.
         .define("CRISPASR_BUILD_TESTS", "OFF")
         .define("CRISPASR_BUILD_EXAMPLES", "OFF")
@@ -319,11 +322,7 @@ fn configure_windows_msvc_release(cfg: &mut cmake::Config) {
 
     cfg.define("CMAKE_C_FLAGS_RELEASE", MSVC_RELEASE_FLAGS)
         .define("CMAKE_CXX_FLAGS_RELEASE", MSVC_RELEASE_FLAGS)
-        .define("CMAKE_ASM_FLAGS_RELEASE", MSVC_RELEASE_FLAGS)
-        // ggml enables ccache when it finds it. On Windows that has produced
-        // permission failures in normal developer shells, so keep MSVC builds
-        // direct and deterministic.
-        .define("GGML_CCACHE", "OFF");
+        .define("CMAKE_ASM_FLAGS_RELEASE", MSVC_RELEASE_FLAGS);
 }
 
 fn configure_blas(cfg: &mut cmake::Config) -> BlasConfig {
