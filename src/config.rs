@@ -608,22 +608,10 @@ fn config_path_with_override(override_path: Option<std::ffi::OsString>) -> Resul
 
     #[cfg(not(target_os = "windows"))]
     {
-        Ok(xdg_config_base()?.join("parakit").join("config.toml"))
+        Ok(parakit::model::xdg_base("XDG_CONFIG_HOME", ".config")?
+            .join("parakit")
+            .join("config.toml"))
     }
-}
-
-/// Return the XDG-style config base used by Unix-like parakit paths.
-///
-/// # Returns
-///
-/// `$XDG_CONFIG_HOME` when set and non-empty, otherwise `$HOME/.config`.
-///
-/// # Errors
-///
-/// Returns an error if no usable home directory is available.
-#[cfg(not(target_os = "windows"))]
-fn xdg_config_base() -> Result<PathBuf> {
-    parakit::model::xdg_base("XDG_CONFIG_HOME", ".config")
 }
 
 /// Load the config file at the resolved [`config_path`].
