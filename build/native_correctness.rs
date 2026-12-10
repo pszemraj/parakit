@@ -72,7 +72,7 @@ pub fn patch_parakeet_source(source: &str) -> Result<String, String> {
     )
 }
 
-/// Apply the configured thread count to the primary Cohere backend when it is a CPU.
+/// Configure the Cohere CPU backends and reject incomplete transcriptions.
 ///
 /// # Arguments
 ///
@@ -80,13 +80,14 @@ pub fn patch_parakeet_source(source: &str) -> Result<String, String> {
 ///
 /// # Returns
 ///
-/// A source copy that configures both CPU backends if GPU selection returns a CPU.
+/// A source copy with the requested thread count on CPU backends and an
+/// end-of-sequence requirement on each transcribed chunk.
 ///
 /// # Errors
 ///
-/// Reports a missing or duplicate native backend initialization anchor.
+/// Reports missing or duplicate native source anchors.
 pub fn patch_cohere_source(source: &str) -> Result<String, String> {
-    replace_once(
+    let source = replace_once(
         &source.replace("\r\n", "\n"),
         r#"    c->backend_cpu = core_cpu_backend::init();
     core_cpu_backend::set_n_threads(c->backend_cpu, params.n_threads > 0 ? params.n_threads : 4);
@@ -103,6 +104,86 @@ pub fn patch_cohere_source(source: &str) -> Result<String, String> {
     if (c->backend != c->backend_cpu && core_cpu_backend::is_cpu(c->backend))
         core_cpu_backend::set_n_threads(c->backend, n_threads);"#,
         "Cohere CPU thread count",
+    )?;
+    patch_cohere_completion(&source)
+}
+
+fn patch_cohere_completion(source: &str) -> Result<String, String> {
+    let source = replace_once(
+        source,
+        r#"bool greedy(cohere_v2_context* c, const float* enc, int T_enc, const std::vector<int32_t>& prompt, int max_new,
+            std::vector<int32_t>& out, std::vector<float>* logprobs, std::vector<float>* all_logits) {"#,
+        r#"bool finish_transcript_chunk(bool reached_eos) {
+    if (!reached_eos)
+        fprintf(stderr, "%s: incomplete decode (chunk ended without EOS); transcription discarded\n", kTag);
+    return reached_eos;
+}
+
+bool greedy(cohere_v2_context* c, const float* enc, int T_enc, const std::vector<int32_t>& prompt, int max_new,
+            std::vector<int32_t>& out, std::vector<float>* logprobs, std::vector<float>* all_logits,
+            bool require_eos = true) {"#,
+        "Cohere single-chunk decoder",
+    )?;
+    let source = replace_once(
+        &source,
+        "        auto br = core_beam_decode::run_hf_batched(lg0.data(), bc, step);",
+        "        auto br = core_beam_decode::run_hf_batched(lg0.data(), bc, step);\n        if (require_eos && !finish_transcript_chunk(!br.tokens.empty() && br.tokens.back() == hp.eos))\n            return false;",
+        "Cohere batched beam completion",
+    )?;
+    let source = replace_once(
+        &source,
+        "            core_beam_decode::run_with_probs_branched(c, logits.data(), save_fn, restore_fn, free_fn, step_fn, bc);",
+        "            core_beam_decode::run_with_probs_branched(c, logits.data(), save_fn, restore_fn, free_fn, step_fn, bc);\n        if (require_eos && !finish_transcript_chunk(!br.tokens.empty() && br.tokens.back() == hp.eos))\n            return false;",
+        "Cohere branched beam completion",
+    )?;
+    let source = replace_once(
+        &source,
+        r#"    for (int step = 0; step < limit; step++) {
+        if (all_logits)
+            all_logits->insert(all_logits->end(), logits.begin(), logits.end());
+        const int t = pick_token(c, hw, logits.data(), (int)logits.size(), scratch);
+        if (t == hp.eos)
+            break;"#,
+        r#"    bool reached_eos = false;
+    for (int step = 0; step < limit; step++) {
+        if (all_logits)
+            all_logits->insert(all_logits->end(), logits.begin(), logits.end());
+        const int t = pick_token(c, hw, logits.data(), (int)logits.size(), scratch);
+        if (t == hp.eos) {
+            reached_eos = true;
+            break;
+        }"#,
+        "Cohere greedy EOS tracking",
+    )?;
+    let source = replace_once(
+        &source,
+        "        ggml_backend_event_synchronize(c->kpipe_ev[spec_slot]);\n    // Measurement only",
+        "        ggml_backend_event_synchronize(c->kpipe_ev[spec_slot]);\n    if (require_eos && !finish_transcript_chunk(reached_eos))\n        return false;\n    // Measurement only",
+        "Cohere greedy completion",
+    )?;
+    let source = replace_once(
+        &source,
+        "    return true;\n}\n\nbool build_prompt(",
+        "    return finish_transcript_chunk(std::all_of(done.begin(), done.end(), [](char eos) { return eos != 0; }));\n}\n\nbool build_prompt(",
+        "Cohere grouped greedy completion",
+    )?;
+    let source = replace_once(
+        &source,
+        "    std::vector<int32_t> all_ids;\n    std::vector<float> all_lp;",
+        r#"    if (std::min(hp.max_length, hp.max_ctx) <= (int)prompt.size()) {
+        fprintf(stderr, "%s: decoder context has no room after the prompt; transcription discarded\n", kTag);
+        return nullptr;
+    }
+    std::vector<int32_t> all_ids;
+    std::vector<float> all_lp;"#,
+        "Cohere transcription token capacity",
+    )?;
+    // The raw decoder API deliberately returns a caller-limited token/logit prefix.
+    replace_once(
+        &source,
+        "                out_logits ? &all : nullptr))",
+        "                out_logits ? &all : nullptr, /*require_eos=*/false))",
+        "Cohere raw decoder",
     )
 }
 
