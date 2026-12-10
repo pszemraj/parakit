@@ -102,7 +102,7 @@ The replacement uses the configuration it checked and starts a fresh in-memory h
 
 The replacement inherits stdout and stderr and runs in a separate process group. Use `parakit stop` to end it. If restart reports active Q6_K quantization, let preparation finish and retry.
 
-With the endpoint absent and the lock free, `status` and `stop` exit successfully and report that the daemon is stopped. `restart`, `history`, `copy-last`, and `test-paste` require a running daemon. If `start` finds a responsive daemon already running, it exits successfully and reports any startup options it could not apply. To change launch flags or environment variables, run `parakit stop` and then `parakit start` with the new settings.
+With the endpoint absent and the lock free, `status` and `stop` exit successfully and print `parakit: not running` (`parakit: not running; nothing to stop` for `stop`), or nothing with `--quiet`. `restart`, `history`, `copy-last`, and `test-paste` require a running daemon. If `start` finds a responsive daemon already running, it exits successfully and reports any startup options it could not apply. To change launch flags or environment variables, run `parakit stop` and then `parakit start` with the new settings.
 
 History holds recent transcripts from the current daemon session, including those whose insertion was blocked or failed. Transcripts that sanitize to whitespace are discarded. `copy-last` copies the newest transcript. For example, `parakit copy-last 3` copies the third-newest. Configure the capacity or turn history off with `daemon.transcript_history` in the [configuration reference](config_reference.toml).
 
@@ -244,7 +244,7 @@ parakit fetch --from-source --model-preset cohere-transcribe-2-nano
 ```
 
 
-Use `--model-preset cohere-transcribe-2` for 2B. To rebuild either model from an existing snapshot, add `--checkpoint-dir PATH`. See [tool installation](dev/README.md#source-rebuild) and [conversion checks](dev/quality.md#checkpoint-conversion-acceptance).
+Use `--model-preset cohere-transcribe-2` for 2B. To rebuild either model from an existing snapshot, add `--checkpoint-dir PATH`, a directory that contains `config.json`, `model.safetensors`, `tokenizer.json`, `processor_config.json`, and `generation_config.json`. See [tool installation](dev/README.md#source-rebuild) and [conversion checks](dev/quality.md#checkpoint-conversion-acceptance).
 
 After an interrupted conversion, rerun the same command. A warning about [temporary input](dev/architecture.md#model-preparation) cleanup does not prevent reuse of a cached Q8_0 or F16. If a nonempty `.cohere-input` directory has no `.parakit-staging` marker, Parakit leaves it untouched. If it blocks a rebuild, inspect it and move it aside before retrying.
 
