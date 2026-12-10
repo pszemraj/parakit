@@ -121,7 +121,11 @@ pub(crate) fn run(launch: LaunchMode) -> Result<()> {
             daemon::ipc::run_client(daemon::ipc::IpcCommand::Restart, cli.quiet, cli.verbose)
         }
         Some(Commands::CopyLast(history_ref)) => {
-            let index = wire_history_index(history_ref.index)?;
+            let index = match history_ref.index {
+                None => 0,
+                Some(0) => anyhow::bail!("transcript index starts at 1; 1 is the most recent"),
+                Some(n) => n - 1,
+            };
             daemon::ipc::run_client(
                 daemon::ipc::IpcCommand::CopyLast { index },
                 cli.quiet,
@@ -388,7 +392,13 @@ fn run_daemon(
     };
     let verbose = cli.effective_verbose(&config);
     configure_native_logging(verbose);
-    let log = Arc::new(Logger::new(log_level(cli, &config)));
+    let log = Arc::new(Logger::new(if cli.quiet {
+        LogLevel::Quiet
+    } else if verbose {
+        LogLevel::Verbose
+    } else {
+        LogLevel::Normal
+    }));
     #[cfg(target_os = "linux")]
     let hotkey_backend = start.desktop.effective_hotkey_backend(&config);
     #[cfg(not(target_os = "linux"))]
@@ -470,7 +480,12 @@ fn run_daemon(
     let mic_info = capture
         .mic_info()
         .context("audio manager started without reporting a microphone")?;
-    warn_about_bluetooth_mic_if_needed(&log, &mic_info);
+    if mic_info.looks_bluetooth() {
+        log.warn(format!(
+            "selected microphone appears to be Bluetooth ({}); use a wired or local mic if latency or quality is poor",
+            mic_info.name
+        ));
+    }
 
     // Keep control available during model download and loading, including stop.
     ipc_state.set_phase("preparing model");
@@ -490,7 +505,13 @@ fn run_daemon(
         device_summary,
         recipe,
     } = opened?;
-    let model_dtype = model_dtype_label(&model_path);
+    let dtype = gguf::dtype_label(&model_path);
+    let size = model_path
+        .metadata()
+        .ok()
+        .map(|meta| format!(" ({})", format_file_size(meta.len())))
+        .unwrap_or_default();
+    let model_dtype = format!("{dtype}{size}");
     let context_shortcut_enabled = engine
         .backend_family()
         .is_some_and(BackendFamily::supports_prior_context)
@@ -671,25 +692,6 @@ pub(crate) fn finish_hotkey_loop(
     }
 }
 
-/// Convert the CLI's 1-based `copy-last` index into the wire protocol's
-/// 0-based index.
-///
-/// # Returns
-///
-/// `0` (most recent) when `index` is `None`, otherwise `index - 1`.
-///
-/// # Errors
-///
-/// Returns an error when `index` is `Some(0)`: transcript numbering starts
-/// at 1.
-fn wire_history_index(index: Option<usize>) -> Result<usize> {
-    match index {
-        None => Ok(0),
-        Some(0) => anyhow::bail!("transcript index starts at 1; 1 is the most recent"),
-        Some(n) => Ok(n - 1),
-    }
-}
-
 /// Reject `history --limit 0` before it reaches the daemon.
 ///
 /// Without this check, `--limit 0` sails through to `history_snapshot` and
@@ -773,21 +775,6 @@ fn native_log_decision(level: i32, min_level: i32, last_allowed: bool) -> Native
     }
 }
 
-/// Warn when the selected microphone appears to be Bluetooth.
-///
-/// # Arguments
-///
-/// * `log` - Logger used for the warning.
-/// * `mic_info` - Selected microphone metadata.
-fn warn_about_bluetooth_mic_if_needed(log: &Logger, mic_info: &daemon::audio::MicInfo) {
-    if mic_info.looks_bluetooth() {
-        log.warn(format!(
-            "selected microphone appears to be Bluetooth ({}); use a wired or local mic if latency or quality is poor",
-            mic_info.name
-        ));
-    }
-}
-
 /// Resolve the worker settings and matching banner/status logging description.
 ///
 /// # Returns
@@ -845,16 +832,6 @@ fn build_rules_cleaner(args: &RulesArgs, config: &ConfigFile) -> Result<rules::C
     )
 }
 
-fn model_dtype_label(path: &std::path::Path) -> String {
-    let dtype = gguf::dtype_label(path);
-    let size = path
-        .metadata()
-        .ok()
-        .map(|meta| format!(" ({})", format_file_size(meta.len())))
-        .unwrap_or_default();
-    format!("{dtype}{size}")
-}
-
 fn open_cli_engine(
     start: &StartCli,
     config: &ConfigFile,
@@ -864,7 +841,7 @@ fn open_cli_engine(
     ipc_state: Option<&daemon::ipc::SharedState>,
 ) -> Result<OpenedEngine> {
     let cancelled = || ipc_state.is_some_and(|state| state.shutdown.requested());
-    let engine_config = resolve_engine_config(
+    let engine_config = resolve_engine_config_with_validator(
         start,
         config,
         |preset, quantization| {
@@ -881,7 +858,7 @@ fn open_cli_engine(
                 ipc_state.map(|_| &cancelled as &dyn Fn() -> bool),
             )
         },
-        log,
+        |device_mode| validate_device_request(device_mode, log),
     )?;
     let model_path = engine_config.model_path;
     let recipe = EngineRecipe {
@@ -920,20 +897,6 @@ struct EngineConfig {
     threads: usize,
     device_mode: DeviceMode,
     inference: InferenceOptions,
-}
-
-fn resolve_engine_config<F>(
-    start: &StartCli,
-    config: &ConfigFile,
-    fetch_default_model: F,
-    log: &Logger,
-) -> Result<EngineConfig>
-where
-    F: FnOnce(ModelPreset, ModelQuantization) -> Result<PathBuf>,
-{
-    resolve_engine_config_with_validator(start, config, fetch_default_model, |device_mode| {
-        validate_device_request(device_mode, log)
-    })
 }
 
 fn resolve_engine_config_with_validator<F, V>(
@@ -983,16 +946,6 @@ fn validate_model_controls(start: &StartCli, path: &Path) -> Result<()> {
         start.check_backend_controls(BackendFamily::from_crispasr_str(&backend), Some(&backend))?;
     }
     Ok(())
-}
-
-fn log_level(cli: &Cli, config: &ConfigFile) -> LogLevel {
-    if cli.quiet {
-        LogLevel::Quiet
-    } else if cli.effective_verbose(config) {
-        LogLevel::Verbose
-    } else {
-        LogLevel::Normal
-    }
 }
 
 fn model_file_name(path: &Path) -> String {
