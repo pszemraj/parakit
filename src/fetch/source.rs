@@ -52,6 +52,9 @@ pub(super) fn run(
     std::fs::create_dir_all(dest_dir).with_context(|| format!("create {}", dest_dir.display()))?;
     let f16 = f16_path(&q8);
     let _lock = acquire_artifact_lock(&q8)?;
+    if preset.backend() == BackendFamily::CohereV2 {
+        clear_interrupted_view(dest_dir, checkpoint_dir)?;
+    }
     if !options.force && q8.is_file() {
         options.verbose_status(format_args!(
             "parakit: using cached model: {}",
@@ -103,7 +106,7 @@ pub(super) fn run(
             run_command(&mut command, "download original Hugging Face checkpoint")?;
         }
         let view = if preset.backend() == BackendFamily::CohereV2 {
-            cohere_checkpoint_view(checkpoint, models_dir)?
+            cohere_checkpoint_view(checkpoint, dest_dir)?
         } else {
             None
         };
@@ -122,9 +125,39 @@ pub(super) fn run(
     Ok(q8)
 }
 
+const VIEW_DIR: &str = ".cohere-input";
+const VIEW_MARKER: &str = ".parakit-staging";
+
+// The destination lock serializes source fetches for this artifact. A hard
+// interrupt skips TempDir::drop, so recover its private view on the next fetch.
+fn clear_interrupted_view(dest_dir: &Path, checkpoint: Option<&Path>) -> Result<()> {
+    let view = dest_dir.join(VIEW_DIR);
+    if !view.is_dir() {
+        return Ok(());
+    }
+    let resolved = view.canonicalize()?;
+    if checkpoint
+        .and_then(|input| input.canonicalize().ok())
+        .is_some_and(|input| input.starts_with(&resolved))
+    {
+        bail!(
+            "checkpoint is inside Parakit's staging directory: {}",
+            view.display()
+        );
+    }
+    if view.join(VIEW_MARKER).is_file() {
+        fs::remove_dir_all(&view)
+            .with_context(|| format!("clear interrupted conversion in {}", view.display()))?;
+    } else if fs::read_dir(&view)?.next().is_none() {
+        // An interruption between directory creation and marking leaves it empty.
+        fs::remove_dir(&view)?;
+    }
+    Ok(())
+}
+
 // The published checkpoints name these sizes within the alignment head.
 // The pinned converter reads their older, prefixed names instead.
-fn cohere_checkpoint_view(checkpoint: &Path, models_dir: &Path) -> Result<Option<TempDir>> {
+fn cohere_checkpoint_view(checkpoint: &Path, dest_dir: &Path) -> Result<Option<TempDir>> {
     let config_path = checkpoint.join("config.json");
     let mut config: serde_json::Value = serde_json::from_slice(
         &fs::read(&config_path).with_context(|| format!("read {}", config_path.display()))?,
@@ -149,9 +182,11 @@ fn cohere_checkpoint_view(checkpoint: &Path, models_dir: &Path) -> Result<Option
     }
 
     let view = tempfile::Builder::new()
-        .prefix(".cohere-")
-        .tempdir_in(models_dir)
-        .with_context(|| format!("stage Cohere checkpoint in {}", models_dir.display()))?;
+        .prefix(VIEW_DIR)
+        .rand_bytes(0)
+        .tempdir_in(dest_dir)
+        .with_context(|| format!("stage Cohere checkpoint in {}", dest_dir.display()))?;
+    fs::write(view.path().join(VIEW_MARKER), [])?;
     let staged_config = view.path().join("config.json");
     fs::write(&staged_config, serde_json::to_vec(&config)?)
         .with_context(|| format!("write {}", staged_config.display()))?;
@@ -271,7 +306,17 @@ mod tests {
             .unwrap()
             .is_none());
 
+        let interrupted = view.keep();
+        assert!(clear_interrupted_view(&root, Some(&interrupted)).is_err());
+        assert!(interrupted.is_dir());
+        clear_interrupted_view(&root, Some(&checkpoint)).unwrap();
+        assert!(!interrupted.exists());
         assert_eq!(fs::read(config_path).unwrap(), original_bytes);
+
+        fs::create_dir(&interrupted).unwrap();
+        fs::write(interrupted.join("user-file"), b"keep").unwrap();
+        clear_interrupted_view(&root, Some(&checkpoint)).unwrap();
+        assert_eq!(fs::read(interrupted.join("user-file")).unwrap(), b"keep");
     }
 
     #[test]
