@@ -195,13 +195,17 @@ quantize = "q6_k"
 
 Local preparation uses the provider revision's F16 GGUF and prints a notice even in quiet mode. It reuses a user-fetched F16 or downloads its own intermediate. Parakit keeps this intermediate if preparation fails. Once the Q6_K model is ready, Parakit removes its intermediate. If cleanup is blocked, it warns and tries again on the next cache hit. `fetch --force` rebuilds local Q6_K from a fresh intermediate and preserves user-fetched F16 files. A failed conversion leaves the previous Q6_K model in the cache. Cached Q6_K can start offline without the quantizer.
 
-Qwen Q6_K retains a Q8_0-or-higher audio encoder. Parakeet quantizes eligible encoder and decoder matrices to Q6_K. Unsupported tensors keep higher precision. The WAV helper accepts the same precision flag with a preset. For original checkpoints, use the separate [source rebuild workflow](dev/README.md#source-rebuild), which produces Q8_0. `fetch --quantize q6_k` conflicts with `--from-source`, a custom source, `--file`, and `--sha256`.
-
-To use `--from-source` with a Cohere preset, include `vendor/CrispASR/models/convert-cohere-asr-v2-to-gguf.py` when copying the source rebuild tools to `PATH`. Use `--checkpoint-dir` to rebuild from a local Hugging Face snapshot.
+Qwen Q6_K retains a Q8_0-or-higher audio encoder. Parakeet quantizes eligible encoder and decoder matrices to Q6_K. Unsupported tensors keep higher precision. The WAV helper accepts the same precision flag with a preset. To rebuild Q8_0 from an original checkpoint, follow the instructions for [Cohere](#cohere-source-rebuild) or [other supported presets](dev/README.md#source-rebuild). `fetch --quantize q6_k` conflicts with `--from-source`, a custom source, `--file`, and `--sha256`.
 
 During interactive download, the transfer display shows speed and ETA when size is known, or bytes transferred when it is unknown. Quiet mode and redirected stderr hide the progress bar. Quantization is announced separately. Use `--verbose` for source URLs and native converter output.
 
 Moondream's [Ultra](https://huggingface.co/moondream/parakeet-ultra) and [Redux](https://huggingface.co/moondream/parakeet-redux) derive from NVIDIA Parakeet v3 and use [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The cstr repositories above provide the GGUF conversions.
+
+### Cohere source rebuild
+
+Install the [quantizer](build.md#install-the-q6_k-quantizer) and run `python -m pip install -r scripts/requirements-convert.txt` in the Python environment used by `fetch`. Copy `vendor/CrispASR/models/convert-cohere-asr-v2-to-gguf.py` into a directory on `PATH`. For downloads, also copy `scripts/download_asr_checkpoint.py` there.
+
+Run `parakit fetch --from-source --model-preset cohere-transcribe-2-nano` for Nano, or use `--model-preset cohere-transcribe-2` for the 2B model. To use an existing Hugging Face snapshot, add `--checkpoint-dir PATH`. Both paths produce a cached Q8_0 GGUF and leave the original weights and configuration intact.
 
 ### Other GGUF Builds
 

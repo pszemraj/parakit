@@ -77,6 +77,11 @@ fn optional_conversion_tools_use_only_path() {
             let error = result.unwrap_err().to_string();
             assert!(error.contains("convert-parakeet-to-gguf.py was not found on PATH"));
             assert!(error.contains("optional conversion tools"));
+            let error = tool_path("convert-cohere-asr-v2-to-gguf.py")
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("vendor/CrispASR/models/convert-cohere-asr-v2-to-gguf.py"));
+            assert!(error.contains("docs/running.md#cohere-source-rebuild"));
         }
         return;
     }
