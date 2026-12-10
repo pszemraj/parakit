@@ -158,7 +158,9 @@ fn executable_fixture_preserves_script_behavior() {
 /// Panics if the current test executable cannot be located.
 pub(crate) fn exact_test_command(name: &str) -> Command {
     let mut command = Command::new(std::env::current_exe().unwrap());
-    command.args(["--exact", name, "--nocapture"]);
+    // A single-threaded harness (inherited `RUST_TEST_THREADS=1` or one CPU)
+    // prints `test <name> ... ` before the child's own first stdout line.
+    command.args(["--exact", name, "--nocapture", "--test-threads=2"]);
     command
 }
 

@@ -50,6 +50,8 @@ fn selects_release_consumer_and_requests_codemodel() {
                 "--exact",
                 "selects_release_consumer_and_requests_codemodel",
                 "--nocapture",
+                // One harness thread would prefix the first output line with the test name.
+                "--test-threads=2",
             ])
             .env(MODE, mode)
             .env(ROOT, &root)
