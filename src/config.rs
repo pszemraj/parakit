@@ -623,7 +623,7 @@ fn config_path_with_override(override_path: Option<std::ffi::OsString>) -> Resul
 /// # Errors
 ///
 /// Returns an error for an unresolved path, a missing explicit override,
-/// Unreadable or invalid TOML, or unsupported daemon, inference, or cleaning settings.
+/// unreadable or invalid TOML, or unsupported daemon, inference, or cleaning settings.
 /// Parse and validation errors are annotated with the config file path.
 pub(crate) fn load() -> Result<ConfigFile> {
     load_with_override(std::env::var_os(CONFIG_PATH_ENV))
