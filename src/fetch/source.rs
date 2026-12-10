@@ -6,8 +6,10 @@ use super::{
 };
 use crate::model::{BackendFamily, ModelPreset, HF_ENDPOINT_ENV, HF_TOKEN_ENV};
 use anyhow::{bail, Context, Result};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use tempfile::TempDir;
 
 /// Convert a preset's original checkpoint and quantize its F16 GGUF to Q8_0.
 ///
@@ -100,6 +102,12 @@ pub(super) fn run(
             }
             run_command(&mut command, "download original Hugging Face checkpoint")?;
         }
+        let view = if preset.backend() == BackendFamily::CohereV2 {
+            cohere_checkpoint_view(checkpoint, models_dir)?
+        } else {
+            None
+        };
+        let checkpoint = view.as_ref().map_or(checkpoint, TempDir::path);
         convert_f16(input_flag, checkpoint, &f16, &python, &converter, options)?;
     } else {
         options.status(format_args!(
@@ -112,6 +120,59 @@ pub(super) fn run(
         clean_model_intermediate(&f16);
     }
     Ok(q8)
+}
+
+// The published checkpoints name these sizes within the alignment head.
+// The pinned converter reads their older, prefixed names instead.
+fn cohere_checkpoint_view(checkpoint: &Path, models_dir: &Path) -> Result<Option<TempDir>> {
+    let config_path = checkpoint.join("config.json");
+    let mut config: serde_json::Value = serde_json::from_slice(
+        &fs::read(&config_path).with_context(|| format!("read {}", config_path.display()))?,
+    )
+    .with_context(|| format!("parse {}", config_path.display()))?;
+    let mut changed = false;
+    for (short, prefixed) in [
+        ("vocab_size", "word_timestamp_vocab_size"),
+        ("hidden_size", "word_boundary_hidden_size"),
+        ("kernel_size", "word_boundary_kernel_size"),
+    ] {
+        let head = &config["alignment_head_config"];
+        if config.get(prefixed).is_none() && head.get(prefixed).is_none() {
+            if let Some(size) = head.get(short) {
+                config[prefixed] = size.clone();
+                changed = true;
+            }
+        }
+    }
+    if !changed {
+        return Ok(None);
+    }
+
+    let view = tempfile::Builder::new()
+        .prefix(".cohere-")
+        .tempdir_in(models_dir)
+        .with_context(|| format!("stage Cohere checkpoint in {}", models_dir.display()))?;
+    let staged_config = view.path().join("config.json");
+    fs::write(&staged_config, serde_json::to_vec(&config)?)
+        .with_context(|| format!("write {}", staged_config.display()))?;
+    for name in [
+        "model.safetensors",
+        "tokenizer.json",
+        "processor_config.json",
+        "generation_config.json",
+    ] {
+        let source = checkpoint.join(name);
+        let resolved = source
+            .canonicalize()
+            .with_context(|| format!("resolve {}", source.display()))?;
+        let dest = view.path().join(name);
+        // Do not give cleanup a hard link to a Windows read-only source file.
+        let read_only = cfg!(windows) && resolved.metadata()?.permissions().readonly();
+        if read_only || fs::hard_link(&resolved, &dest).is_err() {
+            fs::copy(&resolved, &dest).with_context(|| format!("stage {}", source.display()))?;
+        }
+    }
+    Ok(Some(view))
 }
 
 fn f16_path(q8: &Path) -> PathBuf {
@@ -166,6 +227,51 @@ mod tests {
                 keep_f16: false,
             },
         }
+    }
+
+    #[test]
+    fn cohere_checkpoint_view_adds_missing_aliases_without_changing_source() {
+        let root =
+            crate::test_support::fixture_root("parakit-fetch-tests", "cohere-checkpoint-view");
+        let checkpoint = root.join("original");
+        fs::create_dir(&checkpoint).unwrap();
+        for name in [
+            "model.safetensors",
+            "tokenizer.json",
+            "processor_config.json",
+            "generation_config.json",
+        ] {
+            fs::write(checkpoint.join(name), name).unwrap();
+        }
+        let config_path = checkpoint.join("config.json");
+        let original = serde_json::json!({
+            "vocab_size": 16384,
+            "word_boundary_hidden_size": 128,
+            "alignment_head_config": {
+                "vocab_size": 14965,
+                "hidden_size": 256,
+                "kernel_size": 5,
+            },
+        });
+        let original_bytes = serde_json::to_vec(&original).unwrap();
+        fs::write(&config_path, &original_bytes).unwrap();
+
+        let view = cohere_checkpoint_view(&checkpoint, &root).unwrap().unwrap();
+        let staged: serde_json::Value =
+            serde_json::from_slice(&fs::read(view.path().join("config.json")).unwrap()).unwrap();
+        assert_eq!(staged["vocab_size"], 16384);
+        assert_eq!(staged["word_timestamp_vocab_size"], 14965);
+        assert_eq!(staged["word_boundary_hidden_size"], 128);
+        assert_eq!(staged["word_boundary_kernel_size"], 5);
+        assert_eq!(
+            fs::read(view.path().join("model.safetensors")).unwrap(),
+            b"model.safetensors"
+        );
+        assert!(cohere_checkpoint_view(view.path(), &root)
+            .unwrap()
+            .is_none());
+
+        assert_eq!(fs::read(config_path).unwrap(), original_bytes);
     }
 
     #[test]
