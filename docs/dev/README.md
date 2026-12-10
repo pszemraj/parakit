@@ -29,18 +29,7 @@ Install the conversion dependencies in the Python environment used by `fetch`.
 python -m pip install -r scripts/requirements-convert.txt
 ```
 
-Select a preset to rebuild from its original checkpoint.
-
-```bash
-# Default Ultra, from Moondream.
-parakit fetch --from-source --keep-f16
-# Original NVIDIA .nemo checkpoint.
-parakit fetch --from-source --model-preset parakeet-v3 --keep-f16 --keep-nemo
-# Original Hugging Face Qwen checkpoint.
-parakit fetch --from-source --model-preset qwen3-asr-1.7b --keep-f16
-```
-
-`parakeet-v2` has no source-rebuild path; use its hosted Q8_0 artifact or `--quantize q6_k` instead.
+Run the [source rebuild commands](../running.md#source-rebuild) for the selected preset.
 
 The v3 path downloads [NVIDIA's official `.nemo`](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) into the model cache root. It converts the checkpoint with `convert-parakeet-to-gguf.py`. The other supported presets use Hugging Face snapshots.
 
@@ -51,50 +40,24 @@ The v3 path downloads [NVIDIA's official `.nemo`](https://huggingface.co/nvidia/
 | `parakeet-ultra` | [moondream/parakeet-ultra](https://huggingface.co/moondream/parakeet-ultra) |
 | `parakeet-redux` | [moondream/parakeet-redux](https://huggingface.co/moondream/parakeet-redux) |
 
-Parakit retains downloaded Qwen and Moondream snapshots under `<model cache>/checkpoints/<preset-id>/<source-commit>/`. Each workflow converts to F16 and runs `crispasr-quantize` with `q8_0`. Pass `--keep-f16` to retain the intermediate GGUF beside the final Q8_0. For v3, pass `--keep-nemo` to retain the original download. Otherwise `fetch --from-source` removes the intermediates when Q8_0 is ready, including on cache hits. If removal fails, it warns and returns the completed model.
-
-For an existing original Hugging Face snapshot, add `--checkpoint-dir`:
-
-```bash
-parakit fetch --from-source --model-preset qwen3-asr-1.7b \
-  --checkpoint-dir /path/to/Qwen3-ASR-1.7B --keep-f16
-```
-
-Supply the original weights, tokenizer, and configuration files. `--checkpoint-dir` requires `--from-source` with a Qwen or Moondream preset and leaves the supplied directory intact.
-
-A completed Q8_0 cache hit bypasses the Python dependency check and network access. If only F16 is cached, Parakit quantizes it directly. Use `--force` to repeat conversion and quantization from the supplied snapshot or the pinned source revision. The rebuilt Q8_0 occupies the [hosted preset's cache path](../running.md#model-cache).
-
 Redux conversion reconstructs its packed ternary weights into F16 before Q8_0 quantization. See the [Redux limitations](../running.md#model-presets) and [conversion acceptance checks](quality.md#checkpoint-conversion-acceptance).
 
 Missing tools report their filename and installation guidance before starting conversion.
 
 ## Deferred Runtime Work
 
-TODO: Config does not yet support remapping the actual PTT chords (e.g. right Command alone, or right Command plus right Option on macOS). Keep the [documented platform shortcuts](../running.md) until that lands.
-
-TODO: Keep the direct platform-hotkey path available when configurable chords land. On macOS, extend the existing CoreGraphics event-tap backend so it owns the selected chord, suppresses only that chord, and handles tap-disabled callbacks. On Linux, preserve the [session-specific backends](../linux-desktop.md) and keep the evdev/uinput proxy opt-in. On Windows, `RegisterHotKey` already gives a clear conflict/error boundary.
-
-TODO: Detect configured Linux input-source shortcut conflicts automatically; diagnostics currently provide a [manual-check advisory](../linux-desktop.md#shortcut-conflicts).
-
-TODO: Revisit Linux/macOS microphone idle policy. Either move them to the same pause/resume default as Windows or keep 350 ms warm pre-roll only with measured idle CPU and first-syllable evidence that justifies the cost.
-
-TODO: Replace fallback microphone device polling with platform event notifications when the audio layer is split: Windows `IMMNotificationClient`, PipeWire/PulseAudio registry events, and macOS `AudioObject` property listeners. Expose stream state, callback drops, and recovery counters through daemon status at the same time.
-
-TODO: Evaluate callback-confirmed recording cues and a short post-roll window. The current cue fires after the start command succeeds, not after the first input callback, and release drains only already-arrived samples plus the resampler tail.
-
-TODO: Upgrade `enigo` from the 0.2 line in a cross-platform validation branch. Linux uses IBus native insertion or X11 batch paste, Windows batch paste uses `SendInput`, and macOS batch paste uses CoreGraphics Cmd+V events that `doctor --deep` can smoke-test. Keep the dependency update focused on direct typing unless a real desktop paste regression points back to the fallback path.
-
-TODO: Revisit model durability semantics before packaged releases. Source builds use the XDG-style `~/.cache/parakit/models/` path on Linux and macOS; a future bundle may want a less reclaimable app-data location.
-
-TODO: Add an optional X11 paste inter-key hold only if real target applications miss the current XTest paste chord. The current smoke test covers X11 event delivery; app-specific compatibility should drive any delay so normal paste latency does not grow without evidence.
-
-TODO: Benchmark an opt-in Windows MSVC `/GL` + `/LTCG` build after the CPU daemon is stable. MSVC does not have a direct `/O3`; keep the default at `/O2` unless link-time optimization shows a real transcription-speed win without disruptive build time or packaging side effects.
-
-TODO: Add a Windows PE dependency-walker validation pass for the CPU bundle so release packaging verifies every transitive DLL dependency instead of relying only on build-time known runtime DLL names.
-
-TODO: Run the full Windows BLAS/thread benchmark matrix for CPU builds, including no BLAS, OpenBLAS with controlled OpenMP ownership, and relevant `--threads` values against the pinned voice-memo smoke file.
-
-TODO: Complete the remaining [native model and physical desktop checks](model-validation.md), including target-gated Linux and Windows transports and input backends. CI remains limited to static checks unless its scope and cost are separately agreed.
+- Support configurable [push-to-talk shortcuts](../running.md#first-run), including right Command alone or with right Option on macOS. Keep direct platform handling. The macOS event tap should suppress only the selected chord and recover from disabled taps. Preserve [Linux session support](../linux-desktop.md) with an opt-in evdev/uinput proxy and Windows conflict reporting through `RegisterHotKey`.
+- Detect [Linux input-source shortcut conflicts](../linux-desktop.md#shortcut-conflicts) automatically.
+- Compare idle CPU and first-syllable capture with 350 ms of warm pre-roll versus pause/resume on Linux and macOS.
+- Replace fallback microphone polling with Windows `IMMNotificationClient`, PipeWire/PulseAudio registry events and macOS `AudioObject` property listeners. Expose stream state, callback drops and recovery counts in daemon status.
+- Evaluate a recording cue confirmed by the first input callback and a short post-roll on release.
+- Upgrade `enigo` from 0.2 and validate direct typing across platforms. Retest native paste separately if a desktop regression points to the fallback path.
+- Review whether packaged releases should keep [models](../running.md#model-cache) in app data to avoid cache eviction.
+- Add an X11 inter-key delay only if a target application misses the XTest paste chord. The smoke test covers event delivery.
+- Benchmark MSVC `/GL` and `/LTCG` against `/O2` for transcription speed, build time and packaging impact.
+- Verify transitive DLL dependencies in the Windows CPU bundle with a PE dependency walker.
+- Benchmark Windows CPU builds with and without OpenBLAS across thread counts on the pinned voice memo. Control OpenMP ownership.
+- Complete [native model and physical desktop checks](model-validation.md), including Linux and Windows transports and input backends.
 
 ## Updating CrispASR
 

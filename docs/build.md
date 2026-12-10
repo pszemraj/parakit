@@ -32,7 +32,7 @@ If you already have a checkout, initialize its submodules before running the loc
 git submodule update --init --recursive
 ```
 
-Add the same accelerator feature flag for a local GPU build. Cargo installs the release build to its bin directory, usually `~/.cargo/bin`. Default Linux builds install both `parakit` and `parakit-ibus` and require the IBus development package even when you use X11. See [IBus setup and upgrades](linux-desktop.md#ibus-setup).
+Cargo installs the release build to its bin directory, usually `~/.cargo/bin`. Default Linux builds install both `parakit` and `parakit-ibus` and require the IBus development package even when you use X11. See [IBus setup and upgrades](linux-desktop.md#ibus-setup).
 
 For an X11-only build, select the daemon and bundled runtime features explicitly. You can also enable CUDA or Vulkan. This build has no IBus support, so it cannot do native GNOME Wayland dictation.
 
@@ -40,13 +40,13 @@ For an X11-only build, select the daemon and bundled runtime features explicitly
 cargo install --locked --path . --no-default-features --features bundled,daemon
 ```
 
-Move bundled executables with their `bin` directory, including installs created with `--root`. Check the destination's [runtime library requirements](#runtime-library-paths). For Windows, follow [bundle installation](../scripts/windows/README.md#install-an-existing-bundle).
+When relocating a Cargo install, move its `bin` directory and check the destination's [runtime library requirements](#runtime-library-paths). On Windows, [install a bundle](../scripts/windows/README.md#install-an-existing-bundle).
 
 ### Install the Q6_K quantizer
 
-Install `crispasr-quantize` for [local Q6_K preparation](running.md#model-presets) or [rebuilding from source](dev/README.md#source-rebuild). Cohere's hosted Q6_K models download without it.
+Install `crispasr-quantize` for [local Q6_K preparation](running.md#model-presets) or [rebuilding from source](dev/README.md#source-rebuild).
 
-Parakit tries the helper beside its executable first. If it cannot launch that copy, it tries matching files on `PATH` in order. Once a helper starts, Parakit reports its exit result without trying another copy. On Windows the helper is named `crispasr-quantize.exe`.
+Parakit tries the helper beside its executable first. If it cannot launch that copy, it tries matching files on `PATH` in order. Once a helper starts, Parakit reports its exit result without trying another copy.
 
 #### macOS and Linux
 
@@ -141,13 +141,13 @@ When `PARAKIT_BLAS` is set, Cargo reports the requested and selected modes. The 
 
 ## CrispASR And Backends
 
-Parakit's [build script](../build.rs) obtains archives and runtime dependencies from CMake's File API. The [native manifests](../native) compile the Rust bindings from the submodule. See the pinned [CrispASR v0.8.58 source](https://github.com/CrispStrobe/CrispASR/tree/ce620b0cf3686d3a1a98ad1777ab85005aba5d7f) and the [IBus thread model](dev/architecture.md#thread-model).
+Parakit's [build script](../build.rs) obtains archives and runtime dependencies from CMake's File API. See the pinned [CrispASR v0.8.58 source](https://github.com/CrispStrobe/CrispASR/tree/ce620b0cf3686d3a1a98ad1777ab85005aba5d7f).
 
 The [native build hook](../build/native_correctness.cmake) substitutes patched session and backend sources generated under Cargo's `OUT_DIR`. The patches reject partial utterances on chunk failure, require Qwen to reach EOS, restrict language-metadata parsing to the output header, and retain recoverable quiet clauses around louder speech. Gap recovery stays quiet while native warnings such as the streamed-encoding fallback remain visible. Cohere honors the requested thread count when automatic device selection falls back to CPU.
 
 `CRISPASR_LIB_DIR` selects prebuilt shared libraries and skips the bundled source patches. Match the pinned C ABI, including `crispasr_session_open_with_params`, `crispasr_session_set_transcript_mode`, and `crispasr_session_set_word_timestamps`. With the `bundled` feature, supply matching ggml headers and libraries exporting the device registry used by `doctor` and GPU preflight. For Qwen, the external library also needs the language and token setters, equivalent correctness fixes, and free-form context routing through `CRISPASR_QWEN3_HOTWORDS_AS_CONTEXT=1`. For Cohere on a CPU-only host, use `--device cpu` if your external library does not apply the thread count to its automatic CPU fallback.
 
-`CRISPASR_SRC_DIR` selects the bundled inference source tree containing `CMakeLists.txt`. It must match the pinned ABI and provide the source anchors used by the corrections. The Rust bindings come from the submodule.
+`CRISPASR_SRC_DIR` selects the bundled inference source tree containing `CMakeLists.txt`. It must match the pinned ABI and provide the source anchors used by the corrections. The [Rust bindings](../native) come from the submodule.
 
 The [optional quantizer](../build/quantizer.rs) uses the pinned submodule even when the daemon builds against a different source tree or library. Its separate GGML archive uses CrispASR's tensor-name limit. The build compiles a generated copy of the upstream writer that reports incomplete GGUF writes as errors.
 

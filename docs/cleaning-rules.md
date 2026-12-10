@@ -42,8 +42,6 @@ The default rules drop a single final period for messaging. They keep a final `?
 parakit start --keep-trailing-period
 ```
 
-For raw model text, use the [cleaning toggle](config_reference.toml).
-
 ## Built-in Rules
 
 ### Function-word Punctuation
@@ -192,7 +190,16 @@ Dangling-connective removal drops final `so`, `but`, `and`, `or`, or `because` c
 
 `stutter-safe-words` collapses adjacent identical words case-insensitively, keeping the first spelling (`where where` becomes `where`). A pronoun restarted as its contraction keeps the suffix (`it it's` becomes `it's`). Punctuation and line breaks preserve repetitions. Numbers, spelling letters other than `I`/`a`, and [built-in exceptions](../src/rules/stutters.rs) remain intact. Exceptions include idioms and intensifiers (`hee`, `bang`, `poo`, `very`) and symbol words such as `plus`, `dash`, and `slash`.
 
-Both profiles preserve `her her` in `I gave her her keys back` and collapse repeated `a` and `is`. The aggressive `stutter-ambiguous-words` pass also collapses `that`, `had`, `do`, `can`, and `no`. Add a [repetition exception](configuration.md#preserving-repeated-words) to retain additional deliberate repeats handled by `stutter-safe-words`.
+Both profiles preserve `her her` in `I gave her her keys back` and collapse repeated `a` and `is`. The aggressive `stutter-ambiguous-words` pass also collapses `that`, `had`, `do`, `can`, and `no`.
+
+Use `repetition_exceptions` to preserve deliberate repeats that `stutter-safe-words` would collapse, such as `tomato tomato`. The aggressive repeated-word pass runs independently.
+
+```toml
+[cleaning]
+repetition_exceptions = ["tomato", "paddle", "chinny chin chin"]
+```
+
+See the [config reference](config_reference.toml) for the accepted word and phrase syntax.
 
 Three passes cover partial starts and pronoun restarts. `stutter-i` collapses repeated `i` to `I`. `contracted-have-restart` handles starts such as `I've I already have`. `repeated-prefix-stutter` removes repeated letters or `sh`/`th`/`ch` starts before a matching word.
 
@@ -238,9 +245,7 @@ See `[[rules.user]]` in the [config reference](config_reference.toml) for regex 
 
 ### Edit Rules Without Rebuilding
 
-[Validate and reload the config](configuration.md#validation-and-recovery) to apply edited rules.
-
-A built-in rule can be replaced by disabling it and adding a differently named regex rule. Behavior such as numeric parsing and sentence capitalization is implemented by [built-in passes](dev/architecture.md#cleaner-rules).
+To replace a built-in rule, disable it and add a differently named regex rule. Then [validate and reload the config](configuration.md#validation-and-recovery).
 
 ## Regression Workflow
 

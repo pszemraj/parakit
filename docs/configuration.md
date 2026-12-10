@@ -43,48 +43,26 @@ See the [config reference](config_reference.toml) for precedence, validation err
 
 ## Cohere Transcription
 
-Select `cohere-transcribe-2-nano` (450M) or `cohere-transcribe-2` (2B) in `daemon.model_preset` or pass the name with `--model-preset` to [start](running.md#model-presets). Use `[cohere]` to set language and transcript style. The [config reference](config_reference.toml) lists accepted language codes and the corresponding CLI flags.
+Use the [model preset](running.md#model-presets) to select Cohere Transcribe 2 or Nano. Set language and transcript style in `[cohere]`. The [config reference](config_reference.toml) lists accepted hints and CLI overrides.
 
-Cohere's native `clean` mode is the default. Its `verbatim` mode asks the model to retain spoken fillers and repetitions. Cohere uses the audio and language hint without prior dictations. Parakit disables native word timestamps for dictation.
-
-To select the model's `verbatim` mode:
-
-```bash
-parakit start --model-preset cohere-transcribe-2-nano --cohere-transcript-mode verbatim
-```
-
-Or save the native mode in your config:
+Cohere defaults to native `clean` mode. Set `verbatim` to ask the model to retain spoken fillers and repetitions.
 
 ```toml
 [cohere]
 transcript_mode = "verbatim"
 ```
 
-Parakit's [text rules](cleaning-rules.md#profiles) run after either native mode and are enabled by default. For non-English dictation, see the rules' [language assumptions](cleaning-rules.md#language).
+Cohere uses the audio and language hint without prior dictations. Parakit disables native word timestamps for dictation. Its [text rules](cleaning-rules.md#language) apply after either native mode.
 
 ## Preserving Repeated Words
 
-Add `repetition_exceptions` to your `[cleaning]` table to retain deliberate repeats such as `tomato tomato`.
-
-```toml
-[cleaning]
-repetition_exceptions = ["tomato", "paddle", "chinny chin chin"]
-```
-
-See the [config reference](config_reference.toml) for what counts as a literal exception. The [aggressive repeated-word pass](cleaning-rules.md#casual-forms-and-stutters) runs independently.
+Set [repetition exceptions](cleaning-rules.md#casual-forms-and-stutters) for deliberate repeats.
 
 ## Validation and Recovery
 
-The daemon reads the file once at startup. Use `config show` to check each edit. When changing cleanup rules, also preview a representative dictation and check which rules are active.
+Run `parakit config edit`, then `parakit config show` to check the file. Preview any changes to [cleaning rules](cleaning-rules.md#inspect-and-test).
 
-```bash
-parakit config edit
-parakit config show
-parakit rules test "A representative dictation to clean."
-parakit rules list
-```
-
-Use [`parakit restart`](running.md#daemon-control) to load the edited file in a running daemon. Launch flags still take precedence. See [startup and diagnostics](running.md#first-run) for checks that run when the daemon opens.
+The daemon loads the file at startup. Apply edits with [`parakit restart`](running.md#daemon-control). See [setting precedence](config_reference.toml) and [startup diagnostics](running.md#first-run).
 
 `config show`, `doctor`, `rules`, daemon startup, and PTT simulation load the file. You can repair invalid TOML with `config edit` and stop a running daemon with `parakit stop`. The other config and daemon control commands, `fetch`, `cache`, and Linux `ibus` commands run independently of the file contents.
 
@@ -112,11 +90,11 @@ On Unix, the socket directory must belong to you. Parakit sets its mode to 0700.
 
 ### `VISUAL`
 
-First choice for `parakit config edit`. See [editor selection](#editor).
+See [editor selection](#editor).
 
 ### `EDITOR`
 
-Fallback for `parakit config edit`. See [editor selection](#editor).
+See the [editor fallback](#editor).
 
 ### `DISPLAY`
 

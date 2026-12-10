@@ -1,7 +1,5 @@
 # Architecture
 
-The daemon runs on dedicated threads.
-
 ## Thread Model
 
 ```text
@@ -36,7 +34,7 @@ Idle
 
 The worker skips empty and effectively silent captures before inference. The `Engine` right-pads short audio and uses ordinary transcription below one second, including calls that request Qwen context.
 
-The coordinator carries the press-time dictation mode in the stopped-PCM event. The worker selects [prior dictation context](../models/qwen3-asr.md#prior-dictation-context) from in-memory history. `Engine` applies it for one call and clears it after success or failure.
+The stopped-PCM event carries the press-time dictation mode to the worker, which selects [prior dictation context](../models/qwen3-asr.md#prior-dictation-context).
 
 The worker owns [model residency](../running.md#idle-model-offload). A shared activity gate admits recording before audio starts, and its lease follows PCM through queued transcription and insertion. IPC insertion takes the same gate before waiting for the insertion mutex. Expiry removes the session from the worker slot under the gate. The worker drops the session after unlocking and finishes teardown before reloading. Both operations leave the gate unlocked for capture. Status and history reads take no lease.
 
@@ -46,7 +44,7 @@ IPC stop wakes the worker and waits for its engine to be destroyed before runnin
 
 The main thread saves the launch environment before setting native runtime defaults. On restart, the replacement sends the original daemon its preflight result through a private pipe. It keeps the checked configuration while waiting for the singleton lock. One mutex serializes stop and restart decisions with startup quantization. The quantization guard covers the external process and cache publication. It rejects restart while held, and an accepted shutdown prevents startup from acquiring it. [Daemon control](../running.md#daemon-control)
 
-Live capture drains callback audio through a bounded single-producer/single-consumer ring buffer. Recording uses a session epoch so stale drained samples from a stopped utterance cannot append into the next utterance. Platform stream and pre-roll policies are in [microphone behavior](../running.md#microphone).
+Recording uses a session epoch to keep queued samples from a finished utterance out of the next one. See [microphone behavior](../running.md#microphone).
 
 ## Ownership Constraints
 
@@ -57,7 +55,7 @@ Live capture drains callback audio through a bounded single-producer/single-cons
 
 Startup and WAV simulation share resolved settings through `WorkerSettings`. `WorkerCtx` supplies the resources specific to each mode. Simulation uses a silent notifier, disabled sounds and insertion, and a private in-memory history. Startup exposes IPC before cleaner and model initialization. The banner reads the same `DaemonInfo` as IPC status. Optional `parakit_version` and `cleaner_version` fields on the IPC status response allow a new client to read older daemon responses. [Worker simulation](quality.md#ptt-worker-simulation)
 
-The daemon and `transcribe-file` call `initialize_crispasr_runtime_defaults` before creating threads or opening a model. Library callers can initialize at the same point or set the equivalent environment variables before native code starts. [Native inference controls](../configuration.md#native-inference-controls)
+The daemon and `transcribe-file` apply the [native inference defaults](../configuration.md#native-inference-controls) before creating threads or opening a model.
 
 The Linux daemon attaches to the helper over IBus's private bus and advertises recording readiness. Input callbacks emit directed PTT signals without waiting for daemon work. At the actual PTT press, the engine captures a token containing helper/attachment lifetime, engine identity, and focus generation. The coordinator carries it unchanged through capture and inference. Validation and `commit_text` run together on the helper's owning loop. See [focus changes](../running.md#focus-changes) for delivery policy.
 
@@ -65,9 +63,9 @@ The Linux daemon attaches to the helper over IBus's private bus and advertises r
 
 Add a built-in at the intended position in [`DEFAULT_RULES`](../../src/rules/defaults.rs). Use `regex_rule!` for ordinary substitutions, `fancy_rule!` for bounded advanced matching such as backreferences, and `procedural_rule!` for token or syntax rules. [Cleaning failure fields](../logging.md#transcription-record-fields)
 
-Give each rule a stable name, activation, regression coverage, and per-rule hit attribution. Use `Activation::Safe` for high-confidence mechanical edits and `Activation::Aggressive` for edits that can change meaning. Keep the five `RuleKind::Numbers` entries adjacent so the engine can process enabled numeric categories in one scan. Increment `CLEANER_VERSION` when behavior, identity, or order changes. Check downstream matches with a corpus replay before moving a pass. [Rule order](../cleaning-rules.md#rule-order) and [corpus replay](quality.md#cleaning-corpus-replay)
+Give each rule a stable name, activation, regression coverage, and per-rule hit attribution. Choose an activation using the [cleanup profiles](../cleaning-rules.md#profiles). Keep the five `RuleKind::Numbers` entries adjacent so the engine can process enabled numeric categories in one scan. Increment `CLEANER_VERSION` when behavior, identity, or order changes. Check downstream matches with a corpus replay before moving a pass. [Rule order](../cleaning-rules.md#rule-order) and [corpus replay](quality.md#cleaning-corpus-replay)
 
-`build_cleaner`, `build_enabled_cleaner`, and `validate_configured_rules` share input validation. Pass an empty `repetition_exceptions` slice to use only built-in exceptions. [Replacement configuration](../cleaning-rules.md#word-replacements)
+`build_cleaner`, `build_enabled_cleaner`, and `validate_configured_rules` share input validation.
 
 ## Module Map
 
@@ -124,9 +122,7 @@ Give each rule a stable name, activation, regression coverage, and per-rule hit 
 
 Any failed required startup or preflight step stops the process. This includes config and cleaner validation, session and singleton checks, insertion and local IPC setup, and opening the model, microphone, or hotkey backend.
 
-Runtime failures are reported and the daemon continues when possible: sound cues, log writes, individual transcriptions, and text insertion failures.
-
-Native delivery and uncertainty are described under [insertion outcomes](../logging.md#insertion-outcomes).
+The daemon reports runtime failures and continues when possible. See [insertion outcomes](../logging.md#insertion-outcomes) for delivery and uncertainty.
 
 `ClipboardSnapshot` in [`clipboard_store.rs`](../../src/daemon/desktop/clipboard_store.rs) owns capture, restoration, and exact payload comparison. Production restoration consumes the saved value and checks ownership through `StagedClipboard`. Diagnostic restoration borrows the snapshot for cleanup retries. [macOS deep diagnostics](../macos-desktop.md#doctor---deep)
 

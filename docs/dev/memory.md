@@ -20,4 +20,4 @@ Report host RSS and Metal allocations separately because they overlap on unified
 
 Sample host RSS and per-process GPU allocation through startup, readiness, short and long inference, idle offload, and reload. Compare the rise from the offloaded baseline with the reload requirement because reported free GPU memory already excludes retained driver allocations. Record the sampling interval. Sampled peaks are lower bounds.
 
-Record the model artifact, input audio, language and token settings, native backend, build configuration, and runtime revision with each run. Use the [Linux GPU procedure](quality.md#linux-cudavulkan) or the [native model checklist](model-validation.md), and keep generated measurements and command logs under ignored `target/tmp/`.
+Record the model artifact, input audio, language and token settings, and build configuration alongside the host and backend details from the [native model checklist](model-validation.md). The [Linux GPU procedure](quality.md#linux-cudavulkan) includes example commands.

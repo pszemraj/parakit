@@ -21,7 +21,7 @@ A successful transcription normally produces two lines. The first records the te
 {"kind":"insertion","session_id":"session-a","ref_id":7,"outcome":"pasted"}
 ```
 
-Match both `session_id` and the sequence number (`record_id` on the transcription, `ref_id` on the insertion). The sequence restarts at zero for each logger session. An interrupted insertion can leave an unmatched transcription. No-speech captures and failed transcriptions produce neither line.
+Match both the session ID and the sequence number (`record_id` on the transcription, `ref_id` on the insertion). Interrupted insertion can leave an unmatched transcript. No-speech captures and failed transcriptions produce neither line.
 
 ## Transcription Record Fields
 
@@ -63,7 +63,7 @@ The daemon records the following fields in `inference`.
 | `context_retried` | Whether [Qwen retried without context](models/qwen3-asr.md#prior-dictation-context). `infer_ms` includes both attempts. |
 | `native_api_version` | Linked native C API version, when reported. |
 
-The quantization label describes the artifact as a whole. An `F16` model can contain F32 biases. For runtime device selection and the limits of GPU detection, see [device selection](running.md#device-selection). Qwen fields describe the dictation after warmup. The daemon also prints the three context fields with `--verbose`. Log readers should accept older records without `inference` and ignore unfamiliar fields.
+An `F16` artifact can contain F32 biases. See [device selection](running.md#device-selection) for the limits of GPU detection. The daemon prints the context fields with `--verbose`. Log readers should accept older records and ignore unfamiliar fields.
 
 ## Insertion Record Fields
 
@@ -110,6 +110,6 @@ For unconfirmed macOS pastes, see the [Accessibility confirmation rules](macos-d
 | `unverified_no_baseline` | An element was available but neither the pre-chord read nor the immediate fallback supplied a baseline. |
 | `unverified_short_transcript` | A transcript under 12 normalized characters reached the deadline without the exact insertion delta. |
 | `unverified_focus_lost` | The element became unavailable and the frontmost app changed or could no longer be identified. Restoration is skipped. |
-| `no_evidence` | There was no confirmation before the deadline. If the transcript is still on the clipboard, the outcome is `copied_only`. If the clipboard changed or cannot be verified, it is `pasted_unverified`. Inspect the target before [recovering the text](troubleshooting.md#macos-paste-could-not-be-confirmed). |
+| `no_evidence` | There was no confirmation before the deadline. Use the [macOS recovery steps](troubleshooting.md#macos-paste-could-not-be-confirmed). |
 
 A restore failure after a completed or unverified paste leaves the delivery outcome intact. Look at `clipboard_restored`, `failure_reason`, or verbose output for restoration diagnostics. See [clipboard staging and restore](running.md#clipboard-staging-and-restore) for the policy.

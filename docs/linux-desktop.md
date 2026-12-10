@@ -32,7 +32,7 @@ Check the registration before starting the dictation daemon.
 parakit ibus status
 ```
 
-`ibus status` reports the registration file, build support, connection, engine discovery, and active engine. Follow the [insertion check](troubleshooting.md#text-does-not-insert) to verify delivery to a disposable field.
+`ibus status` reports the registration file, build support, connection, engine discovery, and active engine. Use [test-paste](running.md#daemon-control) to verify delivery to a disposable field.
 
 Upgrade `parakit` and `parakit-ibus` together, then [use `parakit restart` for an in-place upgrade](running.md#daemon-control). If `Ctrl+Space` passes through after a protocol upgrade, log out and back in so IBus loads the new helper. Re-run `ibus install` when migrating from a component that launched `parakit ibus engine` or changing the executable path or layout.
 
@@ -94,6 +94,8 @@ Native IBus blocks an unknown target and any field marked as password, PIN, or p
 IBus can miss Space's release during an input-source switch. If the next shortcut does not start recording, release it fully and press again. Waiting for that release prevents held-key repeats from starting another dictation.
 
 The X11 route checks the active window, with input focus as a fallback when the active window is unavailable. A detected change blocks paste. If the focus query fails, clipboard paste can still proceed. Parakit does not inspect fields with AT-SPI.
+
+X11 uses a fixed clipboard restore delay. Clipboard ownership passing to a manager during the final focus check does not cancel paste if the staged text still matches.
 
 Direct typing waits up to two seconds for held modifiers, then checks modifiers and any recorded focus target before each character. An unreadable modifier state or a failed recheck of that target stops typing, possibly partway through the transcript. Tabs, newlines, and other control characters could navigate fields or submit text, so the check rejects them before typing. Use [daemon history](running.md#daemon-control) to recover the text.
 

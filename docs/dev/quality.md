@@ -180,7 +180,7 @@ Simulation bypasses the daemon singleton and control endpoint and leaves an exis
 
 Add `--model-idle-minutes 1 --simulate-ptt-repeat 2 --simulate-ptt-idle-seconds 61` to test idle reload. Both simulate flags require `--simulate-ptt-audio`. The worker acknowledges every dictation, and simulation verifies residency after each wait, including the final one. The immediate simulated release exercises queuing during reload. With history enabled and context disabled, transcripts must match across cycles on the same worker. Missing transcripts, reload failures, and missed offloads return a failure status. Use `--model-idle-minutes 0` to check that the session remains loaded.
 
-Simulation requests the original shortcut's mode. To compare Qwen context, set `context_on_default_hotkey = true` under `[qwen]` in the isolated configuration, with nonzero `context_dictations` and `daemon.transcript_history`; the first successful capture supplies history for later captures. Keep context disabled for ordinary reload-parity checks.
+Simulation uses the original shortcut's mode. Enable [Qwen context on that shortcut](../models/qwen3-asr.md#prior-dictation-context) to test context across captures. Keep context disabled for reload-parity checks.
 
 ### Cleaned Worker Parity
 
@@ -303,7 +303,7 @@ Check the [source-rebuild cache and retention behavior](README.md#source-rebuild
 
 ## Cleaning Corpus Replay
 
-Use `parakit rules test "<raw text>"` to reproduce a changed transcript. Turn off candidate passes one at a time with `--disable-rule` to isolate the cause. Add cases for both the intended repair and related text that should stay intact in [the rule tests](../../src/rules/tests.rs) or [pipeline regressions](../../tests/cleaning_regressions.rs). For personal vocabulary, configure a [word replacement or user rule](../cleaning-rules.md#word-replacements).
+Use [rule previews](../cleaning-rules.md#inspect-and-test) to reproduce a changed transcript. Disable candidate passes one at a time to isolate the cause. Add cases for the intended repair and related text that should stay intact in [the rule tests](../../src/rules/tests.rs) or [pipeline regressions](../../tests/cleaning_regressions.rs).
 
 Replay historical JSONL logs with the audit example.
 
@@ -316,7 +316,7 @@ cargo run --no-default-features --features bundled --example audit-cleaning -- \
 
 Run it again with `--profile aggressive` when changing an aggressive-only pass. Compare record counts, changed-from-raw counts, agreement with historical output, per-pass activation counts, and every retained difference example. A lower rule count or a larger changed-text count is not a quality metric; preservation of intended meaning and per-pass precision are.
 
-The audit removes one terminal period by default, matching daemon behavior. Add `--keep-trailing-period` when comparing prose-oriented output separately, and use `--number-threshold VALUE` to replay a non-default number-conversion threshold.
+Use `--keep-trailing-period` for [prose-oriented output](../cleaning-rules.md#profiles) and `--number-threshold VALUE` to replay a different [number threshold](../cleaning-rules.md#threshold-and-adjacent-numbers).
 
 The audit applies built-in rules only and does not load `config.toml`, including `[[rules.user]]` and `[replacements]`. Pass profile, threshold, trailing-period, and disabled-rule choices explicitly. Use `parakit rules test` to validate configured personal replacements.
 
@@ -346,7 +346,7 @@ Check:
 - releasing Control before Space, and Space before Control, each stops recording once;
 - releasing Alt or Option during contextual recording preserves the press-time mode and recording;
 - an occupied optional context shortcut warns without disabling the original shortcut on registered backends;
-- enabling `qwen.context_on_default_hotkey` and running `parakit restart` applies context to the original shortcut and leaves the extra shortcut unregistered. Disable it and run `parakit restart` again to check that ordinary dictation and the extra shortcut return;
+- applying the [context shortcut setting](../models/qwen3-asr.md#prior-dictation-context) in either direction changes both shortcuts after restart;
 - on Windows, `Ctrl+Right Alt+Space` and, on AltGr layouts, `AltGr+Space` are consumed without recording while the extra shortcut is registered;
 - focus changes do not paste into the new target;
 - short speech is padded and transcribed, with ordinary inference below one second; silence leaves history and the receiving application unchanged;
@@ -355,7 +355,7 @@ Check:
 - sounds still play in quiet mode unless `--no-sounds` is set;
 - logging writes raw and cleaned text without crashing the daemon.
 
-Run daemon/IPC checks sequentially with isolated config, cache/runtime paths, and a model copy. After [idle offload](../running.md#idle-model-offload), hold PTT through reload, speak, and release: early speech must be retained, readiness must precede the listening cue, and insertion must occur once. Release PTT immediately during a separate reload: the queued capture must complete once without a late listening cue. Restore a missing model before the next PTT, then check status and history. Check stop/restart and sleep/wake on the native desktop. Verify [sound cues](../running.md#logging-and-sounds) on failed readiness and silence, and with `--no-sounds`. Headless tests verify cue ordering and cancellation; audible playback, physical input, and insertion require native observation. Mark unobserved checks and unavailable backends pending.
+Run daemon/IPC checks sequentially using the [isolated state setup](model-validation.md). After [idle offload](../running.md#idle-model-offload), hold PTT through reload, speak, and release: early speech must be retained, readiness must precede the listening cue, and insertion must occur once. Release PTT immediately during a separate reload: the queued capture must complete once without a late listening cue. Restore a missing model before the next PTT, then check status and history. Check stop/restart and sleep/wake on the native desktop. Verify [sound cues](../running.md#logging-and-sounds) on failed readiness and silence, and with `--no-sounds`. Headless tests verify cue ordering and cancellation; audible playback, physical input, and insertion require native observation. Mark unobserved checks and unavailable backends pending.
 
 On macOS, an opt-in acoustic control plays two WAVs through the speakers and records them through the production CPAL/Rubato microphone path. It checks three successive captures (first WAV, second WAV, first WAV), retains only text and signal measurements, and can measure the real speaker cues. This does not synthesize or validate the physical global hotkey. Use public speech WAVs, an active desktop with microphone permission, and repository-local model, WAV, and report paths. The report file must already exist.
 
@@ -434,4 +434,4 @@ While one entry is selected, add dictations and confirm preview and clipboard co
 
 ### Ordered audio
 
-Repeat `transcribe-file --audio` to run ordered inputs on one loaded engine. [Worker simulation](#ptt-worker-simulation) accepts repeated `--simulate-ptt-audio` paths; it replays the full sequence per cycle before the idle interval. Its failure path reads history back and rejects replacement of the preceding successful transcript. See the [native Qwen sequence](model-validation.md#qwen-options-long-input-and-reload) for the short/long/short acceptance case.
+Repeat `--audio` in the [WAV helper](#wav-quality-target) or `--simulate-ptt-audio` in [worker simulation](#ptt-worker-simulation) to check an ordered sequence. Simulation replays the full sequence before each idle interval and checks that a failed dictation preserves the preceding successful history entry. Use the [native Qwen short/long/short case](model-validation.md#qwen-options-long-input-and-reload).

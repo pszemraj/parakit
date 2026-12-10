@@ -18,7 +18,9 @@ If dictation does not start when you hold the chord, check your IME for a confli
 
 Parakit checks the foreground window before sending input with `SendInput`. If the target cannot be captured or verified, automatic insertion is skipped. Windows can block input from a lower-privilege Parakit process to an elevated target. When possible, run the target app without elevation. See the [clipboard staging policy](running.md#clipboard-staging-and-restore).
 
-Parakit uses a clipboard-update listener to time restoration and falls back to a delay when it cannot observe the update. See [insertion outcomes](logging.md#insertion-outcomes).
+Parakit uses a clipboard-update listener to time restoration and falls back to a delay when it cannot observe the update. A clipboard write observed during the final focus check cancels paste and preserves the newer copy.
+
+If you enable Windows clipboard history, use Win+V to recover transcripts after Parakit restores the active clipboard. See [insertion outcomes](logging.md#insertion-outcomes).
 
 ## `doctor --deep`
 

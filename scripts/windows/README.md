@@ -12,7 +12,7 @@ scripts\windows\build.bat --backend cuda
 
 Without `--backend`, the menu accepts Up/Down, `1`/`2`/`3`, and Enter. Press Enter to select the highlighted CPU option. In PowerShell, substitute `.\scripts\windows\build.ps1` for the batch wrapper.
 
-The script assembles an app bundle in `target\parakit-windows-x86_64-<backend>`. See the [installation options](#build-options). After installing, open a new terminal and follow [first run](../../docs/running.md#first-run).
+The script assembles an app bundle in `target\parakit-windows-x86_64-<backend>`. After installing, open a new terminal and follow [first run](../../docs/running.md#first-run).
 
 ## Build Options
 
@@ -26,9 +26,7 @@ The script assembles an app bundle in `target\parakit-windows-x86_64-<backend>`.
 | `--blas auto\|off\|openblas\|mkl\|generic` | Sets `PARAKIT_BLAS` for this build. Omit it for normal autodetection. |
 | `--openblas-root DIR` | Sets `PARAKIT_OPENBLAS_ROOT` with `--blas auto` or `--blas openblas`; ignored by other modes. See the [OpenBLAS layout](#blas). |
 | `--bundle-cuda-dlls` | CUDA only: copies `cudart64_*.dll`, `cublas64_*.dll`, and `cublasLt64_*.dll` into the bundle. |
-| `--release` | Builds the Cargo `release` profile and bundles it. This is the default. |
-| `--debug` | Legacy shorthand. PowerShell can consume it before the script sees it; use `-Profile debug` for debug builds. |
-| `-Profile release\|debug` | Selects the Cargo profile. Each backend gets a separate build directory under `CARGO_TARGET_DIR` or the repository's `target`. |
+| `-Profile release\|debug`, `--release` | Selects the Cargo profile. The default is `release`. Use `-Profile debug` in PowerShell, which can consume the legacy `--debug` shorthand. |
 | `--no-submodules` | Skip [automatic submodule setup](#build-process). Requires a populated `vendor\CrispASR` checkout. |
 | `--no-install` | Builds the repo-local bundle without installing it. Install-only options have no effect. |
 | `--no-user-path` | Skip adding the install directory to User `PATH`. |
@@ -77,19 +75,13 @@ Install [Rust and CMake](../../docs/build.md#native-dependencies) and Visual Stu
 | CUDA | NVIDIA CUDA 12.x or 13.x Toolkit with `nvcc`. The script can infer `CUDA_PATH` from `nvcc.exe` on `PATH`. | A compatible NVIDIA display driver and the CUDA runtime and cuBLAS DLLs in the app directory or on `PATH`. The CUDA 13.x toolkit requires a separate display-driver install. |
 | Vulkan | LunarG Vulkan SDK with `glslc`. The script checks `VULKAN_SDK`, `C:\VulkanSDK\*`, and `glslc.exe` on `PATH`. | A compatible NVIDIA, AMD, or Intel driver with `vulkan-1.dll` in System32 or on `PATH`. |
 
-Bundle CUDA runtime DLLs when the destination lacks them. This can substantially enlarge the bundle because of `cublasLt64_*.dll`.
-
-```bat
-scripts\windows\build.bat --backend cuda --bundle-cuda-dlls
-```
+Use `--bundle-cuda-dlls` when the destination lacks the CUDA runtime DLLs. The `cublasLt64_*.dll` copy can substantially enlarge the bundle.
 
 For CUDA architecture selection, see [`PARAKIT_CUDA_ARCHS`](../../docs/build.md#crispasr-and-backends). For additional model preparation tools, see [source rebuild](../../docs/dev/README.md#source-rebuild).
 
 GPU builds select Ninja and reuse or activate an amd64 Visual Studio developer environment before Cargo runs. Ninja lets `nvcc` and `CUDA_PATH` select the toolkit without relying on versioned MSBuild CUDA customizations. The script restores the inherited generator afterward.
 
-The bundled MSVC build sets `GGML_CCACHE=OFF`.
-
-For a deep checkout, the Vulkan build falls back to `$env:USERPROFILE\parakit-target\vulkan` to keep shader generator paths short. A custom `CARGO_TARGET_DIR` that exceeds the limit fails before CMake starts.
+The bundled MSVC build sets `GGML_CCACHE=OFF`. Build directories are separate by backend under `CARGO_TARGET_DIR` or the repository's `target`. For a deep checkout, the Vulkan build falls back to `$env:USERPROFILE\parakit-target\vulkan` to keep shader generator paths short. A custom `CARGO_TARGET_DIR` that exceeds the limit fails before CMake starts.
 
 Use a short base path if you need to set it explicitly.
 
@@ -114,7 +106,7 @@ Keep the full bundle together when copying it to another machine. Stop a running
 .\scripts\windows\install.ps1 -BundleDir .\target\parakit-windows-x86_64-cpu -InstallDir "$env:LOCALAPPDATA\Programs\parakit"
 ```
 
-Substitute the copied bundle's path. The destination only needs its [runtime dependencies](#backend-requirements). Add `-NoUserPath` to skip the User `PATH` update. Relative install directories for `-InstallDir` and `--install-dir` are resolved from the calling shell's current directory.
+Pass the copied bundle's path to `-BundleDir`. Check the destination's [runtime dependencies](#backend-requirements). Both install commands resolve relative destinations from the calling shell. Use `-NoUserPath` with `install.ps1` to skip the User `PATH` update.
 
 To add just the quantizer from a copied bundle built with `--with-quantizer`, use `-QuantizerOnly` with the existing app directory. This runs the installer on the destination without a build toolchain.
 
@@ -128,7 +120,7 @@ Install as your desktop user in a per-user directory. Installing needs no admini
 
 Cargo writes `parakit-runtime-manifest.json` and bundled DLLs under `OUT_DIR/bin`. The bundle script locates the output via Cargo's JSON build messages and copies the executable and runtime files listed in `required_files`. The manifest identifies the accelerator and external DLLs expected on the destination.
 
-`install.ps1` checks required files and external DLLs, then runs `parakit --version` in a staging directory and again at the installed path. If the replacement fails, it restores the previous directory or reports the backup path if rollback fails. A `0xC0000135` result reports a missing DLL before any `PATH` update.
+`install.ps1` checks the runtime manifest, then runs `parakit --version` in a staging directory and again at the installed path. If the replacement fails, it restores the previous directory or reports the backup path if rollback fails. A `0xC0000135` result reports a missing DLL before any `PATH` update.
 
 For loader errors, check the [backend requirements](#backend-requirements). Once the binary launches, inspect [compute devices](../../docs/running.md#device-selection) and run the [Windows deep insertion check](../../docs/windows-desktop.md#doctor---deep).
 

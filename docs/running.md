@@ -92,7 +92,7 @@ parakit test-paste "hello from parakit"
 
 `parakit status` reports the current phase, last transcript size, package versions, and cleaner revisions. `parakit --version` identifies the CLI binary launched by your shell. If Cargo replaced the daemon binary at its original path and the running daemon is 0.5.6 or newer, use `parakit restart` to load the new version. For a [Windows bundle upgrade](../scripts/windows/README.md#install-an-existing-bundle), run `parakit stop` before installing, then start the new binary with your usual options. If the running daemon predates 0.5.6 or the new binary is at a different path, stop the old daemon and start the new binary.
 
-Use `parakit status --verbose` to inspect the running process, uptime, dictation count, microphone, model filename, compute device, and effective settings. Preset and Qwen details appear when applicable. Linux also reports its hotkey and insertion backends. During startup these details may be unavailable. See [idle offload](#idle-model-offload) for residency and reload diagnostics.
+Use `parakit status --verbose` to inspect the live PID, uptime, dictation count, microphone, model, device and effective settings. Linux also shows its hotkey and insertion backends. Some details become available after startup. See [residency and reload reporting](#idle-model-offload).
 
 `parakit stop` allows up to five seconds for worker and insertion cleanup and reports success once the startup lock is released. It cancels any Q6_K conversion started by the daemon and removes the unfinished output. If the endpoint is unavailable while the lock is held, `status` reports a daemon that may be starting or stopping. `stop` looks for the endpoint during startup and waits for the lock during shutdown. If it times out, identify the daemon with `pgrep -af parakit` on Unix-like systems or `Get-Process parakit` on Windows and end that process.
 
@@ -110,9 +110,17 @@ In a terminal, `parakit history` opens a picker with the newest transcript selec
 
 Piped or redirected `history` output is a plain newest-first list. Use `--plain` for that list in a terminal, `--limit N` to cap the number of entries, or `--text N` to print one full transcript without clipboard access. `--quiet` also bypasses the picker. Full-text previews and output have a 64 KiB protocol limit. If text exceeds the limit, the command reports an error without truncation, and Enter can still copy the selected picker entry.
 
-On GNOME Wayland, explicit copying needs XWayland clipboard access. Use the preview or `history --text N` when clipboard access is unavailable.
+See [copying on GNOME Wayland](linux-desktop.md#insertion-selection-and-recovery).
 
-`test-paste` submits text through the configured [insertion path](#insertion) without opening a microphone capture. It exercises content policy and target checks as well as native IBus commit or clipboard staging and paste.
+`test-paste` exercises the configured [insertion path](#insertion), including content policy and target checks. To test a receiving app, start one of these delayed commands and focus an empty field in that app before the delay ends.
+
+```bash
+sleep 3 && parakit test-paste "hello from parakit"
+```
+
+```powershell
+Start-Sleep -Seconds 3; parakit test-paste "hello from parakit"
+```
 
 ## Idle Model Offload
 
@@ -130,7 +138,7 @@ Before a bundled build reloads on a GPU, parakit checks free memory for the mode
 
 This check uses a snapshot of available memory. Later allocations can exhaust memory and abort the daemon. Set `model_idle_minutes = 0` to keep the session resident if reload delays are unwelcome or another workload could claim the GPU memory while the model is offloaded.
 
-Parakeet and Cohere startup warm one second of synthetic audio on CPU or five seconds on GPU. Reload uses one second. Qwen startup and reload transcribe an embedded 11-second speech sample with automatic language and a fixed 512-token budget. Parakit discards that text and restores the user's language and token budget before dictation. A small configured budget can fail the dictation even when readiness succeeds. Longer dictations can allocate larger buffers and trigger backend compilation on the first use of a new shape.
+Parakeet and Cohere warm up with one second of synthetic audio on CPU or five seconds on GPU. Reload uses one second. Longer dictations can trigger backend compilation and allocate larger buffers on the first use of a new input shape. See [Qwen readiness](models/qwen3-asr.md#long-audio-and-inference) for its speech probe.
 
 `parakit status --verbose` reports `loaded`, `loading`, or `offloaded`, the effective timeout, and the last reload error until a successful reload clears it. Residency is separate from the recording/transcribing phase. Queries never load the model. During startup, residency can be unavailable until the worker publishes its initial state.
 
@@ -171,9 +179,7 @@ Start with `parakit start --model-preset NAME` or set `daemon.model_preset`. To 
 | `cohere-transcribe-2-nano` (450M) | [cstr/cohere-transcribe-2.0-nano-GGUF](https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF) | `cohere-transcribe-2-nano-q8_0.gguf` |
 | `cohere-transcribe-2` (2B) | [cstr/cohere-transcribe-2.0-GGUF](https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF) | `cohere-transcribe-2-q8_0.gguf` |
 
-The experimental [Qwen3-ASR presets](models/qwen3-asr.md) add language controls and prior-dictation context. Redux is for checkpoint comparison. It uses the ordinary Parakeet backend with reconstructed weights, without packed ternary acceleration or Moondream's VAD head. Photon's 178 MB footprint, CPU performance, and pause-based segmentation therefore apply only to the original implementation. To compare presets on your machine, use the [CPU comparison procedure](dev/quality.md#parakeet-cpu-comparison).
-
-[Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) and [Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) support language hints and clean or verbatim transcription. See [Cohere transcription](configuration.md#cohere-transcription) for native modes and Parakit's text rules.
+See [Qwen3-ASR](models/qwen3-asr.md) for language and context behavior, and [Cohere transcription](configuration.md#cohere-transcription) for language and native transcript modes. Redux is for checkpoint comparison. Its reconstructed weights use the ordinary Parakeet backend without packed ternary acceleration or Moondream's VAD head. Photon's 178 MB footprint, CPU performance, and pause-based segmentation apply to its original implementation. See [CPU comparisons](dev/quality.md#parakeet-cpu-comparison).
 
 Parakeet v3 follows the provider's `main` revision and stores Q8_0 at the cache root. The other Q8_0 presets use pinned provider commits and [revision-specific cache paths](#other-gguf-builds). `fetch --force` downloads the catalog's selected revision again.
 
@@ -195,19 +201,33 @@ quantize = "q6_k"
 
 Local preparation uses the provider revision's F16 GGUF and prints a notice even in quiet mode. It reuses a user-fetched F16 or downloads its own intermediate. Parakit keeps this intermediate if preparation fails. Once the Q6_K model is ready, Parakit removes its intermediate. If cleanup is blocked, it warns and tries again on the next cache hit. `fetch --force` rebuilds local Q6_K from a fresh intermediate and preserves user-fetched F16 files. A failed conversion leaves the previous Q6_K model in the cache. Cached Q6_K can start offline without the quantizer.
 
-Qwen Q6_K retains a Q8_0-or-higher audio encoder. Parakeet quantizes eligible encoder and decoder matrices to Q6_K. Unsupported tensors keep higher precision. The WAV helper accepts the same precision flag with a preset. To rebuild Q8_0 from an original checkpoint, follow the instructions for [Cohere](#cohere-source-rebuild) or [other supported presets](dev/README.md#source-rebuild). `fetch --quantize q6_k` conflicts with `--from-source`, a custom source, `--file`, and `--sha256`.
+Qwen Q6_K retains a Q8_0-or-higher audio encoder. Parakeet quantizes eligible encoder and decoder matrices to Q6_K. Unsupported tensors keep higher precision. The WAV helper accepts the same precision flag with a preset. To rebuild Q8_0 from an original checkpoint, see [source rebuild](#source-rebuild). `fetch --quantize q6_k` conflicts with `--from-source`, a custom source, `--file`, and `--sha256`.
 
 During interactive download, the transfer display shows speed and ETA when size is known, or bytes transferred when it is unknown. Quiet mode and redirected stderr hide the progress bar. Quantization is announced separately. Use `--verbose` for source URLs and native converter output.
 
 Moondream's [Ultra](https://huggingface.co/moondream/parakeet-ultra) and [Redux](https://huggingface.co/moondream/parakeet-redux) derive from NVIDIA Parakeet v3 and use [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The cstr repositories above provide the GGUF conversions.
 
-### Cohere source rebuild
+### Source Rebuild
 
-Install the [quantizer](build.md#install-the-q6_k-quantizer) and run `python -m pip install -r scripts/requirements-convert.txt` in the Python environment used by `fetch`. Copy `vendor/CrispASR/models/convert-cohere-asr-v2-to-gguf.py` into a directory on `PATH`. For downloads, also copy `scripts/download_asr_checkpoint.py` there.
+Install the [conversion tools](dev/README.md#source-rebuild), then use `--from-source` to rebuild Q8_0 from an original checkpoint.
 
-Run `parakit fetch --from-source --model-preset cohere-transcribe-2-nano` for Nano, or use `--model-preset cohere-transcribe-2` for the 2B model. To use an existing Hugging Face snapshot, add `--checkpoint-dir PATH`. Both paths produce a cached Q8_0 GGUF and leave the original weights and configuration intact.
+```bash
+parakit fetch --from-source --keep-f16
+parakit fetch --from-source --model-preset parakeet-v3 --keep-f16 --keep-nemo
+parakit fetch --from-source --model-preset qwen3-asr-1.7b --checkpoint-dir /path/to/Qwen3-ASR-1.7B
+```
 
-If Q8_0 is already cached, `fetch` reuses it. If only F16 is cached, `fetch` quantizes that file. Add `--force` to convert the selected checkpoint again in either case.
+The first command rebuilds the default Ultra preset. Parakeet v2 uses its hosted Q8_0 or locally prepared Q6_K. The v3 source rebuild downloads the official NVIDIA `.nemo` file. Other rebuilds use [Hugging Face snapshots](dev/README.md#source-rebuild). Supply the original weights, configuration and tokenizer with `--checkpoint-dir PATH`. Parakit leaves that directory intact.
+
+Rebuilt models use the hosted preset's cache path. A cached Q8_0 skips conversion and network access. A cached F16 is quantized directly. Use `--force` to convert the selected checkpoint again and `--keep-f16` to keep the converted intermediate. For v3, `--keep-nemo` retains the original download. The source workflow cleans unkept intermediates after success, including on cache hits, and warns if removal fails. Downloaded Hugging Face snapshots remain under `<model cache>/checkpoints/<preset-id>/<source-commit>/`.
+
+#### Cohere source rebuild
+
+```bash
+parakit fetch --from-source --model-preset cohere-transcribe-2-nano
+```
+
+Use `--model-preset cohere-transcribe-2` for 2B, or add `--checkpoint-dir PATH` for an existing snapshot. Both presets follow the [same cache and cleanup rules](#source-rebuild).
 
 ### Other GGUF Builds
 
@@ -234,7 +254,7 @@ parakit follows the OS default input device and avoids monitor, loopback, and vi
 
 Microphone capture and WAV helpers share the same native resampler for input at other sample rates. [Resampling checks](dev/quality.md#qwen-and-moondream-comparisons)
 
-On Linux and macOS, the microphone stream stays warm while the daemon is running and keeps 350 ms of pre-roll to reduce clipped beginnings. On Windows, parakit pauses the input stream while idle to reduce CPU use by `audiodg.exe` and the microphone driver. Device probes run separately from recording controls, normally every five idle seconds.
+On Linux and macOS, the input stream stays warm with 350 ms of pre-roll. On Windows, the stream pauses while idle. Device probes normally run every five idle seconds, separately from recording controls.
 
 One continuously held recording is force-stopped and handed to the worker after 270 seconds. This bounds a missed hotkey-release event without discarding the captured audio. It follows the usual transcription path and normal completion cue.
 
@@ -272,13 +292,13 @@ Successful native IBus delivery and direct typing skip this transaction. `--keep
 
 If the previous clipboard cannot be read or changes while parakit saves it, the daemon stages and pastes the transcript and leaves it active. A clipboard history manager may retain the earlier copy.
 
-After staging, parakit checks that the staged text and native clipboard state still match. A replacement or unreadable clipboard before the final focus check causes one re-stage of the transcript, which remains active after paste. Parakit rechecks focus after that write. On macOS and Windows, a clipboard write observed during this final check cancels the paste and preserves the newer copy; X11 reports only the selection owner, so a clipboard manager taking ownership of the transcript there does not cancel it. Newer copies made after dispatch are also preserved during restoration. The transcript remains in daemon history when history is enabled. These checks cannot lock the clipboard until the receiving application consumes it.
+After staging, parakit checks that the text and clipboard state still match. A replacement or unreadable clipboard before the final focus check causes one re-stage. Parakit rechecks focus and leaves the newly staged transcript active after paste. Restoration preserves newer copies made after dispatch. The checks cannot lock the clipboard until the target app consumes the text. See the platform checks for [Linux](linux-desktop.md#focus-guard), [Windows](windows-desktop.md#insertion), and [macOS](macos-desktop.md#insertion).
 
 `--keep-transcript-clipboard` keeps the transcript active after successful paste or blocked fallback. On macOS and Linux, parakit waits up to two seconds for held modifiers to release before sending the shortcut. If a modifier stays held, parakit skips the paste and keeps the transcript on the clipboard regardless of the setting. This logs `copied_only`, prints a warning, sends a "Transcript copied" notification, and plays the success tone.
 
-Linux clipboard modes use a fixed-delay restore gate. Platform-specific timing is covered under [Windows insertion](windows-desktop.md#insertion) and [macOS acknowledgement](macos-desktop.md#insertion); see [macOS recovery](troubleshooting.md#macos-paste-could-not-be-confirmed) for unconfirmed pastes.
+See the restore timing on [Linux](linux-desktop.md#insertion-selection-and-recovery), [Windows](windows-desktop.md#insertion), and [macOS](macos-desktop.md#insertion).
 
-Use [daemon history](#daemon-control) for same-session recovery. Clipboard history managers also retain staged transcripts after parakit restores the active clipboard. On Windows, enable the built-in history and open it with `Win+V`. Disable the manager if dictated text must not outlive the paste.
+Use [daemon history](#daemon-control) for same-session recovery. Clipboard history managers can retain transcripts after parakit restores the active clipboard. Disable the manager if dictated text must expire with the paste.
 
 ### Focus Changes
 

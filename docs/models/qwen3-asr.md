@@ -10,19 +10,9 @@ Select a Qwen preset after [installing parakit](../../README.md#install).
 parakit start --model-preset qwen3-asr-1.7b --no-cleaning
 ```
 
-Use `qwen3-asr-0.6b` for the smaller model. For advance downloads or another precision, see [model presets](../running.md#model-presets).
+See [model presets](../running.md#model-presets) for the 0.6B variant, advance downloads and precision selection.
 
-To keep the selection, add these settings to your [config file](../configuration.md#validation-and-recovery).
-
-```toml
-[daemon]
-model_preset = "qwen3-asr-1.7b"
-
-[cleaning]
-enabled = false
-```
-
-These examples disable English transcript cleanup for multilingual speech.
+The example disables English transcript cleanup for multilingual speech. See [model selection](../running.md#model-presets) and [cleaning language assumptions](../cleaning-rules.md#language) to save your preferences.
 
 `--qwen-language en` selects English as the source language for a Qwen preset or a local Qwen GGUF. See `[qwen]` in the [configuration reference](../config_reference.toml) for automatic detection, accepted language hints, and the per-chunk generation budget.
 
@@ -57,6 +47,8 @@ Inspect which context was used through [inference diagnostics](../logging.md#tra
 The extra shortcut is inactive for other models. If another application owns the optional shortcut, parakit warns and keeps the original shortcut usable. Follow the [context troubleshooting steps](../troubleshooting.md#qwen-context-has-no-effect) if the shortcut has no effect.
 
 ## Long Audio And Inference
+
+At startup and after [idle offload](../running.md#idle-model-offload), Qwen transcribes an embedded 11-second speech sample with automatic language detection and a 512-token budget. Parakit discards the text and restores your language and generation budget. An unusually small configured budget can fail during dictation even when readiness succeeds.
 
 By default, Qwen splits long audio at quiet points into chunks of at most 30 seconds. The decoder resets per chunk, and every chunk receives the same prior-dictation context. See [parakit's recording limit](../running.md#microphone) for the maximum combined duration.
 

@@ -10,7 +10,7 @@ Run Q8_0 and Q6_K for every [preset](../running.md#model-presets) on each tested
 
 Compare the [WAV helper](quality.md#wav-quality-target) and [worker simulation](quality.md#ptt-worker-simulation) on the same inputs. The 16 kHz `short.wav` bypasses resampling. Its upsampled derivatives cover 44.1 kHz mono, 48 kHz stereo downmix, and full and partial 1024-frame source blocks. Run `cargo test resampl` on each host to check chunk and tail drain, reset and reuse, callback parity, recording boundaries, and the 16 kHz bypass.
 
-Keep build and doctor output, native inference diagnostics, and [JSONL session-device metadata](../logging.md#transcription-record-fields). Use native diagnostics or per-process GPU activity to confirm accelerator use. A CPU-only build must reject an explicit GPU request. Follow the [memory measurement procedure](memory.md#measuring-memory) on each tested backend.
+Keep build and doctor output, native inference diagnostics, and [JSONL session-device metadata](../logging.md#transcription-record-fields). Confirm accelerator use with the [GPU validation checks](quality.md#gpu-feature-validation). Follow the [memory measurement procedure](memory.md#measuring-memory) on each tested backend.
 
 ## macOS CPU and Metal
 
@@ -76,7 +76,7 @@ done
 
 ## Windows CPU and supported GPU backends
 
-Use the [Windows prerequisites and build scripts](../../scripts/windows/README.md) from an x64 Visual Studio developer PowerShell, with a short checkout path for Vulkan. CPU is required. Add Vulkan when its SDK/device is available, and CUDA on a supported NVIDIA/CUDA setup. Record unavailable backends and their hardware/toolkit reason as pending.
+Set up the [Windows toolchain and build scripts](../../scripts/windows/README.md). Test CPU and each available GPU backend. Record the reason for any pending backend.
 
 Verify `cargo run -- --help` and `cargo test resampl` from a fresh developer shell without a Parakit installation, bundle, native build directory, or external BLAS runtime directory on the inherited PATH. Cargo supplies staged runtime DLLs through the build script's `OUT_DIR/bin` link-search directive. Keep separately installed toolkit runtimes on PATH when the build does not bundle them. The bundle checks below add a DLL directory explicitly, so they do not validate this Cargo loader path.
 
@@ -175,7 +175,7 @@ Run the [ordered-audio checks](quality.md#ordered-audio) on native hosts. Evalua
 
 For every preset and precision, also check representative longer speech, silence, repeats, and idle offload/reload through the helper and worker. Use the 29/30/31-second boundary fixtures for both Qwen sizes. A worker no-speech error on silence must leave history and insertion unchanged.
 
-For Q6_K, record first-time acquisition. Include the quantizer for Parakeet and Qwen and omit it for Cohere's hosted artifacts. Then repeat fetching and startup with the network disabled, F16 unavailable, and the helper removed from beside Parakit and from the process `PATH`.
+Record first-time [Q6_K acquisition](../running.md#model-presets). Repeat fetching and startup with the network disabled, F16 unavailable, and the quantizer removed from beside Parakit and from the process `PATH`.
 
 Use `silence.wav` and `noise-only.wav` as synthetic controls for unwanted insertion and history changes. For `quiet-rms26-complete.wav`, `quiet-rms26-complete-lowgain.wav`, `human-speech-noise-tail.wav`, and `quiet-loud-quiet.wav`, use the fixture README to check expected opening and closing phrases and tail behavior. Listen when the transcripts disagree.
 
