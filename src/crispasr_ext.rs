@@ -89,7 +89,9 @@ impl OwnedSession {
             abi_version: 2,
             n_threads,
             use_gpu: c_int::from(use_gpu),
-            verbosity: 0,
+            // Cohere level 1 reports the actual loader backend; chunk text
+            // requires level 2. Daemon load policies suppress routine output.
+            verbosity: c_int::from(backend.as_bytes() == b"cohere_v2"),
             flash_attn: 1,
             n_gpu_layers: -1,
             reserved: [0; 6],
