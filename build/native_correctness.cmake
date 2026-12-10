@@ -8,11 +8,13 @@ function(parakit_correct_native_session)
     set_source_files_properties(
         "${PROJECT_SOURCE_DIR}/src/crispasr_c_api.cpp"
         "${PROJECT_SOURCE_DIR}/src/parakeet_orchestrate.cpp"
+        "${PROJECT_SOURCE_DIR}/src/cohere_v2.cpp"
         DIRECTORY "${PROJECT_SOURCE_DIR}/src"
         PROPERTIES HEADER_FILE_ONLY TRUE
     )
     target_sources(crispasr-lib PRIVATE "${PARAKIT_CRISPASR_C_API_SOURCE}")
     target_sources(parakeet PRIVATE "${PARAKIT_PARAKEET_SOURCE}")
+    target_sources(cohere_v2 PRIVATE "${PARAKIT_COHERE_SOURCE}")
     if (DEFINED PARAKIT_WINDOWS_GGUF_LOADER_SOURCE)
         set_source_files_properties(
             "${PROJECT_SOURCE_DIR}/src/core/gguf_loader.cpp"

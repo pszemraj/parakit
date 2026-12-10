@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 const SOURCE: &str = include_str!("../vendor/CrispASR/src/crispasr_c_api.cpp");
 const PARAKEET_SOURCE: &str = include_str!("../vendor/CrispASR/src/parakeet_orchestrate.cpp");
+const COHERE_SOURCE: &str = include_str!("../vendor/CrispASR/src/cohere_v2.cpp");
 
 struct Scratch(PathBuf);
 
@@ -138,6 +139,10 @@ fn windows_line_endings_apply_the_same_corrections() {
         native_correctness::patch_parakeet_source(&PARAKEET_SOURCE.replace('\n', "\r\n")).unwrap()
             == native_correctness::patch_parakeet_source(PARAKEET_SOURCE).unwrap()
     );
+    assert!(
+        native_correctness::patch_cohere_source(&COHERE_SOURCE.replace('\n', "\r\n")).unwrap()
+            == native_correctness::patch_cohere_source(COHERE_SOURCE).unwrap()
+    );
 }
 
 #[test]
@@ -163,8 +168,11 @@ fn preparation_writes_only_the_output_copy() {
     fs::write(&input, SOURCE).unwrap();
     let orchestration = source_dir.join("src/parakeet_orchestrate.cpp");
     fs::write(&orchestration, PARAKEET_SOURCE).unwrap();
+    let cohere = source_dir.join("src/cohere_v2.cpp");
+    fs::write(&cohere, COHERE_SOURCE).unwrap();
     let output_dir = scratch.0.join("out");
-    let (output, parakeet_output) = native_correctness::prepare(&source_dir, &output_dir).unwrap();
+    let (output, parakeet_output, cohere_output) =
+        native_correctness::prepare(&source_dir, &output_dir).unwrap();
     assert!(output.starts_with(&output_dir));
     assert_eq!(fs::read_to_string(&input).unwrap(), SOURCE);
     assert_eq!(
@@ -185,6 +193,12 @@ fn preparation_writes_only_the_output_copy() {
     assert_eq!(
         fs::read_to_string(&parakeet_output).unwrap(),
         native_correctness::patch_parakeet_source(PARAKEET_SOURCE).unwrap()
+    );
+    assert_eq!(fs::read_to_string(&cohere).unwrap(), COHERE_SOURCE);
+    assert!(cohere_output.starts_with(&output_dir));
+    assert_eq!(
+        fs::read_to_string(&cohere_output).unwrap(),
+        native_correctness::patch_cohere_source(COHERE_SOURCE).unwrap()
     );
     let revised = format!("// revised source\n{SOURCE}");
     fs::write(&input, &revised).unwrap();
@@ -264,7 +278,7 @@ fn loaded_qwen_session_faults_discard_partial_text_and_recover() {
         "model must be inside the checkout"
     );
     let scratch = Scratch::new();
-    let (api, parakeet) =
+    let (api, parakeet, cohere) =
         native_correctness::prepare(&manifest.join("vendor/CrispASR"), &scratch.0).unwrap();
     let source = fs::read_to_string(&api).unwrap();
     let source = source
@@ -341,6 +355,7 @@ add_test(NAME qwen-loaded-faults COMMAND qwen-loaded-faults "${PARAKIT_MODEL}" "
             .arg(format!("-DPARAKIT_MODEL={}", model.display()))
             .arg(format!("-DPARAKIT_CRISPASR_C_API_SOURCE={}", api.display()))
             .arg(format!("-DPARAKIT_PARAKEET_SOURCE={}", parakeet.display()))
+            .arg(format!("-DPARAKIT_COHERE_SOURCE={}", cohere.display()))
             .arg(format!(
                 "-DPARAKIT_NATIVE_CORRECTNESS_INCLUDE={}",
                 manifest.join("build/native").display()
@@ -387,7 +402,7 @@ fn cmake_hook_compiles_the_copy_and_excludes_the_original() {
     .unwrap();
     fs::write(
         root.join("src/CMakeLists.txt"),
-        "add_library(crispasr-lib STATIC crispasr_c_api.cpp)\nadd_library(parakeet STATIC parakeet_orchestrate.cpp)\n",
+        "add_library(crispasr-lib STATIC crispasr_c_api.cpp)\nadd_library(parakeet STATIC parakeet_orchestrate.cpp)\nadd_library(cohere_v2 STATIC cohere_v2.cpp)\n",
     )
     .unwrap();
     fs::write(
@@ -400,10 +415,17 @@ fn cmake_hook_compiles_the_copy_and_excludes_the_original() {
         "#error original must not compile\n",
     )
     .unwrap();
+    fs::write(
+        root.join("src/cohere_v2.cpp"),
+        "#error original must not compile\n",
+    )
+    .unwrap();
     let copy = root.join("patched.cpp");
     fs::write(&copy, "#include \"qwen_correctness.hpp\"\nint answer() { return parakit_asr::decode_completed({5}, 5, 8, 1) ? 42 : 0; }\n").unwrap();
     let parakeet_copy = root.join("patched-parakeet.cpp");
     fs::write(&parakeet_copy, "int parakeet_answer() { return 42; }\n").unwrap();
+    let cohere_copy = root.join("patched-cohere.cpp");
+    fs::write(&cohere_copy, "int cohere_answer() { return 42; }\n").unwrap();
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     fs::create_dir_all(root.join("src/core")).unwrap();
     fs::copy(
@@ -429,6 +451,7 @@ fn cmake_hook_compiles_the_copy_and_excludes_the_original() {
                 "-DPARAKIT_PARAKEET_SOURCE={}",
                 parakeet_copy.display()
             ))
+            .arg(format!("-DPARAKIT_COHERE_SOURCE={}", cohere_copy.display()))
             .arg(format!(
                 "-DPARAKIT_NATIVE_CORRECTNESS_INCLUDE={}",
                 manifest.join("build/native").display()

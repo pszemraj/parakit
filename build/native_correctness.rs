@@ -12,12 +12,12 @@ use std::path::{Path, PathBuf};
 ///
 /// # Returns
 ///
-/// Paths of the corrected C API and Parakeet orchestration translation units.
+/// Paths of the corrected C API, Parakeet orchestration, and Cohere translation units.
 ///
 /// # Errors
 ///
 /// Reports unreadable source, unsupported source anchors, or output write errors.
-pub fn prepare(source_dir: &Path, out_dir: &Path) -> Result<(PathBuf, PathBuf), String> {
+pub fn prepare(source_dir: &Path, out_dir: &Path) -> Result<(PathBuf, PathBuf, PathBuf), String> {
     Ok((
         prepare_source(source_dir, out_dir, "crispasr_c_api.cpp", patch_source)?,
         prepare_source(
@@ -26,6 +26,7 @@ pub fn prepare(source_dir: &Path, out_dir: &Path) -> Result<(PathBuf, PathBuf), 
             "parakeet_orchestrate.cpp",
             patch_parakeet_source,
         )?,
+        prepare_source(source_dir, out_dir, "cohere_v2.cpp", patch_cohere_source)?,
     ))
 }
 
@@ -68,6 +69,40 @@ pub fn patch_parakeet_source(source: &str) -> Result<String, String> {
         "        if (!no_prints)\n            fprintf(stderr, \"crispasr[parakeet]: gap-fill recovered %d word(s) the first pass dropped\\n\", recovered);",
         "        (void)no_prints; // Successful recovery does not need an informational stderr notice.",
         "Parakeet recovery notice",
+    )
+}
+
+/// Apply the configured thread count to the primary Cohere backend when it is a CPU.
+///
+/// # Arguments
+///
+/// * `source` - Original pinned Cohere translation unit.
+///
+/// # Returns
+///
+/// A source copy that configures both CPU backends if GPU selection returns a CPU.
+///
+/// # Errors
+///
+/// Reports a missing or duplicate native backend initialization anchor.
+pub fn patch_cohere_source(source: &str) -> Result<String, String> {
+    replace_once(
+        &source.replace("\r\n", "\n"),
+        r#"    c->backend_cpu = core_cpu_backend::init();
+    core_cpu_backend::set_n_threads(c->backend_cpu, params.n_threads > 0 ? params.n_threads : 4);
+    c->backend = params.use_gpu ? crispasr_init_gpu_backend() : nullptr;
+    if (!c->backend)
+        c->backend = c->backend_cpu;"#,
+        r#"    c->backend_cpu = core_cpu_backend::init();
+    c->backend = params.use_gpu ? crispasr_init_gpu_backend() : nullptr;
+    if (!c->backend)
+        c->backend = c->backend_cpu;
+    const int n_threads = params.n_threads > 0 ? params.n_threads : 4;
+    core_cpu_backend::set_n_threads(c->backend_cpu, n_threads);
+    // GPU selection may return a separate CPU backend.
+    if (c->backend != c->backend_cpu && core_cpu_backend::is_cpu(c->backend))
+        core_cpu_backend::set_n_threads(c->backend, n_threads);"#,
+        "Cohere CPU thread count",
     )
 }
 
