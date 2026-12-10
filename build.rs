@@ -179,7 +179,7 @@ fn main() {
     let accelerators = AcceleratorConfig::from_env();
 
     let blas = configure_blas(&mut cfg);
-    native_link::configure_pcm_runtime(&mut cfg, blas.enabled);
+    native_link::configure_pcm_runtime(&mut cfg);
     cfg.define("GGML_CUDA", cmake_bool(accelerators.cuda_enabled));
     if accelerators.cuda_enabled {
         cfg.define("GGML_CUDA_NCCL", "OFF");
@@ -327,6 +327,8 @@ fn configure_windows_msvc_release(cfg: &mut cmake::Config) {
 fn configure_blas(cfg: &mut cmake::Config) -> BlasConfig {
     let blas = BlasConfig::from_env();
     cfg.define("GGML_BLAS", cmake_bool(blas.enabled));
+    cfg.define("CRISPASR_MEL_BLAS", cmake_bool(blas.enabled));
+    cfg.define("CRISPASR_CPU_BLAS", cmake_bool(blas.enabled));
     cfg.define("COHERE_MKL", cmake_bool(blas.cohere_mkl));
     if let Some(vendor) = blas.vendor {
         cfg.define("GGML_BLAS_VENDOR", vendor);
@@ -401,10 +403,21 @@ impl BlasConfig {
             "" | "0" | "false" | "no" | "none" | "off" => Self::off(raw, explicit),
             "auto" => Self::auto(raw, explicit),
             "mkl" | "intel" | "intel-mkl" => Self::mkl(raw, explicit),
-            "openblas" => Self::openblas(raw, explicit, detected_openblas()),
+            "openblas" => {
+                let install = if target_is_windows() {
+                    windows_openblas_from_env(true).map(OpenBlasInstall::Windows)
+                } else if target_is_linux() {
+                    unix_openblas_from_configured_roots(true)
+                        .or_else(unix_openblas_from_conventional_roots)
+                        .map(OpenBlasInstall::Unix)
+                } else {
+                    None
+                };
+                Self::openblas(raw, explicit, install)
+            }
             "accelerate" | "apple" => Self::accelerate(raw, explicit),
             "1" | "true" | "yes" | "on" | "blas" | "generic" | "system" => {
-                Self::generic(raw, explicit)
+                Self::new(raw, "generic", Some("Generic"), false, explicit, None)
             }
             other => panic!(
                 "unsupported PARAKIT_BLAS={other}. Use off, auto, openblas, mkl, accelerate, or generic."
@@ -468,10 +481,6 @@ impl BlasConfig {
 
     fn off(requested: String, explicit: bool) -> Self {
         Self::new(requested, "off", None, false, explicit, None)
-    }
-
-    fn generic(requested: String, explicit: bool) -> Self {
-        Self::new(requested, "generic", Some("Generic"), false, explicit, None)
     }
 
     fn openblas(
@@ -751,25 +760,16 @@ fn locate_source(manifest_dir: &Path) -> PathBuf {
     );
 }
 
-fn detected_openblas() -> Option<OpenBlasInstall> {
-    if target_is_windows() {
-        return windows_openblas_from_env(true).map(OpenBlasInstall::Windows);
-    }
-    if !target_is_linux() {
-        return None;
-    }
-
-    unix_openblas_from_configured_roots(true)
-        .or_else(unix_openblas_from_conventional_roots)
-        .map(OpenBlasInstall::Unix)
-}
-
 fn windows_openblas_from_env(explicit_openblas: bool) -> Option<WindowsOpenBlas> {
     if !target_is_windows() {
         return None;
     }
 
-    let import_kind = windows_openblas_import_kind();
+    let import_kind = if env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default() == "gnu" {
+        WindowsOpenBlasImportKind::Gnu
+    } else {
+        WindowsOpenBlasImportKind::Msvc
+    };
 
     if let Some(root) = env_path("PARAKIT_OPENBLAS_ROOT") {
         if let Some(openblas) = find_windows_openblas(&root, import_kind) {
@@ -836,14 +836,6 @@ fn unix_openblas_from_conventional_roots() -> Option<UnixOpenBlas> {
     conventional_openblas_roots(false)
         .into_iter()
         .find_map(|root| find_unix_openblas(&root, &target_arch))
-}
-
-fn windows_openblas_import_kind() -> WindowsOpenBlasImportKind {
-    if env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default() == "gnu" {
-        WindowsOpenBlasImportKind::Gnu
-    } else {
-        WindowsOpenBlasImportKind::Msvc
-    }
 }
 
 fn manual_blas_path_overrides_are_set() -> bool {
