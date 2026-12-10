@@ -24,18 +24,6 @@ PATTERNS = [
 ]
 
 
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    """Parse the original checkpoint repository and download destination."""
-    parser = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.ArgumentDefaultsHelpFormatter
-    )
-    parser.add_argument("repo", help="original Hugging Face model repository")
-    parser.add_argument("destination", type=Path, help="checkpoint cache directory")
-    parser.add_argument("--revision", required=True, help="original checkpoint commit revision")
-    parser.add_argument("--force", action="store_true", help="download checkpoint files again")
-    return parser.parse_args(argv)
-
-
 def download_checkpoint(repo: str, destination: Path, revision: str, force: bool) -> None:
     """Download only original model weights, configuration and tokenizer files."""
     from huggingface_hub import snapshot_download
@@ -48,9 +36,16 @@ def download_checkpoint(repo: str, destination: Path, revision: str, force: bool
     )
 
 
-def main(argv: list[str] | None = None) -> int:
+def main() -> int:
     """Download a checkpoint or report a readable failure."""
-    args = parse_args(argv)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.ArgumentDefaultsHelpFormatter
+    )
+    parser.add_argument("repo", help="original Hugging Face model repository")
+    parser.add_argument("destination", type=Path, help="checkpoint cache directory")
+    parser.add_argument("--revision", required=True, help="original checkpoint commit revision")
+    parser.add_argument("--force", action="store_true", help="download checkpoint files again")
+    args = parser.parse_args()
     try:
         download_checkpoint(args.repo, args.destination, args.revision, args.force)
     except KeyboardInterrupt:
