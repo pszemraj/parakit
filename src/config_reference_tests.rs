@@ -485,16 +485,24 @@ fn reference_loads_and_every_value_is_the_default() {
         effective_snapshot(&ConfigFile::default()),
         "a value set in docs/config_reference.toml differs from the program default"
     );
+}
+
+#[test]
+fn reference_accepts_each_named_preset() {
+    use parakit::model::{resolve_model_selection, ModelSelection};
+
+    let mut reference: toml::Table = REFERENCE.parse().unwrap();
     for &preset in ModelPreset::value_variants() {
-        let mut loaded =
-            load_from_path(&path).expect("docs/config_reference.toml must load as written");
-        loaded.daemon.model_preset = Some(preset);
-        let mut defaults = ConfigFile::default();
-        defaults.daemon.model_preset = Some(preset);
+        reference["daemon"]
+            .as_table_mut()
+            .unwrap()
+            .insert("model_preset".into(), preset.id().into());
+        let path = write_fixture(preset.id(), &toml::to_string(&reference).unwrap());
+        let daemon = load_from_path(&path).unwrap().daemon;
         assert_eq!(
-            effective_snapshot(&loaded),
-            effective_snapshot(&defaults),
-            "a value set in docs/config_reference.toml overrides a default for {preset:?}"
+            resolve_model_selection(None, None, daemon.model.as_deref(), daemon.model_preset)
+                .unwrap(),
+            ModelSelection::Preset(preset),
         );
     }
 }
