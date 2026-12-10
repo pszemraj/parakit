@@ -2,11 +2,12 @@
 
 use super::{
     acquire_artifact_lock, clean_model_intermediate, convert_f16, ensure_q8, find_quantizers,
-    preset_cache_path, python_with_imports, run_command, tool_path, FetchOptions,
+    preset_cache_path, python_with_imports, remove_if_exists, run_command, tool_path, FetchOptions,
 };
 use crate::model::{BackendFamily, ModelPreset, HF_ENDPOINT_ENV, HF_TOKEN_ENV};
 use anyhow::{bail, Context, Result};
 use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use tempfile::TempDir;
@@ -52,10 +53,13 @@ pub(super) fn run(
     std::fs::create_dir_all(dest_dir).with_context(|| format!("create {}", dest_dir.display()))?;
     let f16 = f16_path(&q8);
     let _lock = acquire_artifact_lock(&q8)?;
-    if preset.backend() == BackendFamily::CohereV2 {
-        clear_interrupted_view(dest_dir, checkpoint_dir)?;
+    let cohere = preset.backend() == BackendFamily::CohereV2;
+    let cached_q8 = !options.force && q8.is_file();
+    let convert = !cached_q8 && (options.force || !f16.is_file());
+    if cohere && !convert {
+        warn_on_staging_cleanup(clear_interrupted_view(dest_dir, checkpoint_dir));
     }
-    if !options.force && q8.is_file() {
+    if cached_q8 {
         options.verbose_status(format_args!(
             "parakit: using cached model: {}",
             q8.display()
@@ -67,7 +71,7 @@ pub(super) fn run(
     }
 
     let quantizers = find_quantizers()?;
-    if options.force || !f16.is_file() {
+    if convert {
         let revision = preset.source_revision().expect("source preset revision");
         let downloaded_dir = models_dir
             .join("checkpoints")
@@ -109,13 +113,18 @@ pub(super) fn run(
             }
             run_command(&mut command, "download original Hugging Face checkpoint")?;
         }
-        let view = if preset.backend() == BackendFamily::CohereV2 {
+        let view = if cohere {
             cohere_checkpoint_view(checkpoint, dest_dir)?
         } else {
             None
         };
-        let checkpoint = view.as_ref().map_or(checkpoint, TempDir::path);
-        convert_f16(input_flag, checkpoint, &f16, &python, &converter, options)?;
+        let staged = view.as_ref().map(|view| view.path().join(VIEW_MARKER));
+        let checkpoint = staged.as_deref().unwrap_or(checkpoint);
+        let result = convert_f16(input_flag, checkpoint, &f16, &python, &converter, options);
+        if let Some(view) = view {
+            warn_on_staging_cleanup(view.close().context("remove staged Cohere checkpoint"));
+        }
+        result?;
     } else {
         options.status(format_args!(
             "parakit: using cached F16 GGUF: {}",
@@ -132,11 +141,16 @@ pub(super) fn run(
 const VIEW_DIR: &str = ".cohere-input";
 const VIEW_MARKER: &str = ".parakit-staging";
 
-// The destination lock serializes source fetches for this artifact. A hard
-// interrupt skips TempDir::drop, so recover its private view on the next fetch.
+// The destination lock serializes source fetches for this artifact. Recover
+// staging left by a process that exited before it could run cleanup.
 fn clear_interrupted_view(dest_dir: &Path, checkpoint: Option<&Path>) -> Result<()> {
     let view = dest_dir.join(VIEW_DIR);
-    if !view.is_dir() {
+    let metadata = match fs::symlink_metadata(&view) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error).with_context(|| format!("inspect {}", view.display())),
+    };
+    if !metadata.file_type().is_dir() {
         return Ok(());
     }
     let resolved = view.canonicalize()?;
@@ -149,14 +163,39 @@ fn clear_interrupted_view(dest_dir: &Path, checkpoint: Option<&Path>) -> Result<
             view.display()
         );
     }
-    if view.join(VIEW_MARKER).is_file() {
-        fs::remove_dir_all(&view)
-            .with_context(|| format!("clear interrupted conversion in {}", view.display()))?;
-    } else if fs::read_dir(&view)?.next().is_none() {
-        // An interruption between directory creation and marking leaves it empty.
-        fs::remove_dir(&view)?;
+    let marker = view.join(VIEW_MARKER);
+    let marker_type = match fs::symlink_metadata(&marker) {
+        Ok(metadata) => Some(metadata.file_type()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error).with_context(|| format!("inspect {}", marker.display())),
+    };
+    if marker_type.is_some_and(|kind| kind.is_dir()) {
+        // The marker contains the staged files and can only disappear after them.
+        fs::remove_dir_all(&marker)
+            .with_context(|| format!("clear staged input in {}", marker.display()))?;
+    } else if marker_type.is_some_and(|kind| kind.is_file()) {
+        // Earlier builds put staged files beside a marker file. Remove it last.
+        for entry in fs::read_dir(&view)? {
+            let entry = entry?;
+            if entry.file_name() != VIEW_MARKER {
+                remove_if_exists(&entry.path())?;
+            }
+        }
+        remove_if_exists(&marker)?;
+    } else if fs::read_dir(&view)?.next().is_some() {
+        return Ok(());
     }
-    Ok(())
+    // An interruption before marking or after removing the marker leaves the view empty.
+    fs::remove_dir(&view).with_context(|| format!("remove {}", view.display()))
+}
+
+fn warn_on_staging_cleanup(result: Result<()>) {
+    if let Err(error) = result {
+        let _ = writeln!(
+            io::stderr(),
+            "parakit: warning: temporary Cohere input cleanup failed: {error:#}"
+        );
+    }
 }
 
 // The published checkpoints name these sizes within the alignment head.
@@ -182,16 +221,19 @@ fn cohere_checkpoint_view(checkpoint: &Path, dest_dir: &Path) -> Result<Option<T
         }
     }
     if !changed {
+        warn_on_staging_cleanup(clear_interrupted_view(dest_dir, Some(checkpoint)));
         return Ok(None);
     }
 
+    clear_interrupted_view(dest_dir, Some(checkpoint))?;
     let view = tempfile::Builder::new()
         .prefix(VIEW_DIR)
         .rand_bytes(0)
         .tempdir_in(dest_dir)
         .with_context(|| format!("stage Cohere checkpoint in {}", dest_dir.display()))?;
-    fs::write(view.path().join(VIEW_MARKER), [])?;
-    let staged_config = view.path().join("config.json");
+    let staged = view.path().join(VIEW_MARKER);
+    fs::create_dir(&staged)?;
+    let staged_config = staged.join("config.json");
     fs::write(&staged_config, serde_json::to_vec(&config)?)
         .with_context(|| format!("write {}", staged_config.display()))?;
     for name in [
@@ -204,11 +246,19 @@ fn cohere_checkpoint_view(checkpoint: &Path, dest_dir: &Path) -> Result<Option<T
         let resolved = source
             .canonicalize()
             .with_context(|| format!("resolve {}", source.display()))?;
-        let dest = view.path().join(name);
+        let dest = staged.join(name);
         // Do not give cleanup a hard link to a Windows read-only source file.
         let read_only = cfg!(windows) && resolved.metadata()?.permissions().readonly();
         if read_only || fs::hard_link(&resolved, &dest).is_err() {
-            fs::copy(&resolved, &dest).with_context(|| format!("stage {}", source.display()))?;
+            // A fresh destination keeps writable permissions even for a read-only source.
+            let copy = || -> io::Result<()> {
+                io::copy(
+                    &mut fs::File::open(&resolved)?,
+                    &mut fs::File::create_new(&dest)?,
+                )?;
+                Ok(())
+            };
+            copy().with_context(|| format!("stage {}", source.display()))?;
         }
     }
     Ok(Some(view))
@@ -285,23 +335,36 @@ mod tests {
         fs::write(&config_path, &original_bytes).unwrap();
 
         let view = cohere_checkpoint_view(&checkpoint, &root).unwrap().unwrap();
+        let staged_dir = view.path().join(VIEW_MARKER);
         let staged: serde_json::Value =
-            serde_json::from_slice(&fs::read(view.path().join("config.json")).unwrap()).unwrap();
+            serde_json::from_slice(&fs::read(staged_dir.join("config.json")).unwrap()).unwrap();
         assert_eq!(staged["vocab_size"], 16384);
         assert_eq!(staged["word_timestamp_vocab_size"], 14965);
         assert_eq!(staged["word_boundary_hidden_size"], 128);
         assert_eq!(staged["word_boundary_kernel_size"], 5);
         assert_eq!(
-            fs::read(view.path().join("model.safetensors")).unwrap(),
+            fs::read(staged_dir.join("model.safetensors")).unwrap(),
             b"model.safetensors"
         );
-        assert!(cohere_checkpoint_view(view.path(), &root)
-            .unwrap()
-            .is_none());
+        let interrupted = view.path().to_owned();
+        drop(view);
+        assert!(!interrupted.exists());
+        assert_eq!(fs::read(&config_path).unwrap(), original_bytes);
+        assert_eq!(
+            fs::read(checkpoint.join("model.safetensors")).unwrap(),
+            b"model.safetensors"
+        );
 
-        let interrupted = view.keep();
+        fs::create_dir(&interrupted).unwrap();
+        let marker = interrupted.join(VIEW_MARKER);
+        let blocked = interrupted.join("model.safetensors");
+        fs::write(&marker, []).unwrap();
+        fs::create_dir(&blocked).unwrap();
         assert!(clear_interrupted_view(&root, Some(&interrupted)).is_err());
         assert!(interrupted.is_dir());
+        assert!(clear_interrupted_view(&root, Some(&checkpoint)).is_err());
+        assert!(marker.is_file());
+        fs::remove_dir(&blocked).unwrap();
         clear_interrupted_view(&root, Some(&checkpoint)).unwrap();
         assert!(!interrupted.exists());
         assert_eq!(fs::read(config_path).unwrap(), original_bytes);
@@ -310,6 +373,16 @@ mod tests {
         fs::write(interrupted.join("user-file"), b"keep").unwrap();
         clear_interrupted_view(&root, Some(&checkpoint)).unwrap();
         assert_eq!(fs::read(interrupted.join("user-file")).unwrap(), b"keep");
+
+        #[cfg(unix)]
+        {
+            let moved = root.join("moved");
+            fs::rename(&interrupted, &moved).unwrap();
+            fs::write(moved.join(VIEW_MARKER), []).unwrap();
+            std::os::unix::fs::symlink(moved.canonicalize().unwrap(), &interrupted).unwrap();
+            clear_interrupted_view(&root, Some(&checkpoint)).unwrap();
+            assert_eq!(fs::read(moved.join("user-file")).unwrap(), b"keep");
+        }
     }
 
     #[test]
@@ -383,6 +456,15 @@ mod tests {
             std::fs::write(&q8, b"existing Q8").unwrap();
             let f16 = f16_path(&q8);
             std::fs::write(&f16, b"existing F16").unwrap();
+            let checkpoint = if preset.backend() == BackendFamily::CohereV2 {
+                let view = q8.parent().unwrap().join(VIEW_DIR);
+                fs::create_dir(&view).unwrap();
+                fs::write(view.join(VIEW_MARKER), []).unwrap();
+                fs::write(view.join("config.json"), b"checkpoint input").unwrap();
+                view
+            } else {
+                root.join("missing-checkpoint")
+            };
             for keep_f16 in [true, false] {
                 assert_eq!(
                     run(
@@ -390,7 +472,7 @@ mod tests {
                         "https://example.invalid",
                         None,
                         preset,
-                        Some(Path::new("missing-checkpoint")),
+                        Some(&checkpoint),
                         keep_f16,
                         &root
                     )
@@ -398,6 +480,12 @@ mod tests {
                     q8
                 );
                 assert_eq!(f16.exists(), keep_f16);
+            }
+            if preset.backend() == BackendFamily::CohereV2 {
+                assert_eq!(
+                    fs::read(checkpoint.join("config.json")).unwrap(),
+                    b"checkpoint input"
+                );
             }
             assert_eq!(std::fs::read(&q8).unwrap(), b"existing Q8");
         }
