@@ -641,7 +641,6 @@ pub(crate) struct FetchCli {
 fn parse_qwen_language(value: &str) -> Result<String, String> {
     parakit::qwen::normalize_qwen_language(value)
         .map(|language| language.unwrap_or_else(|| "auto".to_owned()))
-        .map_err(|error| error.to_string())
 }
 
 /// Normalize a Cohere CLI language to an ISO code or `auto`.
