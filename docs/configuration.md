@@ -52,7 +52,7 @@ Cohere defaults to native `clean` mode. Set `verbatim` to ask the model to retai
 transcript_mode = "verbatim"
 ```
 
-Cohere uses the audio and language hint without prior dictations. Parakit disables native word timestamps for dictation. Parakit applies text rules after either mode. To insert the model's verbatim output unchanged, [disable cleaning](cleaning-rules.md#language).
+Cohere uses the audio and language hint without prior dictations. Parakit disables native word timestamps for dictation. Parakit applies text rules after either mode. [Disable cleaning](cleaning-rules.md#language) to prevent those rules from changing verbatim output. The selected [paste mode](running.md#insertion) controls insertion and newline handling.
 
 ## Preserving Repeated Words
 

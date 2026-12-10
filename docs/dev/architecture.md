@@ -100,7 +100,7 @@ The fetch dispatcher selects hosted download, local quantization, or checkpoint 
 | `src/daemon/audio/{alsa.rs,alsa_silence.c}`, `src/daemon/desktop/{x11,inject_smoke}.rs`, `src/daemon/macos/` | ALSA diagnostics, X11 helpers, and macOS permission, focus, input, and deep diagnostics. |
 | `src/daemon/{logging,notifications,sounds}.rs` | Runtime logging, desktop notifications, and generated audio cues. |
 | `src/daemon/{stderr,subprocess}.rs` | Native stderr suppression and the reload loader-line filter, and bounded waits for desktop helper commands. |
-| `src/fetch/` | Preset Q8_0 downloads, cached Q6_K generation, Hugging Face repo and direct-URL sources, source rebuilds, and explicit `--sha256` checks. |
+| `src/fetch/` | Preset Q8_0 downloads, hosted and locally prepared Q6_K, Hugging Face repo and direct-URL sources, source rebuilds, and explicit `--sha256` checks. |
 | `src/model.rs` | Presets, provider revisions, model selection, quantization choices, and cache paths. |
 | `src/qwen.rs`, `src/cohere.rs` | Model-specific options, language normalization, and validation. |
 | `src/gguf.rs` | Minimal GGUF dtype reader for startup reporting. |

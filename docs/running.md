@@ -169,6 +169,8 @@ For offline use, fetch the preset on a connected machine and copy the directory 
 
 Start with `parakit start --model-preset NAME` or set `daemon.model_preset`. To prepare a preset for later, run `parakit fetch --model-preset NAME`. `fetch` uses the arguments passed to it and ignores the daemon's model settings. It accepts `--force` for presets. Use `--file` and `--sha256` with [custom sources](#other-gguf-builds).
 
+[Qwen3-ASR](models/qwen3-asr.md) is experimental and supports language hints and prior-dictation context. Cohere accepts language hints and offers [clean or verbatim transcripts](configuration.md#cohere-transcription) in 450M Nano and 2B sizes.
+
 | Preset | Hosted repository | Exact Q8_0 artifact |
 | --- | --- | --- |
 | `parakeet-v2` (English-only) | [cstr/parakeet-tdt-0.6b-v2-GGUF](https://huggingface.co/cstr/parakeet-tdt-0.6b-v2-GGUF) | `parakeet-tdt-0.6b-v2-q8_0.gguf` |
@@ -181,9 +183,9 @@ Start with `parakit start --model-preset NAME` or set `daemon.model_preset`. To 
 | `cohere-transcribe-2` (2B) | [cstr/cohere-transcribe-2.0-GGUF](https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF) | `cohere-transcribe-2-q8_0.gguf` |
 
 
-See [Qwen3-ASR](models/qwen3-asr.md) for language and context behavior. Redux is for checkpoint comparison. Its reconstructed weights use the ordinary Parakeet backend without packed ternary acceleration or Moondream's VAD head. Photon's 178 MB footprint, CPU performance, and pause-based segmentation apply to its original implementation. See [CPU comparisons](dev/quality.md#parakeet-cpu-comparison).
+Redux is for checkpoint comparison. Its reconstructed weights use the ordinary Parakeet backend without packed ternary acceleration or Moondream's VAD head. Photon's 178 MB footprint, CPU performance, and pause-based segmentation apply to its original implementation. See [CPU comparisons](dev/quality.md#parakeet-cpu-comparison).
 
-To dictate in Japanese with Cohere Nano, select verbatim mode and turn off cleaning.
+For example, to retain fillers while dictating in Japanese with Cohere Nano, select verbatim mode and turn off cleaning.
 
 ```bash
 parakit start --model-preset cohere-transcribe-2-nano --cohere-language ja \
