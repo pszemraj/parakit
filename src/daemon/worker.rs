@@ -190,6 +190,16 @@ impl WorkerEngine for Engine {
                     .unwrap_or_else(|| "auto".to_owned())
             }),
             qwen_max_new_tokens: self.qwen_options().map(|options| options.max_new_tokens),
+            cohere_language: self.cohere_options().map(|options| {
+                options
+                    .normalized_language()
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| "auto".to_owned())
+            }),
+            cohere_transcript_mode: self
+                .cohere_options()
+                .map(|options| options.transcript_mode.as_str()),
             context_mode: None,
             context_chars: None,
             context_retried: None,

@@ -654,6 +654,8 @@ fn inference_metadata_preserves_requested_policy_across_cpu_reload() {
                         .then(|| "cpu".into()),
                     qwen_language: Some("Cantonese".into()),
                     qwen_max_new_tokens: Some(4096),
+                    cohere_language: None,
+                    cohere_transcript_mode: None,
                     context_mode: None,
                     context_chars: None,
                     context_retried: None,
@@ -675,5 +677,60 @@ fn inference_metadata_preserves_requested_policy_across_cpu_reload() {
     assert_eq!(rows[1]["inference"]["confirmed_device"], "cpu");
     assert_eq!(rows[1]["inference"]["qwen_language"], "Cantonese");
     assert_eq!(rows[1]["inference"]["qwen_max_new_tokens"], 4096);
+    for row in &rows {
+        assert!(row["inference"].get("cohere_language").is_none());
+        assert!(row["inference"].get("cohere_transcript_mode").is_none());
+    }
     assert_eq!(rows[0]["raw"], "raw");
+}
+
+#[test]
+fn cohere_inference_fields_are_logged_only_for_cohere() {
+    let dir = crate::test_support::fixture_root("parakit-log-test", "cohere-metadata");
+    let logger = DataLogger::new(dir.clone());
+    for mode in [
+        crate::cohere::TranscriptMode::Clean,
+        crate::cohere::TranscriptMode::Verbatim,
+    ] {
+        logger
+            .log(
+                1.0,
+                Duration::from_millis(10),
+                "raw",
+                "cleaned",
+                sample_cleaning_fields(),
+                Some(InferenceLogFields {
+                    model: "cohere.gguf".into(),
+                    model_preset: None,
+                    backend: "cohere_v2".into(),
+                    quantization: "Q8_0".into(),
+                    requested_device: crate::inference::DeviceMode::Auto,
+                    session_device: crate::inference::DeviceMode::Auto,
+                    confirmed_device: None,
+                    qwen_language: None,
+                    qwen_max_new_tokens: None,
+                    cohere_language: Some("fr".into()),
+                    cohere_transcript_mode: Some(mode.as_str()),
+                    context_mode: None,
+                    context_chars: None,
+                    context_retried: None,
+                    native_api_version: None,
+                }),
+            )
+            .unwrap();
+    }
+    let rows: Vec<serde_json::Value> =
+        std::fs::read_to_string(dir.join(file_name(Local::now().date_naive())))
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+    assert_eq!(rows[0]["inference"]["cohere_language"], "fr");
+    assert_eq!(rows[0]["inference"]["cohere_transcript_mode"], "clean");
+    assert_eq!(rows[1]["inference"]["cohere_language"], "fr");
+    assert_eq!(rows[1]["inference"]["cohere_transcript_mode"], "verbatim");
+    for row in &rows {
+        assert!(row["inference"].get("qwen_language").is_none());
+        assert!(row["inference"].get("qwen_max_new_tokens").is_none());
+    }
 }

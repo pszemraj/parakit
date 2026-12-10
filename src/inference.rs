@@ -123,6 +123,7 @@ pub struct Engine {
     threads: usize,
     device_mode: DeviceMode,
     qwen: Option<QwenOptions>,
+    cohere: Option<CohereOptions>,
 }
 
 /// Context actually supplied to inference for one completed capture.
@@ -220,6 +221,8 @@ impl Engine {
         let backend = session.backend();
         let backend_family = BackendFamily::from_crispasr_str(&backend);
         let qwen = (backend_family == Some(BackendFamily::Qwen3)).then(|| options.qwen.clone());
+        let cohere =
+            (backend_family == Some(BackendFamily::CohereV2)).then(|| options.cohere.clone());
         Ok(Self {
             session,
             backend,
@@ -227,6 +230,7 @@ impl Engine {
             threads,
             device_mode,
             qwen,
+            cohere,
         })
     }
 
@@ -272,6 +276,14 @@ impl Engine {
     /// The user options restored after every readiness probe.
     pub fn qwen_options(&self) -> Option<&QwenOptions> {
         self.qwen.as_ref()
+    }
+
+    /// Return the resolved Cohere controls, absent for other backends.
+    ///
+    /// # Returns
+    /// The language hint and transcript mode sent to the native session.
+    pub fn cohere_options(&self) -> Option<&CohereOptions> {
+        self.cohere.as_ref()
     }
 
     /// Read the version reported by the linked native C API.

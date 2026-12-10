@@ -56,8 +56,10 @@ The daemon records the following fields in `inference`.
 | `requested_device` | Original `auto`, `cpu` or `gpu` policy. |
 | `session_device` | Policy used to open the current session, including CPU fallback after reload. |
 | `confirmed_device` | `cpu` for explicitly opened CPU sessions; otherwise omitted when execution is unconfirmed. |
-| `qwen_language` | Effective Qwen language hint or `auto`. Cohere language and transcript mode are absent from the record. |
+| `qwen_language` | Effective Qwen language hint or `auto`; Qwen only. |
 | `qwen_max_new_tokens` | Effective per-chunk generation budget; Qwen only. |
+| `cohere_language` | Effective Cohere language code sent to the native session, or `auto`; Cohere only. |
+| `cohere_transcript_mode` | Effective Cohere transcript style, `clean` or `verbatim`; Cohere only. `clean` drops fillers inside the model before parakit's cleaning rules see the text, so do not mix modes when replaying a log to evaluate rules. |
 | `context_mode` | Shortcut intent latched on press: `plain` for the original shortcut or `with_context` for the context shortcut. The default-hotkey setting can enable context for `plain`. Qwen only. |
 | `context_chars` | Unicode characters supplied as prior context, including separators. Zero when history is unavailable or discarded. After a retry, counts the initial context. The context text itself is omitted. Qwen only. |
 | `context_retried` | Whether [Qwen retried without context](models/qwen3-asr.md#prior-dictation-context). `infer_ms` includes both attempts. |

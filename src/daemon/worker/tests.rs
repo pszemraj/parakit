@@ -344,6 +344,8 @@ fn logging_metadata_stays_with_the_resident_session_until_reload() {
                 confirmed_device: Some("cpu".to_owned()),
                 qwen_language: None,
                 qwen_max_new_tokens: None,
+                cohere_language: None,
+                cohere_transcript_mode: None,
                 context_mode: None,
                 context_chars: None,
                 context_retried: None,
