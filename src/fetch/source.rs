@@ -2,7 +2,7 @@
 
 use super::{
     acquire_artifact_lock, clean_model_intermediate, convert_f16, ensure_q8, find_quantizers,
-    preset_cache_path, python_with_imports, remove_if_exists, run_command, tool_path, FetchOptions,
+    preset_cache_path, python_with_imports, run_command, tool_path, FetchOptions,
 };
 use crate::model::{BackendFamily, ModelPreset, HF_ENDPOINT_ENV, HF_TOKEN_ENV};
 use anyhow::{bail, Context, Result};
@@ -138,6 +138,12 @@ pub(super) fn run(
     Ok(q8)
 }
 
+// Staging exists because the published Cohere checkpoints give the alignment
+// head sizes under short keys (`alignment_head_config.vocab_size`, `hidden_size`,
+// `kernel_size`) while the pinned converter reads only the prefixed names. The
+// view carries a config with those aliases added. Delete it, and pass the
+// checkpoint straight to the converter, once the pinned converter accepts the
+// short `alignment_head_config` keys.
 const VIEW_DIR: &str = ".cohere-input";
 const VIEW_MARKER: &str = ".parakit-staging";
 
@@ -164,24 +170,15 @@ fn clear_interrupted_view(dest_dir: &Path, checkpoint: Option<&Path>) -> Result<
         );
     }
     let marker = view.join(VIEW_MARKER);
-    let marker_type = match fs::symlink_metadata(&marker) {
-        Ok(metadata) => Some(metadata.file_type()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+    let marked = match fs::symlink_metadata(&marker) {
+        Ok(metadata) => metadata.file_type().is_dir(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
         Err(error) => return Err(error).with_context(|| format!("inspect {}", marker.display())),
     };
-    if marker_type.is_some_and(|kind| kind.is_dir()) {
+    if marked {
         // The marker contains the staged files and can only disappear after them.
         fs::remove_dir_all(&marker)
             .with_context(|| format!("clear staged input in {}", marker.display()))?;
-    } else if marker_type.is_some_and(|kind| kind.is_file()) {
-        // Earlier builds put staged files beside a marker file. Remove it last.
-        for entry in fs::read_dir(&view)? {
-            let entry = entry?;
-            if entry.file_name() != VIEW_MARKER {
-                remove_if_exists(&entry.path())?;
-            }
-        }
-        remove_if_exists(&marker)?;
     } else if fs::read_dir(&view)?.next().is_some() {
         return Ok(());
     }
@@ -357,31 +354,35 @@ mod tests {
 
         fs::create_dir(&interrupted).unwrap();
         let marker = interrupted.join(VIEW_MARKER);
-        let blocked = interrupted.join("model.safetensors");
-        fs::write(&marker, []).unwrap();
-        fs::create_dir(&blocked).unwrap();
+        fs::create_dir(&marker).unwrap();
+        fs::write(marker.join("model.safetensors"), b"staged").unwrap();
         assert!(clear_interrupted_view(&root, Some(&interrupted)).is_err());
-        assert!(interrupted.is_dir());
-        assert!(clear_interrupted_view(&root, Some(&checkpoint)).is_err());
-        assert!(marker.is_file());
-        fs::remove_dir(&blocked).unwrap();
+        assert!(marker.join("model.safetensors").is_file());
         clear_interrupted_view(&root, Some(&checkpoint)).unwrap();
         assert!(!interrupted.exists());
         assert_eq!(fs::read(config_path).unwrap(), original_bytes);
 
         fs::create_dir(&interrupted).unwrap();
+        clear_interrupted_view(&root, Some(&checkpoint)).unwrap();
+        assert!(!interrupted.exists());
+
+        fs::create_dir(&interrupted).unwrap();
         fs::write(interrupted.join("user-file"), b"keep").unwrap();
+        fs::write(&marker, b"stray").unwrap();
         clear_interrupted_view(&root, Some(&checkpoint)).unwrap();
         assert_eq!(fs::read(interrupted.join("user-file")).unwrap(), b"keep");
+        assert_eq!(fs::read(&marker).unwrap(), b"stray");
 
         #[cfg(unix)]
         {
             let moved = root.join("moved");
             fs::rename(&interrupted, &moved).unwrap();
-            fs::write(moved.join(VIEW_MARKER), []).unwrap();
+            fs::remove_file(moved.join(VIEW_MARKER)).unwrap();
+            fs::create_dir(moved.join(VIEW_MARKER)).unwrap();
             std::os::unix::fs::symlink(moved.canonicalize().unwrap(), &interrupted).unwrap();
             clear_interrupted_view(&root, Some(&checkpoint)).unwrap();
             assert_eq!(fs::read(moved.join("user-file")).unwrap(), b"keep");
+            assert!(moved.join(VIEW_MARKER).is_dir());
         }
     }
 
