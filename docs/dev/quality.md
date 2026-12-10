@@ -20,7 +20,7 @@ The all-features check can request accelerator toolchains that the current host 
 
 For changes to the quantizer, run `cargo test --all-targets --features quantizer` with the daemon's bundled inference library enabled. This covers explicit selection of the quantizer binary in the test harness. On Linux it also tests that an output write failure returns an error, using a GGUF with a long tensor name.
 
-Run `cargo test --lib preset_artifacts_and_source_revisions_exist_on_hub -- --ignored` when changing preset metadata. This opt-in network test checks every hosted Q8_0 filename and original checkpoint revision against the public Hugging Face Hub without downloading model weights.
+Run `cargo test --lib preset_artifacts_and_source_revisions_exist_on_hub -- --ignored` when changing preset metadata. This opt-in network test checks every hosted Q8_0 and Q6_K filename and original checkpoint revision against the public Hugging Face Hub without downloading model weights.
 
 `tests/native_correctness_build.rs` verifies bundled source-patch application, the CMake hook that compiles the generated copies, and model-free native decoder fault and correctness checks. Readiness option restoration on success and failure is covered by the Rust inference tests. The opt-in loaded-Qwen test checks that readiness restores a one-token budget, incomplete decodes return errors, and the same session recovers with a sufficient budget and repeats its complete transcript. Point `PARAKIT_LIVE_MODEL` at a Qwen GGUF inside the checkout and run:
 

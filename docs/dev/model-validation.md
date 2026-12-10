@@ -167,7 +167,7 @@ Keep the isolated `CARGO_HOME` short too: Cargo nests Git checkouts and submodul
 
 Use the language, token, and chunking controls described in the [Qwen3-ASR guide](../models/qwen3-asr.md). Keep Qwen attention overrides unset for acceptance; the default and diagnostic alternatives are described in the [Qwen comparison procedure](quality.md#qwen-and-moondream-comparisons).
 
-The short/270-second/short sequence uses forced English and a 4096-token budget. The reload command in each platform matrix is a separate check of the default options and replay. Run reload separately with the same forced language and budget to verify that the reopened engine reapplies those options. The long fixture repeats public JFK speech for memory and chunk-boundary stress. Compare its clipped ending with the waveform and reference. Check short-input parity separately.
+The short/270-second/short sequence and reload commands use forced English and a 4096-token budget. Verify that the reopened engine reapplies those options, then repeat reload without the Qwen flags to check the default automatic language and 512-token budget. The long fixture repeats public JFK speech for memory and chunk-boundary stress. Compare its clipped ending with the waveform and reference. Check short-input parity separately.
 
 Also record default auto/512, forced German on `fleurs-de_de-0.wav`, and forced English on `fleurs-en_us-422.wav` (containing the spoken word "language"). Use a budget of 1 for a separate failure-path check: readiness should complete, while actual transcription fails without a successful JSONL row or history entry.
 
