@@ -49,21 +49,9 @@ impl BackendFamily {
     }
 
     /// # Returns
-    /// Whether the backend exposes clean and verbatim transcription modes.
-    pub const fn supports_transcript_mode(self) -> bool {
-        matches!(self, Self::CohereV2)
-    }
-
-    /// # Returns
     /// Whether warmup must decode a speech sample to verify readiness.
     pub const fn needs_readiness_probe(self) -> bool {
         matches!(self, Self::Qwen3)
-    }
-
-    /// # Returns
-    /// Whether the backend accepts a source language hint.
-    pub const fn supports_language_hint(self) -> bool {
-        matches!(self, Self::Qwen3 | Self::CohereV2)
     }
 
     /// Estimate the memory needed to reload a model on the selected GPU.
@@ -616,31 +604,15 @@ mod preset_tests {
 
     #[test]
     fn backend_names_and_capabilities_follow_family() {
-        for (family, name, context, mode, readiness, language) in [
-            (
-                BackendFamily::Parakeet,
-                "parakeet",
-                false,
-                false,
-                false,
-                false,
-            ),
-            (BackendFamily::Qwen3, "qwen3", true, false, true, true),
-            (
-                BackendFamily::CohereV2,
-                "cohere_v2",
-                false,
-                true,
-                false,
-                true,
-            ),
+        for (family, name, context, readiness) in [
+            (BackendFamily::Parakeet, "parakeet", false, false),
+            (BackendFamily::Qwen3, "qwen3", true, true),
+            (BackendFamily::CohereV2, "cohere_v2", false, false),
         ] {
             assert_eq!(family.as_crispasr_str(), name);
             assert_eq!(BackendFamily::from_crispasr_str(name), Some(family));
             assert_eq!(family.supports_prior_context(), context, "{family}");
-            assert_eq!(family.supports_transcript_mode(), mode, "{family}");
             assert_eq!(family.needs_readiness_probe(), readiness, "{family}");
-            assert_eq!(family.supports_language_hint(), language, "{family}");
         }
         assert_eq!(BackendFamily::from_crispasr_str("whisper"), None);
     }
