@@ -595,7 +595,7 @@ pub(crate) fn config_path() -> Result<PathBuf> {
 /// Keeping the environment read at the public boundary lets tests exercise
 /// override precedence without mutating process-global environment state.
 fn config_path_with_override(override_path: Option<std::ffi::OsString>) -> Result<PathBuf> {
-    if let Some(path) = parakit::model::non_empty_env_path(CONFIG_PATH_ENV, override_path)? {
+    if let Some(path) = parakit::paths::non_empty_env_path(CONFIG_PATH_ENV, override_path)? {
         return Ok(path);
     }
 
@@ -608,7 +608,7 @@ fn config_path_with_override(override_path: Option<std::ffi::OsString>) -> Resul
 
     #[cfg(not(target_os = "windows"))]
     {
-        Ok(parakit::model::xdg_base("XDG_CONFIG_HOME", ".config")?
+        Ok(parakit::paths::xdg_base("XDG_CONFIG_HOME", ".config")?
             .join("parakit")
             .join("config.toml"))
     }

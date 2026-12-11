@@ -27,6 +27,8 @@ pub mod inference;
 pub mod model;
 /// Command output and temporary activity indicators.
 pub mod output;
+/// Environment-driven path helpers (XDG bases and explicit overrides).
+pub mod paths;
 /// Qwen3-ASR language hints and generation controls.
 pub mod qwen;
 /// Regex-based transcript cleanup rules.

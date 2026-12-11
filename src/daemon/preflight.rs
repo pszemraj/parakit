@@ -397,7 +397,7 @@ pub(crate) fn daemon_runtime_dir() -> Result<PathBuf> {
 
     #[cfg(not(target_os = "windows"))]
     {
-        Ok(parakit::model::xdg_cache_base()?
+        Ok(parakit::paths::xdg_cache_base()?
             .join("parakit")
             .join("run"))
     }
