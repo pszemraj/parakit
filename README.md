@@ -22,20 +22,43 @@ You need Rust 1.87+, CMake 3.19+, and a C/C++ toolchain. Linux also needs audio,
 
 [^2]: These are mostly for audio streaming, hotkey monitoring, and text insertion.
 
-On Linux and Apple Silicon macOS, the recommended installation is directly from Git:
+On Linux and Apple Silicon macOS, the recommended installation is directly from Git. Select your compute backend:
+
+<details open>
+<summary><b>CPU (default)</b> — Linux / Apple Silicon macOS</summary>
 
 ```bash
-# Direct Git install (CPU):
 cargo install --locked --git https://github.com/pszemraj/parakit.git parakit
-# Linux CUDA:
-# cargo install --locked --git https://github.com/pszemraj/parakit.git --features cuda parakit
-# Linux Vulkan:
-# cargo install --locked --git https://github.com/pszemraj/parakit.git --features vulkan parakit
-# Apple Silicon Metal:
-# cargo install --locked --git https://github.com/pszemraj/parakit.git --features metal parakit
 ```
 
-The default build is CPU-only. Append `--features cuda` or `--features vulkan` on Linux, or `--features metal` on Apple Silicon macOS.
+</details>
+
+<details>
+<summary><b>CUDA</b> — Linux / NVIDIA GPUs</summary>
+
+```bash
+cargo install --locked --git https://github.com/pszemraj/parakit.git --features cuda parakit
+```
+
+</details>
+
+<details>
+<summary><b>Vulkan</b> — Linux / Vulkan-compatible GPUs</summary>
+
+```bash
+cargo install --locked --git https://github.com/pszemraj/parakit.git --features vulkan parakit
+```
+
+</details>
+
+<details>
+<summary><b>Metal</b> — Apple Silicon macOS</summary>
+
+```bash
+cargo install --locked --git https://github.com/pszemraj/parakit.git --features metal parakit
+```
+
+</details>
 
 To install from a local checkout instead:
 
