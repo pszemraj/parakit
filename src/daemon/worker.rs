@@ -215,10 +215,9 @@ fn worker_loop(ctx: WorkerCtx) {
     let reload_state = Arc::clone(&ctx.state);
     let reload_notifier = ctx.notifier.clone();
     let load = move || {
-        let (engine, device) = recipe.reload(&reload_log)?;
-        // Reload changes the device only when `auto` lacks GPU room; its
-        // stderr warning is invisible to a daemon started in the background.
-        if engine.device_mode() != recipe.device_mode {
+        let (engine, device, cpu_fallback) = recipe.reload(&reload_log)?;
+        // The stderr warning is invisible to a daemon started in the background.
+        if cpu_fallback.is_some() {
             reload_notifier.model_reloaded_on_cpu();
         }
         reload_state.update_engine_info(engine.backend(), device);

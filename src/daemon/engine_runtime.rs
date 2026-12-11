@@ -27,6 +27,24 @@ pub(crate) struct EngineRecipe {
     pub(crate) verbose: bool,
 }
 
+/// Free and needed GPU memory when a reload fell back to CPU for lack of room.
+///
+/// Builds without the bundled ggml probe never construct it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(
+    not(feature = "bundled"),
+    allow(
+        dead_code,
+        reason = "only the bundled build probes GPU memory and builds a shortfall"
+    )
+)]
+pub(crate) struct GpuShortfall {
+    /// Free memory on the preferred GPU, in MiB.
+    free_mib: u64,
+    /// Weights plus reload workspace, in MiB.
+    needed_mib: u64,
+}
+
 impl EngineRecipe {
     /// Open and warm the model for initial startup readiness.
     ///
@@ -38,29 +56,35 @@ impl EngineRecipe {
     ///
     /// Reports missing devices, model errors, and failed readiness inference.
     pub(crate) fn open(&self, log: &Logger) -> Result<(Engine, String)> {
-        self.open_with_policy(log, LoadPolicy::Startup)
+        let (engine, device, _) = self.open_with_policy(log, LoadPolicy::Startup)?;
+        Ok((engine, device))
     }
 
     /// Reopen the resolved model and verify readiness with a short inference.
     ///
     /// # Returns
     ///
-    /// The ready session and its device summary.
+    /// The ready session, its device summary, and the memory shortfall when `auto` reloaded on CPU because the GPU lacked room.
     ///
     /// # Errors
     ///
     /// Reports missing devices, model errors, and failed readiness inference.
-    pub(crate) fn reload(&self, log: &Logger) -> Result<(Engine, String)> {
+    pub(crate) fn reload(&self, log: &Logger) -> Result<(Engine, String, Option<GpuShortfall>)> {
         self.open_with_policy(log, LoadPolicy::Reload)
     }
 
-    fn open_with_policy(&self, log: &Logger, policy: LoadPolicy) -> Result<(Engine, String)> {
+    fn open_with_policy(
+        &self,
+        log: &Logger,
+        policy: LoadPolicy,
+    ) -> Result<(Engine, String, Option<GpuShortfall>)> {
         // Startup is preflighted before a missing default model can trigger a
         // download. Reload has no resolver boundary, so it validates here.
         let mut device_mode = self.device_mode;
+        let mut shortfall = None;
         if policy.requires_device_preflight() {
             validate_device_request(self.device_mode, log)?;
-            device_mode = self.reload_device_mode(log)?;
+            (device_mode, shortfall) = self.reload_device_mode(log)?;
         }
         let _progress = log.progress(format!(
             "parakit: {} model...",
@@ -99,7 +123,7 @@ impl EngineRecipe {
             policy.warmup_seconds(engine.device_mode(), has_gpu),
             log,
         )?;
-        Ok((engine, device_summary))
+        Ok((engine, device_summary, shortfall))
     }
 
     /// Choose the reload device from the GPU memory free right now.
@@ -111,16 +135,16 @@ impl EngineRecipe {
     ///
     /// # Returns
     ///
-    /// The device mode to open this session with.
+    /// The device mode to open this session with, and the shortfall when that mode is CPU only because the GPU lacked room.
     ///
     /// # Errors
     ///
     /// Reports an error when the device policy is `gpu` and the GPU lacks that room.
-    fn reload_device_mode(&self, log: &Logger) -> Result<DeviceMode> {
+    fn reload_device_mode(&self, log: &Logger) -> Result<(DeviceMode, Option<GpuShortfall>)> {
         #[cfg(feature = "bundled")]
         {
             if self.device_mode == DeviceMode::Cpu {
-                return Ok(DeviceMode::Cpu);
+                return Ok((DeviceMode::Cpu, None));
             }
             let devices = parakit::inference::gpu::devices();
             let gpu = parakit::inference::gpu::preferred_gpu_device_in(&devices);
@@ -134,24 +158,30 @@ impl EngineRecipe {
                 model_bytes,
                 gpu.map(|device| device.name.as_str()),
             );
-            let free_mib = free_bytes.unwrap_or_default() / 1_048_576;
-            let needed_mib = needed_bytes / 1_048_576;
+            let shortfall = GpuShortfall {
+                free_mib: free_bytes.unwrap_or_default() / 1_048_576,
+                needed_mib: needed_bytes / 1_048_576,
+            };
             match reload_device_for_free_memory(self.device_mode, free_bytes, needed_bytes) {
                 Some(mode) if mode != self.device_mode => {
                     log.warn(format!(
-                        "only {free_mib} MiB GPU memory free (about {needed_mib} MiB needed); reloading the model on CPU until the next offload"
+                        "only {} MiB GPU memory free (about {} MiB needed); reloading the model on CPU until the next offload",
+                        shortfall.free_mib, shortfall.needed_mib
                     ));
-                    Ok(mode)
+                    Ok((mode, Some(shortfall)))
                 }
-                Some(mode) => Ok(mode),
-                None => anyhow::bail!(gpu_reload_lacks_memory_message(free_mib, needed_mib)),
+                Some(mode) => Ok((mode, None)),
+                None => anyhow::bail!(gpu_reload_lacks_memory_message(
+                    shortfall.free_mib,
+                    shortfall.needed_mib
+                )),
             }
         }
 
         #[cfg(not(feature = "bundled"))]
         {
             let _ = (log, self.backend);
-            Ok(self.device_mode)
+            Ok((self.device_mode, None))
         }
     }
 }
