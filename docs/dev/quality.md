@@ -28,7 +28,7 @@ Run `cargo test --lib preset_artifacts_and_source_revisions_exist_on_hub -- --ig
 cargo test --lib inference::tests::loaded_qwen_restores_budget_and_recovers_after_incomplete_decode -- --ignored --exact --test-threads=1
 ```
 
-The opt-in loaded-Cohere test checks the per-chunk end-of-sequence requirement. It transcribes one short and one two-chunk clip, then repeats both with a temporary model copy whose decoder length leaves six tokens after the prompt. Both capped transcriptions must fail instead of returning truncated text. Point `PARAKIT_LIVE_COHERE_MODEL` at a Cohere Transcribe 2 GGUF inside the checkout and run:
+The opt-in loaded-Cohere test transcribes a short clip and a two-chunk clip. It repeats both with a temporary model copy limited to six tokens after the prompt, then to zero. It checks the native diagnostics to distinguish reaching the generation limit without an end-of-sequence token from having no room to decode. Point `PARAKIT_LIVE_COHERE_MODEL` at a Cohere Transcribe 2 GGUF inside the checkout and run:
 
 ```sh
 cargo test --lib inference::tests::loaded_cohere_discards_chunks_that_end_without_eos -- --ignored --exact --nocapture

@@ -498,6 +498,23 @@ fn loaded_qwen_restores_budget_and_recovers_after_incomplete_decode() {
 #[ignore = "copies the repo-local Cohere model named by PARAKIT_LIVE_COHERE_MODEL and runs CPU inference"]
 fn loaded_cohere_discards_chunks_that_end_without_eos() {
     use std::io::{Read, Seek, Write};
+    // The Rust error is identical for exhausted generation and a full prompt.
+    // Capture native stderr to distinguish the prefill guard from a later failure.
+    const CHILD: &str = "PARAKIT_TEST_COHERE_CAPS";
+    if std::env::var_os(CHILD).is_none() {
+        let output = crate::test_support::exact_test_command(
+            "inference::tests::loaded_cohere_discards_chunks_that_end_without_eos",
+        )
+        .arg("--ignored")
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        assert!(stderr.contains("chunk ended without EOS"), "{stderr}");
+        assert!(stderr.contains("no room after the prompt"), "{stderr}");
+        return;
+    }
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .canonicalize()
         .unwrap();
@@ -529,7 +546,7 @@ fn loaded_cohere_discards_chunks_that_end_without_eos() {
     }
     drop(engine);
 
-    // A copy whose decoder length leaves six tokens after the six-token prompt.
+    // Locate the decoder length in the GGUF header.
     let key = b"cohere_transcribe_v2.decoder.max_length";
     let mut header = vec![0; 8 << 20];
     std::fs::File::open(&model)
@@ -544,27 +561,31 @@ fn loaded_cohere_discards_chunks_that_end_without_eos() {
     assert_eq!(hits.len(), 1);
     // GGUF UINT32 type tag, then the default length 512.
     assert_eq!(header[hits[0]..hits[0] + 8], [4, 0, 0, 0, 0, 2, 0, 0]);
-    let capped = root.join("target/tmp/cohere-eos-capped.gguf");
+    let tmp = root.join("target/tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let scratch = tempfile::tempdir_in(tmp).unwrap();
+    let capped = scratch.path().join("capped.gguf");
     std::fs::copy(&model, &capped).unwrap();
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .open(&capped)
-        .unwrap();
-    file.seek(std::io::SeekFrom::Start(hits[0] as u64 + 4))
-        .unwrap();
-    file.write_all(&12_u32.to_le_bytes()).unwrap();
-    drop(file);
+    // Leave six generation steps, then let the six-token prompt fill the context.
+    for length in [12_u32, 6] {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&capped)
+            .unwrap();
+        file.seek(std::io::SeekFrom::Start(hits[0] as u64 + 4))
+            .unwrap();
+        file.write_all(&length.to_le_bytes()).unwrap();
+        drop(file);
 
-    let engine = open(capped.clone());
-    for pcm in [&jfk, &long] {
-        let error = engine.transcribe(pcm).unwrap_err().to_string();
-        assert!(
-            error.contains("crispasr_session_transcribe failed"),
-            "{error}"
-        );
+        let engine = open(capped.clone());
+        for pcm in [&jfk, &long] {
+            let error = engine.transcribe(pcm).unwrap_err().to_string();
+            assert!(
+                error.contains("crispasr_session_transcribe failed"),
+                "{error}"
+            );
+        }
     }
-    drop(engine);
-    std::fs::remove_file(capped).unwrap();
 }
 
 #[test]
