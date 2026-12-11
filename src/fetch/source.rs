@@ -48,7 +48,10 @@ pub(super) fn run(
 ) -> Result<PathBuf> {
     let (repo, revision) = match preset.checkpoint_source() {
         CheckpointSource::Hub { repo, revision } => (repo, revision),
-        CheckpointSource::HostedOnly | CheckpointSource::OfficialNemo => {
+        CheckpointSource::HostedOnly => bail!(
+            "{preset} source rebuilding is not available; use its hosted Q8_0 or --quantize q6_k"
+        ),
+        CheckpointSource::OfficialNemo => {
             bail!("Parakeet v3 source conversion uses the existing NVIDIA .nemo workflow")
         }
     };
@@ -450,6 +453,34 @@ mod tests {
             ModelPreset::ParakeetV3.checkpoint_source(),
             CheckpointSource::OfficialNemo
         );
+    }
+
+    #[test]
+    fn presets_without_a_hub_checkpoint_report_their_own_source_route() {
+        let models_dir = Path::new("unused-models-dir");
+        for (preset, expected) in [
+            (
+                ModelPreset::ParakeetV2,
+                "parakeet-v2 source rebuilding is not available; use its hosted Q8_0 or --quantize q6_k",
+            ),
+            (
+                ModelPreset::ParakeetV3,
+                "Parakeet v3 source conversion uses the existing NVIDIA .nemo workflow",
+            ),
+        ] {
+            let error = run(
+                &options(preset, false),
+                "https://example.invalid",
+                None,
+                preset,
+                None,
+                false,
+                models_dir,
+            )
+            .unwrap_err();
+            assert_eq!(error.to_string(), expected);
+        }
+        assert!(!models_dir.exists());
     }
 
     #[test]
