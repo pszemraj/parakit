@@ -114,7 +114,7 @@ fn cached_fetch_confirms_success_and_prints_an_exact_start_command_offline() {
         .contains("parakit start --model-preset parakeet-ultra --quantize q8_0"));
     #[cfg(windows)]
     {
-        use parakit::model::{F16_FILENAME, NEMO_FILENAME};
+        use parakit::fetch::{F16_FILENAME, NEMO_FILENAME};
         use std::os::windows::fs::OpenOptionsExt;
 
         let models = root.join("models");

@@ -9,10 +9,7 @@ mod source;
 
 pub use hub::source_from_cli;
 
-use crate::model::{
-    models_dir, ModelPreset, ModelQuantization, F16_FILENAME, NEMO_FILENAME, OFFICIAL_NEMO_URL,
-    Q8_FILENAME,
-};
+use crate::model::{models_dir, ModelPreset, ModelQuantization, Q8_FILENAME};
 use anyhow::{anyhow, bail, Context, Result};
 use fs2::FileExt;
 use reqwest::blocking::Client;
@@ -23,6 +20,14 @@ use std::fs::{File, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+/// Direct download URL for the official `.nemo` checkpoint.
+pub const OFFICIAL_NEMO_URL: &str =
+    "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3/resolve/main/parakeet-tdt-0.6b-v3.nemo";
+/// File name for the downloaded official NeMo checkpoint.
+pub const NEMO_FILENAME: &str = "parakeet-tdt-0.6b-v3.nemo";
+/// File name for the intermediate F16 GGUF.
+pub const F16_FILENAME: &str = "parakeet-tdt-0.6b-v3-F16.gguf";
 
 /// Options for `parakit fetch`.
 #[derive(Clone, Debug)]

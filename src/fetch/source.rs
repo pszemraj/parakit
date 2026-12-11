@@ -1,10 +1,11 @@
 //! Original Hugging Face checkpoint conversion for the named model presets.
 
+use super::net::{HF_ENDPOINT_ENV, HF_TOKEN_ENV};
 use super::{
     acquire_artifact_lock, clean_model_intermediate, convert_f16, ensure_q8, find_quantizers,
     preset_cache_path, python_with_imports, run_command, tool_path, FetchOptions,
 };
-use crate::model::{BackendFamily, ModelPreset, HF_ENDPOINT_ENV, HF_TOKEN_ENV};
+use crate::model::{BackendFamily, ModelPreset};
 use anyhow::{bail, Context, Result};
 use std::fs;
 use std::io::{self, Write};

@@ -399,29 +399,8 @@ pub fn resolve_model_selection(
 
 /// Environment variable that overrides the platform model cache directory.
 pub const MODELS_DIR_ENV: &str = "PARAKIT_MODELS_DIR";
-/// Direct download URL for the official `.nemo` checkpoint.
-pub const OFFICIAL_NEMO_URL: &str =
-    "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3/resolve/main/parakeet-tdt-0.6b-v3.nemo";
-/// Direct download URL for the original Parakeet v3 hosted Q8_0 GGUF.
-pub const HOSTED_Q8_URL: &str = "https://huggingface.co/pszemraj/parakeet-tdt-0.6b-v3-gguf/resolve/main/parakeet-tdt-0.6b-v3-Q8_0.gguf";
-/// File name for the downloaded official NeMo checkpoint.
-pub const NEMO_FILENAME: &str = "parakeet-tdt-0.6b-v3.nemo";
-/// File name for the intermediate F16 GGUF.
-pub const F16_FILENAME: &str = "parakeet-tdt-0.6b-v3-F16.gguf";
 /// File name for the original Parakeet v3 Q8_0 GGUF, kept at the cache root.
 pub const Q8_FILENAME: &str = "parakeet-tdt-0.6b-v3-Q8_0.gguf";
-/// Environment variable overriding the Hugging Face Hub endpoint used by
-/// `parakit fetch` for Hub API calls, repo downloads, preset downloads, and the
-/// official-checkpoint URL. Useful for internal Nexus/Artifactory-style
-/// mirrors on networks where `huggingface.co` is blocked.
-pub const HF_ENDPOINT_ENV: &str = "HF_ENDPOINT";
-/// Default Hugging Face Hub endpoint used when `HF_ENDPOINT` is unset or blank.
-pub const HF_DEFAULT_ENDPOINT: &str = "https://huggingface.co";
-/// Environment variable supplying a bearer token for authenticated Hugging
-/// Face Hub requests (gated repos or authenticated internal mirrors). Only
-/// attached to requests that target the resolved Hub endpoint host, never to
-/// an arbitrary `parakit fetch <url>` host.
-pub const HF_TOKEN_ENV: &str = "HF_TOKEN";
 
 /// Verify that a model path names a regular file.
 ///
@@ -571,50 +550,6 @@ mod preset_tests {
         for unknown in ["qwen3", "parakeet", "Qwen3Asr06b", "qwen3-asr-0.6b-q4"] {
             assert!(ModelPreset::from_str(unknown, false).is_err());
             assert!(serde_json::from_str::<ModelPreset>(&format!("\"{unknown}\"")).is_err());
-        }
-    }
-
-    #[test]
-    #[ignore = "requires access to the public Hugging Face Hub"]
-    fn preset_artifacts_and_source_revisions_exist_on_hub() {
-        let client = reqwest::blocking::Client::builder()
-            .timeout(std::time::Duration::from_secs(30))
-            .build()
-            .unwrap();
-        for &preset in ModelPreset::value_variants() {
-            let hosted = [Some(preset.filename()), preset.hosted_q6_filename()]
-                .into_iter()
-                .flatten()
-                .map(|filename| (preset.repo(), preset.revision(), Some(filename)));
-            for (repo, revision, filename) in hosted.chain(
-                preset
-                    .source_repo()
-                    .zip(preset.source_revision())
-                    .map(|(repo, revision)| (repo, revision, None)),
-            ) {
-                let url = format!("{HF_DEFAULT_ENDPOINT}/api/models/{repo}/revision/{revision}");
-                let response = client
-                    .get(&url)
-                    .send()
-                    .and_then(reqwest::blocking::Response::error_for_status)
-                    .unwrap_or_else(|error| panic!("{}: {url}: {error}", preset.id()));
-                let metadata: serde_json::Value =
-                    serde_json::from_str(&response.text().unwrap()).unwrap();
-                if revision != "main" {
-                    assert_eq!(metadata["sha"].as_str(), Some(revision), "{url}");
-                }
-                if let Some(filename) = filename {
-                    assert!(
-                        metadata["siblings"]
-                            .as_array()
-                            .expect("Hub model metadata lists its files")
-                            .iter()
-                            .any(|file| file["rfilename"].as_str() == Some(filename)),
-                        "{}: {filename} is absent from {url}",
-                        preset.id()
-                    );
-                }
-            }
         }
     }
 

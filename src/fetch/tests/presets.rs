@@ -237,3 +237,50 @@ fn preset_artifact_paths_match_the_installed_layout() {
         assert_eq!(relative(q6_path), q6, "{preset:?}");
     }
 }
+
+#[test]
+#[ignore = "requires access to the public Hugging Face Hub"]
+fn preset_artifacts_and_source_revisions_exist_on_hub() {
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .unwrap();
+    for &preset in <ModelPreset as clap::ValueEnum>::value_variants() {
+        let hosted = [Some(preset.filename()), preset.hosted_q6_filename()]
+            .into_iter()
+            .flatten()
+            .map(|filename| (preset.repo(), preset.revision(), Some(filename)));
+        for (repo, revision, filename) in hosted.chain(
+            preset
+                .source_repo()
+                .zip(preset.source_revision())
+                .map(|(repo, revision)| (repo, revision, None)),
+        ) {
+            let url = format!(
+                "{}/api/models/{repo}/revision/{revision}",
+                net::HF_DEFAULT_ENDPOINT
+            );
+            let response = client
+                .get(&url)
+                .send()
+                .and_then(reqwest::blocking::Response::error_for_status)
+                .unwrap_or_else(|error| panic!("{}: {url}: {error}", preset.id()));
+            let metadata: serde_json::Value =
+                serde_json::from_str(&response.text().unwrap()).unwrap();
+            if revision != "main" {
+                assert_eq!(metadata["sha"].as_str(), Some(revision), "{url}");
+            }
+            if let Some(filename) = filename {
+                assert!(
+                    metadata["siblings"]
+                        .as_array()
+                        .expect("Hub model metadata lists its files")
+                        .iter()
+                        .any(|file| file["rfilename"].as_str() == Some(filename)),
+                    "{}: {filename} is absent from {url}",
+                    preset.id()
+                );
+            }
+        }
+    }
+}
