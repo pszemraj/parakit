@@ -135,7 +135,7 @@ After offload, press PTT as usual. A three-note cue announces the reload, and re
 If opening fails at PTT start, parakit plays its two-pulse error cue and retries on release. If the retry fails, it plays the error cue again and reports the discarded dictation. The next PTT attempts another reload.
 
 
-Before a bundled GPU reload, Parakit checks [estimated memory requirements](dev/memory.md#gpu-reload-accounting) against available memory. With `auto`, insufficient memory triggers a warning and a CPU reload that lasts until the next offload. Linux and macOS also attempt a desktop notification. With `--device gpu`, it reports the free and required amounts and fails the reload.
+Before a bundled GPU reload, Parakit checks [estimated memory requirements](dev/memory.md#gpu-reload-accounting) against available memory. With `auto`, insufficient memory triggers a warning and a CPU reload that lasts until the next idle offload. The warning, the notification, and the `--device gpu` error all end with the same advice: free GPU memory, or set `model_idle_minutes = 0` to keep the model resident. Linux and macOS also attempt a desktop notification. With `--device gpu`, it reports the free and required amounts and fails the reload.
 
 This check uses a snapshot of available memory. Later allocations can exhaust memory and abort the daemon. Set `model_idle_minutes = 0` to keep the session resident if reload delays are unwelcome or another workload could claim the GPU memory while the model is offloaded.
 

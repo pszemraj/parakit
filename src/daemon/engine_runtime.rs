@@ -130,7 +130,7 @@ impl EngineRecipe {
     ///
     /// Other programs may fill the GPU while the model is offloaded, and ggml
     /// aborts the process when a session cannot grow its GPU buffers. `auto`
-    /// therefore reloads on CPU until the next offload when the GPU lacks room
+    /// therefore reloads on CPU until the next idle offload when the GPU lacks room
     /// for the weights plus a typical dictation's workspace.
     ///
     /// # Returns
@@ -164,10 +164,7 @@ impl EngineRecipe {
             };
             match reload_device_for_free_memory(self.device_mode, free_bytes, needed_bytes) {
                 Some(mode) if mode != self.device_mode => {
-                    log.warn(format!(
-                        "only {} MiB GPU memory free (about {} MiB needed); reloading the model on CPU until the next offload",
-                        shortfall.free_mib, shortfall.needed_mib
-                    ));
+                    log.warn(gpu_reload_cpu_fallback_message(shortfall));
                     Ok((mode, Some(shortfall)))
                 }
                 Some(mode) => Ok((mode, None)),
@@ -313,10 +310,25 @@ pub(crate) fn check_device_request(device_mode: DeviceMode) -> Result<()> {
 /// Startup only sees the merged value, which `--device` or `daemon.device` may have set, so the message names both instead of guessing.
 const GPU_DEVICE_REQUEST: &str = r#"device "gpu" (from --device or daemon.device)"#;
 
+/// Advice shared by every message about a reload that found too little free GPU memory.
+pub(crate) const GPU_RELOAD_REMEDY: &str =
+    "Free GPU memory, or set model_idle_minutes = 0 to keep the model resident";
+
 #[cfg(any(feature = "bundled", test))]
 fn gpu_reload_lacks_memory_message(free_mib: u64, needed_mib: u64) -> String {
     format!(
-        "only {free_mib} MiB GPU memory free; {GPU_DEVICE_REQUEST} needs about {needed_mib} MiB to reload the model. Free GPU memory, or set model_idle_minutes = 0 to keep the model resident"
+        "only {free_mib} MiB GPU memory free; {GPU_DEVICE_REQUEST} needs about {needed_mib} MiB to reload the model. {GPU_RELOAD_REMEDY}"
+    )
+}
+
+#[cfg(any(feature = "bundled", test))]
+fn gpu_reload_cpu_fallback_message(shortfall: GpuShortfall) -> String {
+    let GpuShortfall {
+        free_mib,
+        needed_mib,
+    } = shortfall;
+    format!(
+        "only {free_mib} MiB GPU memory free (about {needed_mib} MiB needed); reloading the model on CPU until the next idle offload. {GPU_RELOAD_REMEDY}"
     )
 }
 
@@ -536,6 +548,20 @@ mod tests {
             );
             assert!(!message.contains("--device gpu"), "{message}");
         }
+    }
+
+    #[test]
+    fn gpu_reload_shortfall_messages_share_one_remedy() {
+        let shortfall = GpuShortfall {
+            free_mib: 512,
+            needed_mib: 2048,
+        };
+        let error = gpu_reload_lacks_memory_message(512, 2048);
+        let warning = gpu_reload_cpu_fallback_message(shortfall);
+        assert!(error.ends_with(GPU_RELOAD_REMEDY), "{error}");
+        assert!(warning.ends_with(GPU_RELOAD_REMEDY), "{warning}");
+        assert!(warning.contains("512 MiB"), "{warning}");
+        assert!(warning.contains("2048 MiB"), "{warning}");
     }
 
     #[test]
