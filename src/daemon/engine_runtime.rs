@@ -338,28 +338,12 @@ fn resolve_runtime_device(device_mode: DeviceMode) -> (String, bool) {
 
 fn warm_up_engine(engine: &Engine, sequence: &[usize], log: &Logger) -> Result<()> {
     let started = Instant::now();
-    warmup::run(engine, sequence).context("engine warmup transcription failed")?;
-    let input = if engine
-        .backend_family()
-        .is_some_and(BackendFamily::needs_readiness_probe)
-    {
-        "11s speech".to_owned()
-    } else {
-        format!("{} synthetic input", format_warmup_sequence(sequence))
-    };
+    let input = warmup::run(engine, sequence).context("engine warmup transcription failed")?;
     log.verbose(format!(
         "parakit: engine warmup took {:.0}ms ({input})",
         started.elapsed().as_secs_f32() * 1000.0,
     ));
     Ok(())
-}
-
-fn format_warmup_sequence(sequence: &[usize]) -> String {
-    sequence
-        .iter()
-        .map(|seconds| format!("{seconds}s"))
-        .collect::<Vec<_>>()
-        .join(" + ")
 }
 
 #[cfg(test)]
@@ -543,11 +527,6 @@ mod tests {
     fn only_reload_performs_device_preflight_at_open() {
         assert!(!LoadPolicy::Startup.requires_device_preflight());
         assert!(LoadPolicy::Reload.requires_device_preflight());
-    }
-
-    #[test]
-    fn warmup_sequence_format_is_stable() {
-        assert_eq!(format_warmup_sequence(&[5, 30]), "5s + 30s");
     }
 
     #[test]
