@@ -554,13 +554,7 @@ fn run_daemon(
         model_preset: recipe.model_preset.map(|preset| preset.id().to_owned()),
         qwen_language: engine
             .qwen_options()
-            .map(|options| {
-                options
-                    .normalized_language()
-                    .map(|language| language.unwrap_or_else(|| "auto".to_owned()))
-            })
-            .transpose()
-            .map_err(anyhow::Error::msg)?,
+            .map(parakit::models::qwen::QwenOptions::language_label),
         qwen_max_new_tokens: engine.qwen_options().map(|options| options.max_new_tokens),
         cohere_language: engine
             .cohere_options()

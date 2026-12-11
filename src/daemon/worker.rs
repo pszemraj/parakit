@@ -181,13 +181,9 @@ impl WorkerEngine for Engine {
             session_device: self.device_mode(),
             confirmed_device: (self.device_mode() == parakit::inference::DeviceMode::Cpu)
                 .then(|| "cpu".to_owned()),
-            qwen_language: self.qwen_options().map(|options| {
-                options
-                    .normalized_language()
-                    .ok()
-                    .flatten()
-                    .unwrap_or_else(|| "auto".to_owned())
-            }),
+            qwen_language: self
+                .qwen_options()
+                .map(parakit::models::qwen::QwenOptions::language_label),
             qwen_max_new_tokens: self.qwen_options().map(|options| options.max_new_tokens),
             cohere_language: self
                 .cohere_options()

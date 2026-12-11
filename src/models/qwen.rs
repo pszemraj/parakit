@@ -50,6 +50,15 @@ impl QwenOptions {
             .as_deref()
             .map_or(Ok(None), normalize_qwen_language)
     }
+
+    /// # Returns
+    /// The language sent to the native session, or `auto` for detection; shared by status and logs.
+    pub fn language_label(&self) -> String {
+        self.normalized_language()
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "auto".to_owned())
+    }
 }
 
 /// Normalize one of Qwen3-ASR's 30 language codes or English names.
@@ -149,6 +158,22 @@ mod tests {
             Ok(Some("Macedonian".to_string()))
         );
         assert_eq!(normalize_qwen_language(" AUTO "), Ok(None));
+    }
+
+    #[test]
+    fn qwen_language_label_is_canonical_name_or_auto() {
+        for (language, label) in [
+            (None, "auto"),
+            (Some("AUTO"), "auto"),
+            (Some("en"), "English"),
+            (Some("yue"), "Cantonese"),
+        ] {
+            let options = QwenOptions {
+                language: language.map(str::to_string),
+                ..QwenOptions::default()
+            };
+            assert_eq!(options.language_label(), label, "{language:?}");
+        }
     }
 
     #[test]
