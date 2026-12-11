@@ -22,7 +22,7 @@ You need Rust 1.87+, CMake 3.19+, and a C/C++ toolchain. Linux also needs audio,
 
 [^2]: These are mostly for audio streaming, hotkey monitoring, and text insertion.
 
-On Linux and Apple Silicon macOS, the recommended installation is directly from Git. Select your compute backend:
+On Linux and Apple Silicon macOS, the recommended installation is directly from Git. Select your platform and compute backend:
 
 <details open>
 <summary><b>CPU (default)</b> — Linux / Apple Silicon macOS</summary>
@@ -60,7 +60,22 @@ cargo install --locked --git https://github.com/pszemraj/parakit.git --features 
 
 </details>
 
-To install from a local checkout instead:
+<details>
+<summary><b>Windows</b> — CPU / CUDA / Vulkan</summary>
+
+Clone with submodules, then run the bundle script from PowerShell:
+
+```powershell
+git clone --recurse-submodules https://github.com/pszemraj/parakit.git
+cd parakit
+.\scripts\windows\build.ps1 --backend cpu
+```
+
+Use `--backend cuda` or `--backend vulkan` for GPU builds. The script configures the native build tools and packages an app directory with optional runtime DLLs. See the [Windows installation guide](scripts/windows/README.md) for prerequisites and more options.
+
+</details>
+
+On Linux and Apple Silicon macOS, to install from a local checkout instead:
 
 ```bash
 git clone --recurse-submodules https://github.com/pszemraj/parakit.git
@@ -71,8 +86,6 @@ cargo install --locked --path .
 Bundled builds link CrispASR/ggml statically.[^3]
 
 [^3]: Native OS and accelerator runtime prerequisites still apply. See [install behavior](docs/build.md#install).
-
-On Windows, clone with submodules and use the [bundle script](scripts/windows/README.md). It configures the native build tools and packages an app directory with optional runtime DLLs.
 
 Make sure Cargo's bin directory is on `PATH`:
 
