@@ -7,8 +7,12 @@ use clap::ValueEnum;
 /// Disables extra pointwise-Q8 and fused-QKV weight copies and enables windowed
 /// Qwen audio attention and free-form Qwen context. Library callers
 /// can use this initializer at startup or provide these environment variables
-/// when launching their process; `Engine::open` does not mutate them. On
-/// Windows the defaults are also written to the C runtime's environment table.
+/// when launching their process; `Engine::open` does not change these four
+/// controls. On Windows it does fill unset OpenMP and OpenBLAS thread controls,
+/// see [`Engine::open_with_options`]. On Windows the defaults here are also
+/// written to the C runtime's environment table.
+///
+/// [`Engine::open_with_options`]: super::Engine::open_with_options
 ///
 /// # Safety
 ///

@@ -121,7 +121,7 @@ Linux. Only fills in the user name in the permission fix shown for the evdev-pro
 
 ### `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `OMP_WAIT_POLICY`
 
-On Windows, opening a model defaults `OMP_NUM_THREADS` to the resolved inference thread count, `OPENBLAS_NUM_THREADS` to `1`, and `OMP_WAIT_POLICY` to `PASSIVE`. Existing values, including empty strings, are preserved. The defaults remain in the process environment for later opens.
+On Windows, opening a model defaults `OMP_NUM_THREADS` to the resolved inference thread count, `OPENBLAS_NUM_THREADS` to `1`, and `OMP_WAIT_POLICY` to `PASSIVE`. Existing values, including empty strings, are preserved. The defaults remain in the process environment for later opens. They are set when the model opens, after the native libraries load, so a runtime that reads its settings at load time or through the C runtime may not see them; setting them in the launch environment is the way to be certain.
 
 ### Native Inference Controls
 
