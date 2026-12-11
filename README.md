@@ -18,14 +18,14 @@ Transcription runs locally via [Moondream Parakeet Ultra](https://huggingface.co
 
 ## Install
 
-You need Rust 1.87+, CMake 3.19+, and a C/C++ toolchain. Linux also needs audio, IBus, and X11 development packages (including `libibus-1.0-dev` on Debian/Ubuntu); macOS needs Xcode command line tools; Windows needs Visual Studio's C++ workload. Install the native, OS-specific packages needed[^2] as explained in [docs/build.md](docs/build.md).
+Install the native, OS-specific packages needed[^2] as explained in [docs/build.md](docs/build.md).
 
 [^2]: These are mostly for audio streaming, hotkey monitoring, and text insertion.
 
 On Linux and Apple Silicon macOS, the recommended installation is directly from Git. Select your platform and compute backend:
 
 <details open>
-<summary><b>CPU (default)</b> — Linux / Apple Silicon macOS</summary>
+<summary><b>CPU (default)</b> - Linux / Apple Silicon macOS</summary>
 
 ```bash
 cargo install --locked --git https://github.com/pszemraj/parakit.git parakit
@@ -34,7 +34,7 @@ cargo install --locked --git https://github.com/pszemraj/parakit.git parakit
 </details>
 
 <details>
-<summary><b>CUDA</b> — Linux / NVIDIA GPUs</summary>
+<summary><b>CUDA</b> - Linux / NVIDIA GPUs</summary>
 
 ```bash
 cargo install --locked --git https://github.com/pszemraj/parakit.git --features cuda parakit
@@ -43,7 +43,7 @@ cargo install --locked --git https://github.com/pszemraj/parakit.git --features 
 </details>
 
 <details>
-<summary><b>Vulkan</b> — Linux / Vulkan-compatible GPUs</summary>
+<summary><b>Vulkan</b> - Linux / Vulkan-compatible GPUs</summary>
 
 ```bash
 cargo install --locked --git https://github.com/pszemraj/parakit.git --features vulkan parakit
@@ -52,7 +52,7 @@ cargo install --locked --git https://github.com/pszemraj/parakit.git --features 
 </details>
 
 <details>
-<summary><b>Metal</b> — Apple Silicon macOS</summary>
+<summary><b>Metal</b> - Apple Silicon macOS</summary>
 
 ```bash
 cargo install --locked --git https://github.com/pszemraj/parakit.git --features metal parakit
@@ -61,13 +61,14 @@ cargo install --locked --git https://github.com/pszemraj/parakit.git --features 
 </details>
 
 <details>
-<summary><b>Windows</b> — CPU / CUDA / Vulkan</summary>
+<summary><b>Windows</b> - CPU / CUDA / Vulkan</summary>
 
 Clone with submodules, then run the bundle script from PowerShell:
 
 ```powershell
 git clone --recurse-submodules https://github.com/pszemraj/parakit.git
 cd parakit
+# Use --backend vulkan or --backend cuda for hardware acceleration.
 .\scripts\windows\build.ps1 --backend cpu
 ```
 
