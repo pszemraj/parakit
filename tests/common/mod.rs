@@ -121,7 +121,12 @@ pub(crate) fn copy_without_quantizer(root: &Path, exe: &Path) -> (PathBuf, OsStr
     let bin = root.join("bin");
     fs::create_dir(&bin).unwrap();
     let copy = bin.join(exe.file_name().unwrap());
-    fs::copy(exe, &copy).unwrap();
+    // Link rather than copy where possible: writing the file leaves a window in which a child
+    // forked by a concurrent test still holds the write descriptor, and executing the copy then
+    // fails with "Text file busy".
+    if fs::hard_link(exe, &copy).is_err() {
+        fs::copy(exe, &copy).unwrap();
+    }
     // Moving a Windows executable also moves its first DLL search directory.
     #[cfg(windows)]
     for entry in fs::read_dir(exe.parent().unwrap()).unwrap() {
