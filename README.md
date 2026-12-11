@@ -106,7 +106,9 @@ Bundled builds link CrispASR/ggml statically.[^3]
 
 ## First Run
 
-Run the `doctor` subcommand to preflight check, and start up the daemon:
+Run the `doctor` subcommand to preflight check, and start up[^4] the daemon:
+
+[^4]: `parakit` with no subcommand is equivalent to `parakit start`. Run `parakit start --help` for options.
 
 ```bash
 parakit doctor && parakit
