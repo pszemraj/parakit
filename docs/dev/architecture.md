@@ -102,8 +102,8 @@ The fetch dispatcher selects hosted download, local quantization, or checkpoint 
 | `src/daemon/{stderr,subprocess}.rs` | Native stderr suppression and the reload loader-line filter, and bounded waits for desktop helper commands. |
 | `src/fetch/` | Preset Q8_0 downloads, hosted and locally prepared Q6_K, Hugging Face repo and direct-URL sources, source rebuilds, and explicit `--sha256` checks. |
 | `src/model.rs` | Presets, provider revisions, model selection, quantization choices, and cache paths. |
-| `src/qwen.rs`, `src/cohere.rs` | Model-specific options, language normalization, and validation. |
-| `src/gguf.rs` | Minimal GGUF dtype reader for startup reporting. |
+| `src/models/{qwen,cohere}.rs` | Model-specific options, language normalization, and validation. |
+| `src/models/gguf.rs` | Minimal GGUF dtype reader for startup reporting. |
 | `src/{build_info,gpu,warmup,ffi_util}.rs`, `build/native/ggml_device_shim.cpp` | Build diagnostics, bundled ggml device listing through the C++ device shim, Qwen speech readiness and synthetic probes for other families, and local FFI helpers. |
 | `src/inference.rs`, `src/crispasr_ext.rs` | [CrispASR](https://github.com/CrispStrobe/CrispASR) session ownership, startup defaults (explicit overrides retained), scoped Qwen context, short-audio padding, and raw-ABI CPU/GPU session opening. See the [Qwen comparison guide](quality.md#qwen-and-moondream-comparisons) for windowed audio attention. |
 | `src/{lib,checksum,constants,test_support}.rs` | Library crate root, digest helpers, shared audio and inference constants, and unit-test fixtures. |

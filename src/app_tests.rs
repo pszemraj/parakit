@@ -124,7 +124,7 @@ fn word_replacements_keep_exact_output_case_and_obey_cleaning_controls() {
 #[test]
 fn post_cleaning_defaults_on_and_cohere_verbatim_is_independent() {
     use clap::ValueEnum;
-    use parakit::cohere::TranscriptMode;
+    use parakit::models::cohere::TranscriptMode;
 
     let cases: &[(Option<bool>, &[&str], TranscriptMode, bool)] = &[
         (None, &[], TranscriptMode::Clean, true),

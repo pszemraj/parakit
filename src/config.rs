@@ -16,10 +16,10 @@
 //! fails with a diagnostic naming the config path.
 
 use anyhow::{bail, Context, Result};
-use parakit::cohere::{CohereOptions, TranscriptMode};
 use parakit::inference::{DeviceMode, InferenceOptions};
 use parakit::model::{ModelPreset, ModelQuantization};
-use parakit::qwen::QwenOptions;
+use parakit::models::cohere::{CohereOptions, TranscriptMode};
+use parakit::models::qwen::QwenOptions;
 use parakit::rules::{CleaningProfile, UserRule};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};

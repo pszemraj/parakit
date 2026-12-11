@@ -11,10 +11,10 @@ use cache_command::run_cache_command;
 use config_command::run_config_command;
 use parakit::data_log::DataLogger;
 use parakit::fetch::{self, FetchOptions, FetchSource};
-use parakit::gguf;
 use parakit::inference::{default_thread_count, DeviceMode, Engine, InferenceOptions};
 use parakit::model;
 use parakit::model::{BackendFamily, ModelPreset, ModelQuantization, ModelSelection};
+use parakit::models::gguf;
 use parakit::outln;
 use parakit::rules;
 use simulation::run_ptt_audio_simulation;
@@ -565,7 +565,7 @@ fn run_daemon(
         qwen_max_new_tokens: engine.qwen_options().map(|options| options.max_new_tokens),
         cohere_language: engine
             .cohere_options()
-            .map(parakit::cohere::CohereOptions::language_label),
+            .map(parakit::models::cohere::CohereOptions::language_label),
         cohere_transcript_mode: engine
             .cohere_options()
             .map(|options| options.transcript_mode.as_str()),

@@ -689,8 +689,8 @@ fn cohere_inference_fields_are_logged_only_for_cohere() {
     let dir = crate::test_support::fixture_root("parakit-log-test", "cohere-metadata");
     let logger = DataLogger::new(dir.clone());
     for mode in [
-        crate::cohere::TranscriptMode::Clean,
-        crate::cohere::TranscriptMode::Verbatim,
+        crate::models::cohere::TranscriptMode::Clean,
+        crate::models::cohere::TranscriptMode::Verbatim,
     ] {
         logger
             .log(

@@ -7,12 +7,12 @@
 use anyhow::{Context, Result};
 use clap::Parser;
 use parakit::audio_file::prepare_wav_for_model;
-use parakit::cohere::{CohereOptions, TranscriptMode};
 use parakit::fetch;
-use parakit::gguf;
 use parakit::inference::{default_thread_count, DeviceMode, Engine, InferenceOptions};
 use parakit::model::{resolve_model_selection, BackendFamily, ModelPreset, ModelSelection};
-use parakit::qwen::{normalize_qwen_language, QwenOptions};
+use parakit::models::cohere::{CohereOptions, TranscriptMode};
+use parakit::models::gguf;
+use parakit::models::qwen::{normalize_qwen_language, QwenOptions};
 use parakit::warmup;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;

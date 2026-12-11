@@ -1,11 +1,11 @@
 //! Command-line interface definitions for the `parakit` binary.
 
 use clap::{Args, Parser, Subcommand};
-use parakit::cohere::{normalize_cohere_language, TranscriptMode};
 use parakit::inference::{DeviceMode, InferenceOptions};
 use parakit::model::{
     resolve_model_selection, BackendFamily, ModelPreset, ModelQuantization, ModelSelection,
 };
+use parakit::models::cohere::{normalize_cohere_language, TranscriptMode};
 use parakit::rules::CleaningProfile;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
@@ -639,7 +639,7 @@ pub(crate) struct FetchCli {
 /// # Errors
 /// Returns a message for an unsupported language.
 fn parse_qwen_language(value: &str) -> Result<String, String> {
-    parakit::qwen::normalize_qwen_language(value)
+    parakit::models::qwen::normalize_qwen_language(value)
         .map(|language| language.unwrap_or_else(|| "auto".to_owned()))
 }
 

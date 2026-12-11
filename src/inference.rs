@@ -1,10 +1,10 @@
 //! Model inference through one owned CrispASR session.
 
-use crate::cohere::CohereOptions;
 use crate::constants::TARGET_RATE;
 use crate::crispasr_ext::{crispasr_thread_count, OwnedSession};
 use crate::model::{validate_model_file, BackendFamily};
-use crate::qwen::QwenOptions;
+use crate::models::cohere::CohereOptions;
+use crate::models::qwen::QwenOptions;
 use anyhow::{bail, Context, Result};
 use clap::ValueEnum;
 use std::borrow::Cow;

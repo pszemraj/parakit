@@ -177,7 +177,7 @@ impl WorkerEngine for Engine {
                 .into_owned(),
             model_preset: recipe.model_preset.map(|preset| preset.id().to_owned()),
             backend: self.backend().to_owned(),
-            quantization: parakit::gguf::dtype_label(&recipe.model_path),
+            quantization: parakit::models::gguf::dtype_label(&recipe.model_path),
             requested_device: recipe.device_mode,
             session_device: self.device_mode(),
             confirmed_device: (self.device_mode() == parakit::inference::DeviceMode::Cpu)
@@ -192,7 +192,7 @@ impl WorkerEngine for Engine {
             qwen_max_new_tokens: self.qwen_options().map(|options| options.max_new_tokens),
             cohere_language: self
                 .cohere_options()
-                .map(parakit::cohere::CohereOptions::language_label),
+                .map(parakit::models::cohere::CohereOptions::language_label),
             cohere_transcript_mode: self
                 .cohere_options()
                 .map(|options| options.transcript_mode.as_str()),

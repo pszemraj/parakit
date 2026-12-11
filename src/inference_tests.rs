@@ -306,9 +306,17 @@ impl InferenceOptionSession for FakeOptionSession {
 #[test]
 fn cohere_session_controls_disable_alignment_and_select_language_and_mode() {
     for (language, mode, expected_language) in [
-        (None, crate::cohere::TranscriptMode::Clean, ""),
-        (Some(" AUTO "), crate::cohere::TranscriptMode::Verbatim, ""),
-        (Some(" FR "), crate::cohere::TranscriptMode::Verbatim, "fr"),
+        (None, crate::models::cohere::TranscriptMode::Clean, ""),
+        (
+            Some(" AUTO "),
+            crate::models::cohere::TranscriptMode::Verbatim,
+            "",
+        ),
+        (
+            Some(" FR "),
+            crate::models::cohere::TranscriptMode::Verbatim,
+            "fr",
+        ),
     ] {
         let session = FakeOptionSession::default();
         let options = InferenceOptions {
