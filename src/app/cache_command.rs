@@ -19,7 +19,7 @@ use crate::cli::{CacheCli, CacheCommand};
 pub(super) fn run_cache_command(cache: &CacheCli, quiet: bool) -> Result<()> {
     match cache.command.as_ref().unwrap_or(&CacheCommand::List) {
         CacheCommand::Dir => {
-            let dir = model::models_dir()?;
+            let dir = parakit::models::cache::models_dir()?;
             if !quiet {
                 outln!("{}", dir.display())?;
             }
@@ -30,7 +30,7 @@ pub(super) fn run_cache_command(cache: &CacheCli, quiet: bool) -> Result<()> {
 }
 
 fn print_cache_list(quiet: bool) -> Result<()> {
-    let dir = model::models_dir()?;
+    let dir = parakit::models::cache::models_dir()?;
     if quiet {
         return Ok(());
     }

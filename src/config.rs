@@ -17,9 +17,9 @@
 
 use anyhow::{bail, Context, Result};
 use parakit::inference::{DeviceMode, InferenceOptions};
-use parakit::model::{ModelPreset, ModelQuantization};
 use parakit::models::cohere::{CohereOptions, TranscriptMode};
 use parakit::models::qwen::QwenOptions;
+use parakit::models::{ModelPreset, ModelQuantization};
 use parakit::rules::{CleaningProfile, UserRule};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -684,7 +684,7 @@ pub(crate) fn load_from_path(path: &Path) -> Result<ConfigFile> {
         );
     }
 
-    parakit::model::resolve_model_selection(
+    parakit::models::resolve_model_selection(
         None,
         None,
         config.daemon.model.as_deref(),

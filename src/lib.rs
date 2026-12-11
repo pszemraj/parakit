@@ -19,8 +19,6 @@ mod ffi_util;
 pub mod gpu;
 /// CrispASR-backed transcription engine.
 pub mod inference;
-/// Canonical model names and cache paths.
-pub mod model;
 /// Model families, presets, cache paths, and per-model options.
 pub mod models;
 /// Command output and temporary activity indicators.

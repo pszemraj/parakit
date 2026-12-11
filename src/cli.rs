@@ -2,10 +2,10 @@
 
 use clap::{Args, Parser, Subcommand};
 use parakit::inference::{DeviceMode, InferenceOptions};
-use parakit::model::{
+use parakit::models::cohere::{normalize_cohere_language, TranscriptMode};
+use parakit::models::{
     resolve_model_selection, BackendFamily, ModelPreset, ModelQuantization, ModelSelection,
 };
-use parakit::models::cohere::{normalize_cohere_language, TranscriptMode};
 use parakit::rules::CleaningProfile;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;

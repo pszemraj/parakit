@@ -32,7 +32,7 @@ python3 -m pip install -r scripts/requirements-convert.txt
 
 Run the [source rebuild commands](../running.md#source-rebuild) for the selected preset.
 
-The v3 path downloads [NVIDIA's official `.nemo`](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) into the model cache root. It converts the checkpoint with `convert-parakeet-to-gguf.py`. The other source builds use Hugging Face snapshots at the [revisions pinned for each preset](../../src/model.rs).
+The v3 path downloads [NVIDIA's official `.nemo`](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) into the model cache root. It converts the checkpoint with `convert-parakeet-to-gguf.py`. The other source builds use Hugging Face snapshots at the [revisions pinned for each preset](../../src/models/preset.rs).
 
 | Preset | Original checkpoint |
 | --- | --- |

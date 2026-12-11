@@ -2,7 +2,7 @@
 
 use crate::constants::TARGET_RATE;
 use crate::inference::Engine;
-use crate::model::BackendFamily;
+use crate::models::BackendFamily;
 use anyhow::{Context, Result};
 use std::io::Cursor;
 

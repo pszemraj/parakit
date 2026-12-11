@@ -84,7 +84,7 @@ fn cached_fetch_confirms_success_and_prints_an_exact_start_command_offline() {
     );
     let ultra = parakit::fetch::preset_cache_path(
         &root.join("models"),
-        parakit::model::ModelPreset::ParakeetUltra,
+        parakit::models::ModelPreset::ParakeetUltra,
     );
     common::touch(&ultra);
     for _ in 0..2 {

@@ -5,7 +5,7 @@ use super::{
     acquire_artifact_lock, clean_model_intermediate, convert_f16, ensure_q8, find_quantizers,
     preset_cache_path, python_with_imports, run_command, tool_path, FetchOptions,
 };
-use crate::model::{BackendFamily, ModelPreset};
+use crate::models::{BackendFamily, ModelPreset};
 use anyhow::{bail, Context, Result};
 use std::fs;
 use std::io::{self, Write};

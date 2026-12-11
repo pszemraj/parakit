@@ -1,7 +1,7 @@
 //! Concise acquisition feedback, with native tool diagnostics behind verbose mode.
 
 use super::{toml_path_literal, FetchOptions, FetchSource};
-use crate::model::{ModelPreset, ModelQuantization};
+use crate::models::{ModelPreset, ModelQuantization};
 use crate::output::ProgressStage;
 use anyhow::{bail, Context, Result};
 use std::io::{Read as _, Write as _};

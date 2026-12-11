@@ -9,10 +9,10 @@ use clap::Parser;
 use parakit::audio_file::prepare_wav_for_model;
 use parakit::fetch;
 use parakit::inference::{default_thread_count, DeviceMode, Engine, InferenceOptions};
-use parakit::model::{resolve_model_selection, BackendFamily, ModelPreset, ModelSelection};
 use parakit::models::cohere::{CohereOptions, TranscriptMode};
 use parakit::models::gguf;
 use parakit::models::qwen::{normalize_qwen_language, QwenOptions};
+use parakit::models::{resolve_model_selection, BackendFamily, ModelPreset, ModelSelection};
 use parakit::warmup;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
@@ -34,7 +34,7 @@ struct Cli {
 
     /// Preset precision: q8_0 (default) or q6_k. Cohere downloads Q6_K directly; other presets use crispasr-quantize.
     #[arg(long, value_enum, conflicts_with = "model")]
-    quantize: Option<parakit::model::ModelQuantization>,
+    quantize: Option<parakit::models::ModelQuantization>,
 
     /// Qwen source language code/name, or auto (default).
     #[arg(long)]
@@ -134,7 +134,7 @@ fn main() -> Result<()> {
         )?,
     };
     if controls.iter().any(|(explicit, _, _)| *explicit) {
-        parakit::model::validate_model_file(&model_path)?;
+        parakit::models::cache::validate_model_file(&model_path)?;
         let model_str = model_path
             .to_str()
             .context("model path is not valid UTF-8")?;

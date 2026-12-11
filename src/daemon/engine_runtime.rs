@@ -3,7 +3,7 @@
 use super::logging::Logger;
 use anyhow::{Context, Result};
 use parakit::inference::{DeviceMode, Engine, InferenceOptions};
-use parakit::model::BackendFamily;
+use parakit::models::BackendFamily;
 use parakit::warmup::{self, engine_warmup_seconds};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -14,7 +14,7 @@ pub(crate) struct EngineRecipe {
     /// Resolved model path, reused without fetching during recording.
     pub(crate) model_path: PathBuf,
     /// Preset chosen at startup; never inferred from a local filename.
-    pub(crate) model_preset: Option<parakit::model::ModelPreset>,
+    pub(crate) model_preset: Option<parakit::models::ModelPreset>,
     /// Requested CPU thread count.
     pub(crate) threads: usize,
     /// Requested device policy, revalidated on every reload.

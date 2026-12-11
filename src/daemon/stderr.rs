@@ -1,6 +1,6 @@
 //! Native stderr suppression for noisy C/C++ calls with structured Rust output.
 
-use parakit::model::BackendFamily;
+use parakit::models::BackendFamily;
 use std::io::{self, BufRead, BufReader, Read, Write};
 
 const STDERR_FD: libc::c_int = 2;

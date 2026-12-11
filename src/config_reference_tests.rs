@@ -489,7 +489,7 @@ fn reference_loads_and_every_value_is_the_default() {
 
 #[test]
 fn reference_accepts_each_named_preset() {
-    use parakit::model::{resolve_model_selection, ModelSelection};
+    use parakit::models::{resolve_model_selection, ModelSelection};
 
     let mut reference: toml::Table = REFERENCE.parse().unwrap();
     for &preset in ModelPreset::value_variants() {

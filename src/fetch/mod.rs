@@ -9,7 +9,9 @@ mod source;
 
 pub use hub::source_from_cli;
 
-use crate::model::{models_dir, ModelPreset, ModelQuantization, Q8_FILENAME};
+use crate::models::cache::models_dir;
+use crate::models::preset::Q8_FILENAME;
+use crate::models::{ModelPreset, ModelQuantization};
 use anyhow::{anyhow, bail, Context, Result};
 use fs2::FileExt;
 use reqwest::blocking::Client;

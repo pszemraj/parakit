@@ -12,9 +12,8 @@ use config_command::run_config_command;
 use parakit::data_log::DataLogger;
 use parakit::fetch::{self, FetchOptions, FetchSource};
 use parakit::inference::{default_thread_count, DeviceMode, Engine, InferenceOptions};
-use parakit::model;
-use parakit::model::{BackendFamily, ModelPreset, ModelQuantization, ModelSelection};
 use parakit::models::gguf;
+use parakit::models::{BackendFamily, ModelPreset, ModelQuantization, ModelSelection};
 use parakit::outln;
 use parakit::rules;
 use simulation::run_ptt_audio_simulation;
@@ -245,7 +244,7 @@ fn ensure_model_prerequisites(start: &StartCli, config: &ConfigFile) -> Result<(
     match start.checked_model_selection(config)? {
         ModelSelection::Local(path) => validate_model_controls(start, &path)?,
         ModelSelection::Preset(preset) => {
-            let models_dir = model::models_dir()?;
+            let models_dir = parakit::models::cache::models_dir()?;
             if start.effective_quantization(config) == ModelQuantization::Q6K {
                 fetch::ensure_q6_quantizer(&models_dir, preset)?;
             }
@@ -419,7 +418,7 @@ fn run_daemon(
     let keep_transcript_clipboard = worker_settings.keep_transcript_clipboard;
 
     if let ModelSelection::Local(path) = start.effective_model_selection(&config)? {
-        model::validate_model_file(&path)?;
+        parakit::models::cache::validate_model_file(&path)?;
     }
 
     if !start.simulate_ptt_audio.is_empty() {
@@ -956,7 +955,7 @@ where
 }
 
 fn validate_model_controls(start: &StartCli, path: &Path) -> Result<()> {
-    model::validate_model_file(path)?;
+    parakit::models::cache::validate_model_file(path)?;
     if start.has_backend_controls() {
         let path = path.to_str().context("model path is not valid UTF-8")?;
         let backend = crispasr::Session::detect_backend(path).map_err(anyhow::Error::msg)?;

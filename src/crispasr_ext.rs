@@ -5,7 +5,7 @@
 //! open without modifying the submodule.
 
 use crate::ffi_util::c_string_lossy;
-use crate::model::BackendFamily;
+use crate::models::BackendFamily;
 use std::ffi::CString;
 use std::os::raw::{c_char, c_float, c_int};
 
