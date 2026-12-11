@@ -442,6 +442,32 @@ mod tests {
     }
 
     #[test]
+    fn source_conversion_f16_names_match_the_installed_layout() {
+        // Literals pin the layout; do not derive them from the preset accessors.
+        // The F16 sits beside the hosted Q8_0 path of the same preset.
+        for (preset, f16) in [
+            (ModelPreset::Qwen3Asr06b, "qwen3-asr-0.6b-f16.gguf"),
+            (ModelPreset::Qwen3Asr17b, "qwen3-asr-1.7b-f16.gguf"),
+            (
+                ModelPreset::CohereTranscribe2Nano,
+                "cohere-transcribe-2-nano-f16.gguf",
+            ),
+            (
+                ModelPreset::CohereTranscribe2,
+                "cohere-transcribe-2-f16.gguf",
+            ),
+            (ModelPreset::ParakeetUltra, "parakeet-ultra-f16.gguf"),
+            (ModelPreset::ParakeetRedux, "parakeet-redux-f16.gguf"),
+        ] {
+            let q8 = preset_cache_path(Path::new("models"), preset);
+            let f16_path = f16_path(&q8);
+            assert_eq!(f16_path.file_name().unwrap(), f16, "{preset:?}");
+            assert_eq!(f16_path.parent(), q8.parent(), "{preset:?}");
+            assert!(preset.source_repo().is_some(), "{preset:?}");
+        }
+    }
+
+    #[test]
     fn cached_source_models_skip_tools_network_and_supplied_checkpoint_checks() {
         let root = crate::test_support::fixture_root("parakit-fetch-tests", "source-presets-cache");
         for preset in [

@@ -168,3 +168,72 @@ fn failed_preset_download_never_publishes_or_replaces_a_model() {
         }
     }
 }
+
+#[test]
+fn preset_artifact_paths_match_the_installed_layout() {
+    // Literals were captured from the shipped layout; do not derive them from
+    // the preset accessors, or a wrong accessor would pass unnoticed. The Q6_K
+    // column is where the Q6_K GGUF ends up: hosted for the Cohere presets,
+    // locally quantized next to the Hub F16 source for the rest.
+    let layout = [
+        (
+            ModelPreset::ParakeetV2,
+            "hub/cstr--parakeet-tdt-0.6b-v2-GGUF--36b53b4aa55659104117d6b24cbfadca2dad63bc91c85953c140beb6499ee83f/parakeet-tdt-0.6b-v2-q8_0.gguf",
+            "hub/cstr--parakeet-tdt-0.6b-v2-GGUF--71cb6caf49a55f3aeafefa0deac83cc14675d27982175f062254906ac48f6100/parakeet-tdt-0.6b-v2-q6_k.gguf",
+        ),
+        (
+            ModelPreset::ParakeetV3,
+            "parakeet-tdt-0.6b-v3-Q8_0.gguf",
+            "hub/pszemraj--parakeet-tdt-0.6b-v3-gguf--46b0fed6f8c199b5b1e7e688b81e045dc87ca4fa906320309f3cd270210e0096/parakeet-tdt-0.6b-v3-q6_k.gguf",
+        ),
+        (
+            ModelPreset::Qwen3Asr06b,
+            "hub/cstr--qwen3-asr-0.6b-GGUF--2db962ae1f8675e5e76560e786c6d246e0cb7f0b67e7bf59d5164687f0a91d87/qwen3-asr-0.6b-q8_0.gguf",
+            "hub/cstr--qwen3-asr-0.6b-GGUF--d4f583216af2c368595dc0d8cf0be62ba1a693981b3c41496c7e7c0578af9a47/qwen3-asr-0.6b-q6_k.gguf",
+        ),
+        (
+            ModelPreset::Qwen3Asr17b,
+            "hub/cstr--qwen3-asr-1.7b-GGUF--59cb108c3a56e9b5136571eb71a4dc9d8bbd49a11ffed03b3d1b7075926281c5/qwen3-asr-1.7b-q8_0.gguf",
+            "hub/cstr--qwen3-asr-1.7b-GGUF--ce6adc8146f9b863e9975c6a2c3c29e3ea73c772e60d56577ec847c701dc91f9/qwen3-asr-1.7b-q6_k.gguf",
+        ),
+        (
+            ModelPreset::CohereTranscribe2Nano,
+            "hub/cstr--cohere-transcribe-2.0-nano-GGUF--0c70ed7ee09484936849d74394831c564a904b10221fe0303545abe5e6bb7593/cohere-transcribe-2-nano-q8_0.gguf",
+            "hub/cstr--cohere-transcribe-2.0-nano-GGUF--b7526cd3d051ef8eee0b84333e414df3f24d7014a84b448781c2d1f896544770/cohere-transcribe-2-nano-q6_k.gguf",
+        ),
+        (
+            ModelPreset::CohereTranscribe2,
+            "hub/cstr--cohere-transcribe-2.0-GGUF--535dfeb76558bfa29382937b1c868851b10fed8008a670a4a515302db22aad45/cohere-transcribe-2-q8_0.gguf",
+            "hub/cstr--cohere-transcribe-2.0-GGUF--9a3240a69ba1a7ff50b981b4604b0e4682a368b8483c432fd79375158601a665/cohere-transcribe-2-q6_k.gguf",
+        ),
+        (
+            ModelPreset::ParakeetUltra,
+            "hub/cstr--parakeet-ultra-GGUF--29aed534ad76b48a6c79acc906ba1d43fffb7006a985585492899a18d41408ba/parakeet-ultra-q8_0.gguf",
+            "hub/cstr--parakeet-ultra-GGUF--158c95c796c3b6dee020bb25c04fd7ab55214c95adafba412e0dc1b1b3f9d101/parakeet-ultra-q6_k.gguf",
+        ),
+        (
+            ModelPreset::ParakeetRedux,
+            "hub/cstr--parakeet-redux-GGUF--1360b0031827d8f1ccbd51514626d179fed18e61b6a9ad7be1c7e69db1313e5d/parakeet-redux-q8_0.gguf",
+            "hub/cstr--parakeet-redux-GGUF--3520de062247c142d6902dd95b44f25db59b2c6a9d97b25afa57f88e628764c3/parakeet-redux-q6_k.gguf",
+        ),
+    ];
+    assert_eq!(
+        layout.len(),
+        <ModelPreset as clap::ValueEnum>::value_variants().len()
+    );
+    let dir = PathBuf::from("models-dir");
+    let relative = |path: PathBuf| {
+        path.strip_prefix(&dir)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/")
+    };
+    for (preset, q8, q6) in layout {
+        assert_eq!(relative(preset_cache_path(&dir, preset)), q8, "{preset:?}");
+        let q6_path = match preset.hosted_q6_filename() {
+            Some(filename) => hosted_preset_cache_path(&dir, preset, filename),
+            None => preset_q6_cache_path(&dir, preset),
+        };
+        assert_eq!(relative(q6_path), q6, "{preset:?}");
+    }
+}
