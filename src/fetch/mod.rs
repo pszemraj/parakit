@@ -1,5 +1,5 @@
 //! Model acquisition for `parakit fetch`: hosted model presets, a
-//! source rebuild from original checkpoints, a Hugging Face repo (see [`hub`]),
+//! source rebuild from original checkpoints, a Hugging Face repo (the private `hub` module),
 //! or a direct URL.
 
 mod hub;

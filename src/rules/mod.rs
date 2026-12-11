@@ -9,30 +9,32 @@
 //! duplication. More contextual transformations, including sentence
 //! capitalization and spaced acronym normalization, are implemented as
 //! procedural passes. On top of the built-in rule set, `config.toml` may
-//! declare additional [`UserRule`]s. User rules are never profile-gated
+//! declare additional [`UserRule`](crate::rules::UserRule)s. User rules are never profile-gated
 //! (they are explicitly user-authored, so they are always active) but still
 //! respect `disabled_rules`, and are spliced at a configurable
-//! [`RulePosition`] relative to the built-in rules.
+//! [`RulePosition`](crate::rules::RulePosition) relative to the built-in rules.
 //!
 //! Built-in rules are baked into this crate, not loaded from a config.
 //! Adding or editing a built-in rule means editing
-//! [`defaults::DEFAULT_RULES`].
+//! `defaults::DEFAULT_RULES`.
 //!
 //! ## Module layout
 //!
-//! * [`engine`] - the compiled [`Cleaner`] pipeline and rule/activation types.
-//! * [`defaults`] - the built-in `DEFAULT_RULES` table.
-//! * [`numbers`] - shared numeric tokenization, classification, and rendering.
-//! * [`number_guards`] - protected quantities and ambiguous numeric contexts.
-//! * [`number_labels`] - century-pair calendar years.
-//! * [`number_quantities`] - quantity extents, rendering, and connected bounds.
-//! * [`number_versions`] - decimals and dotted versions.
-//! * [`number_words`] - shared number-word and unit vocabulary.
-//! * [`stutters`] - repeated-word collapsing and configured exceptions.
-//! * [`passes`] - other procedural transforms, including acronyms and
+//! The submodules are private, so they are named here rather than linked.
+//!
+//! * `engine` - the compiled [`Cleaner`](crate::rules::Cleaner) pipeline and rule/activation types.
+//! * `defaults` - the built-in `DEFAULT_RULES` table.
+//! * `numbers` - shared numeric tokenization, classification, and rendering.
+//! * `number_guards` - protected quantities and ambiguous numeric contexts.
+//! * `number_labels` - century-pair calendar years.
+//! * `number_quantities` - quantity extents, rendering, and connected bounds.
+//! * `number_versions` - decimals and dotted versions.
+//! * `number_words` - shared number-word and unit vocabulary.
+//! * `stutters` - repeated-word collapsing and configured exceptions.
+//! * `passes` - other procedural transforms, including acronyms and
 //!   capitalization.
-//! * [`phrase_breaks`] - punctuation repair around function words and filled pauses.
-//! * [`user`] - user-defined rules loaded from `config.toml`.
+//! * `phrase_breaks` - punctuation repair around function words and filled pauses.
+//! * `user` - user-defined rules loaded from `config.toml`.
 //!
 //! ## How to disable a rule at runtime
 //!
