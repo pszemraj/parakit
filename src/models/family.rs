@@ -94,16 +94,6 @@ impl BackendFamily {
             .saturating_mul(model_views)
             .saturating_add(workspace)
     }
-
-    /// # Returns
-    /// The prefix used for the backend's native stderr messages.
-    pub const fn native_stderr_prefix(self) -> &'static str {
-        match self {
-            Self::Parakeet => "parakeet: ",
-            Self::Qwen3 => "qwen3_asr: ",
-            Self::CohereV2 => "cohere_v2: ",
-        }
-    }
 }
 
 impl std::fmt::Display for BackendFamily {

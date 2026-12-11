@@ -152,29 +152,54 @@ impl Write for StderrWriter {
     }
 }
 
+/// Return the complete native fprintf formats a family prints while loading.
+///
+/// Matching whole formats, not their prefixes, keeps a warning that includes a
+/// model field or layer count visible.
+///
+/// # Arguments
+///
+/// * `family` - Backend family whose loader lines to describe.
+///
+/// # Returns
+///
+/// The family prefix followed by its alternation of routine lines, or `None`
+/// if the family prints nothing worth filtering.
+fn loader_info_pattern(family: BackendFamily) -> Option<&'static str> {
+    match family {
+        BackendFamily::Parakeet => Some(concat!(
+            r"parakeet: (?:vocab=[0-9]+  d_model=[0-9]+  n_layers=[0-9]+  n_heads=[0-9]+  ff=[0-9]+  pred=[0-9]+  joint=[0-9]+|",
+            r"BN folded into conv_dw weights for [0-9]+ layers)"
+        )),
+        BackendFamily::Qwen3 => Some(concat!(
+            r"qwen3_asr: (?:loaded [^\r\n]+  \(audio [0-9]+ layers, llm [0-9]+ layers, vocab [0-9]+\)|",
+            r"layer offload: gpu=\[0,[0-9]+\), cpu=\[[0-9]+,[0-9]+\) \(CRISPASR_N_GPU_LAYERS=[0-9]+\)|",
+            r"fused QKV for [0-9]+ LLM layers \([0-9]+\+[0-9]+\+[0-9]+→[0-9]+, type=[a-zA-Z0-9_]+\)|",
+            r"kv cache [0-9]+ MiB \(head_dim=[0-9]+ max_ctx=[0-9]+ n_kv=[0-9]+ n_layers=[0-9]+\))"
+        )),
+        BackendFamily::CohereV2 => Some(concat!(
+            r"cohere_v2: (?:encoder [0-9]+ x d=[0-9]+, decoder [0-9]+ x d=[0-9]+ \([0-9]+/[0-9]+ heads\), vocab [0-9]+, [0-9]+ languages, backend \S+|",
+            r"[0-9]+ matmul weights in the CPU repack buffer|",
+            r"extra buffer type '[^'\r\n]+': [0-9]+ MiB \([0-9]+ tensors\) repacked, [0-9]+ MiB \([0-9]+ tensors\) default|",
+            r"options: direct_conv=[01] gqa_broadcast=[01] batch=[0-9]+ batch_beam=[01] graph_cache=[01] flash=[01] cross_f16=[01]|",
+            r"options: kstep=[0-9]+ kstep_pipe=[0-9]+ view_kv=[01] kstep_batch=[0-9]+ step_cache=[01] enc_flash=[01] ",
+            r"fused_glu=[01] fused_qkv=[01] fused_gate_up=[01] metal_q8_0_nsg=\S* cpu_blas=[01])"
+        )),
+    }
+}
+
 fn forward_diagnostics(reader: &mut impl BufRead, output: &mut impl Write) -> io::Result<()> {
     use regex::bytes::Regex;
     use std::sync::OnceLock;
 
     static LOADER_INFO: OnceLock<Regex> = OnceLock::new();
     let info = LOADER_INFO.get_or_init(|| {
-        // Match the complete native fprintf formats, not their prefixes: a
-        // warning that includes a model field or layer count must stay visible.
-        Regex::new(&format!(concat!(
-            r"\A(?:{}(?:vocab=[0-9]+  d_model=[0-9]+  n_layers=[0-9]+  n_heads=[0-9]+  ff=[0-9]+  pred=[0-9]+  joint=[0-9]+|",
-            r"BN folded into conv_dw weights for [0-9]+ layers)|",
-            r"{}(?:loaded [^\r\n]+  \(audio [0-9]+ layers, llm [0-9]+ layers, vocab [0-9]+\)|",
-            r"layer offload: gpu=\[0,[0-9]+\), cpu=\[[0-9]+,[0-9]+\) \(CRISPASR_N_GPU_LAYERS=[0-9]+\)|",
-            r"fused QKV for [0-9]+ LLM layers \([0-9]+\+[0-9]+\+[0-9]+→[0-9]+, type=[a-zA-Z0-9_]+\)|",
-            r"kv cache [0-9]+ MiB \(head_dim=[0-9]+ max_ctx=[0-9]+ n_kv=[0-9]+ n_layers=[0-9]+\))|",
-            r"{}(?:encoder [0-9]+ x d=[0-9]+, decoder [0-9]+ x d=[0-9]+ \([0-9]+/[0-9]+ heads\), vocab [0-9]+, [0-9]+ languages, backend \S+|",
-            r"[0-9]+ matmul weights in the CPU repack buffer|",
-            r"extra buffer type '[^'\r\n]+': [0-9]+ MiB \([0-9]+ tensors\) repacked, [0-9]+ MiB \([0-9]+ tensors\) default|",
-            r"options: direct_conv=[01] gqa_broadcast=[01] batch=[0-9]+ batch_beam=[01] graph_cache=[01] flash=[01] cross_f16=[01]|",
-            r"options: kstep=[0-9]+ kstep_pipe=[0-9]+ view_kv=[01] kstep_batch=[0-9]+ step_cache=[01] enc_flash=[01] ",
-            r"fused_glu=[01] fused_qkv=[01] fused_gate_up=[01] metal_q8_0_nsg=\S* cpu_blas=[01]))\r?\n\z"
-        ), BackendFamily::Parakeet.native_stderr_prefix(), BackendFamily::Qwen3.native_stderr_prefix(), BackendFamily::CohereV2.native_stderr_prefix()))
-        .expect("native loader info regex must compile")
+        let patterns: Vec<&str> = BackendFamily::ALL
+            .into_iter()
+            .filter_map(loader_info_pattern)
+            .collect();
+        Regex::new(&format!(r"\A(?:{})\r?\n\z", patterns.join("|")))
+            .expect("native loader info regex must compile")
     });
     let mut line = Vec::new();
     while reader.read_until(b'\n', &mut line)? != 0 {
