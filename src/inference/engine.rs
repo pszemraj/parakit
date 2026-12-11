@@ -3,7 +3,7 @@
 use super::context::{transcribe_scoped, ContextUsage};
 use super::options::{configure_inference, with_readiness_options, InferenceOptions};
 use super::runtime::DeviceMode;
-use super::session::{crispasr_thread_count, OwnedSession};
+use super::session::{c_string_lossy, crispasr_thread_count, OwnedSession};
 use crate::models::cache::validate_model_file;
 use crate::models::cohere::CohereOptions;
 use crate::models::qwen::QwenOptions;
@@ -193,15 +193,7 @@ impl Engine {
     /// A version string, or `None` when the native API provides none.
     pub fn native_api_version(&self) -> Option<String> {
         let version = unsafe { crispasr_sys::crispasr_c_api_version() };
-        if version.is_null() {
-            None
-        } else {
-            Some(
-                unsafe { std::ffi::CStr::from_ptr(version) }
-                    .to_string_lossy()
-                    .into_owned(),
-            )
-        }
+        (!version.is_null()).then(|| c_string_lossy(version))
     }
 
     /// Return the requested inference thread count.
