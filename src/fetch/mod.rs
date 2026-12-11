@@ -306,7 +306,7 @@ fn preset_owner_repo(preset: ModelPreset) -> (&'static str, &'static str) {
 
 fn hosted_preset_cache_path(models_dir: &Path, preset: ModelPreset, filename: &str) -> PathBuf {
     if preset.uses_root_cache() {
-        return models_dir.join(preset.filename());
+        return models_dir.join(filename);
     }
     let (owner, repo) = preset_owner_repo(preset);
     hub::hub_cache_dir(models_dir, owner, repo, preset.revision(), filename).join(filename)
