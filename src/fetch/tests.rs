@@ -32,7 +32,7 @@ fn optional_conversion_tools_use_only_path() {
             let paths = FetchPaths {
                 nemo: dir.join(NEMO_FILENAME),
                 f16: dir.join(F16_FILENAME),
-                q8: dir.join(Q8_FILENAME),
+                q8: dir.join(OFFICIAL_NEMO_PRESET.filename()),
             };
             for path in [&paths.nemo, &paths.f16, &paths.q8] {
                 std::fs::write(path, b"cached artifact").unwrap();
@@ -129,8 +129,9 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
     if let Ok(case) = std::env::var(CASE) {
         let dir = crate::test_support::fixture_root("parakit-fetch-tests", &case);
         let preset = ModelPreset::ParakeetV3;
+        let hosted_f16 = "parakeet-tdt-0.6b-v3-F16.gguf";
         let (owner, repo) = preset.repo().split_once('/').unwrap();
-        let parent = hub::hub_cache_dir(&dir, owner, repo, preset.revision(), F16_FILENAME);
+        let parent = hub::hub_cache_dir(&dir, owner, repo, preset.revision(), hosted_f16);
         let q6 = parent.join("parakeet-tdt-0.6b-v3-q6_k.gguf");
         if case == "preflight" {
             // Keep the original PATH until after the test process loads its DLLs.
@@ -171,7 +172,7 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
             return;
         }
         std::fs::create_dir_all(&parent).unwrap();
-        let f16 = parent.join(F16_FILENAME);
+        let f16 = parent.join(hosted_f16);
         let private_f16 = artifact_sidecar_path(&f16, ".q6-source");
         let q8 = preset_cache_path(&dir, preset);
         std::fs::write(&q8, b"existing Q8").unwrap();
@@ -226,7 +227,7 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
             q6
         );
         if let Some(server) = server {
-            assert!(server.join().unwrap().contains(F16_FILENAME));
+            assert!(server.join().unwrap().contains(hosted_f16));
         }
         assert_eq!(
             std::fs::read(&q6).unwrap(),
@@ -287,7 +288,7 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
         ),
         (
             ModelPreset::ParakeetV3,
-            F16_FILENAME,
+            "parakeet-tdt-0.6b-v3-F16.gguf",
             "parakeet-tdt-0.6b-v3-q6_k.gguf",
         ),
         (
@@ -701,7 +702,7 @@ fn source_rebuild_waits_for_destination_transaction_and_rechecks_cache() {
     let paths = FetchPaths {
         nemo: dir.join(NEMO_FILENAME),
         f16: dir.join(F16_FILENAME),
-        q8: dir.join(Q8_FILENAME),
+        q8: dir.join(OFFICIAL_NEMO_PRESET.filename()),
     };
     let held_lock = acquire_artifact_lock(&paths.q8).unwrap();
     let q8 = paths.q8.clone();

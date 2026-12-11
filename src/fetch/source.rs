@@ -264,6 +264,8 @@ fn cohere_checkpoint_view(checkpoint: &Path, dest_dir: &Path) -> Result<Option<T
     Ok(Some(view))
 }
 
+// The conversion's local F16 sits beside the Q8_0 and is deliberately not the
+// hosted F16 named by `Q6Artifact::Quantize`, so the two never share a path.
 fn f16_path(q8: &Path) -> PathBuf {
     let filename = q8.file_name().expect("preset filename").to_string_lossy();
     q8.with_file_name(filename.replace("-q8_0.gguf", "-f16.gguf"))

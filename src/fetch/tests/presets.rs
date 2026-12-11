@@ -1,7 +1,6 @@
 //! Hosted preset acquisition and cache regressions.
 
 use super::*;
-use crate::models::CheckpointSource;
 
 #[test]
 fn all_presets_reuse_cached_artifacts_without_network() {
@@ -30,7 +29,7 @@ fn all_presets_reuse_cached_artifacts_without_network() {
         );
         assert_eq!(std::fs::read(&dest).unwrap(), b"cached-model");
         if preset == ModelPreset::ParakeetV3 {
-            assert_eq!(dest, dir.join(Q8_FILENAME));
+            assert_eq!(dest, dir.join("parakeet-tdt-0.6b-v3-Q8_0.gguf"));
         } else {
             let (owner, repo) = preset.repo().split_once('/').unwrap();
             let custom_hub_path =
@@ -231,11 +230,11 @@ fn preset_artifact_paths_match_the_installed_layout() {
     };
     for (preset, q8, q6) in layout {
         assert_eq!(relative(preset_cache_path(&dir, preset)), q8, "{preset:?}");
-        let q6_path = match preset.hosted_q6_filename() {
-            Some(filename) => hosted_preset_cache_path(&dir, preset, filename),
-            None => preset_q6_cache_path(&dir, preset),
-        };
-        assert_eq!(relative(q6_path), q6, "{preset:?}");
+        assert_eq!(
+            relative(preset_q6_cache_path(&dir, preset)),
+            q6,
+            "{preset:?}"
+        );
     }
 }
 
@@ -247,9 +246,13 @@ fn preset_artifacts_and_source_revisions_exist_on_hub() {
         .build()
         .unwrap();
     for &preset in <ModelPreset as clap::ValueEnum>::value_variants() {
-        let hosted = [Some(preset.filename()), preset.hosted_q6_filename()]
+        // A locally quantized Q6_K needs its hosted F16 source.
+        let q6_input = match preset.q6_artifact() {
+            Q6Artifact::Hosted(filename) => filename,
+            Q6Artifact::Quantize { f16_filename, .. } => f16_filename,
+        };
+        let hosted = [preset.filename(), q6_input]
             .into_iter()
-            .flatten()
             .map(|filename| (preset.repo(), preset.revision(), Some(filename)));
         let checkpoint = match preset.checkpoint_source() {
             CheckpointSource::Hub { repo, revision } => Some((repo, revision, None)),

@@ -10,8 +10,7 @@ mod source;
 pub use hub::source_from_cli;
 
 use crate::models::cache::models_dir;
-use crate::models::preset::Q8_FILENAME;
-use crate::models::{ModelPreset, ModelQuantization};
+use crate::models::{CheckpointSource, ModelPreset, ModelQuantization, Q6Artifact};
 use anyhow::{anyhow, bail, Context, Result};
 use fs2::FileExt;
 use reqwest::blocking::Client;
@@ -28,8 +27,18 @@ pub const OFFICIAL_NEMO_URL: &str =
     "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3/resolve/main/parakeet-tdt-0.6b-v3.nemo";
 /// File name for the downloaded official NeMo checkpoint.
 pub const NEMO_FILENAME: &str = "parakeet-tdt-0.6b-v3.nemo";
-/// File name for the intermediate F16 GGUF.
+/// File name for the official `.nemo` flow's intermediate F16 GGUF at the cache root.
+///
+/// It is unrelated to the per-preset hosted F16 names in [`Q6Artifact::Quantize`]:
+/// v3's hosted F16 has the same spelling but lives in its own Hub cache directory.
 pub const F16_FILENAME: &str = "parakeet-tdt-0.6b-v3-F16.gguf";
+
+/// The preset the official `.nemo` flow rebuilds; its Q8_0 path is the hosted v3 path.
+const OFFICIAL_NEMO_PRESET: ModelPreset = ModelPreset::ParakeetV3;
+const _: () = assert!(matches!(
+    OFFICIAL_NEMO_PRESET.checkpoint_source(),
+    CheckpointSource::OfficialNemo
+));
 
 /// Options for `parakit fetch`.
 #[derive(Clone, Debug)]
@@ -291,8 +300,8 @@ pub fn preset_cache_path(models_dir: &Path, preset: ModelPreset) -> PathBuf {
 }
 
 fn hosted_preset_cache_path(models_dir: &Path, preset: ModelPreset, filename: &str) -> PathBuf {
-    if preset == ModelPreset::ParakeetV3 {
-        return models_dir.join(Q8_FILENAME);
+    if preset.uses_root_cache() {
+        return models_dir.join(preset.filename());
     }
     let (owner, repo) = preset.repo().split_once('/').expect("preset owner/repo");
     hub::hub_cache_dir(models_dir, owner, repo, preset.revision(), filename).join(filename)
@@ -324,34 +333,20 @@ fn run_preset(
     Ok(dest)
 }
 
-fn preset_f16_filename(preset: ModelPreset) -> &'static str {
-    match preset {
-        ModelPreset::ParakeetV2 => "parakeet-tdt-0.6b-v2.gguf",
-        ModelPreset::ParakeetV3 => F16_FILENAME,
-        ModelPreset::Qwen3Asr06b => "qwen3-asr-0.6b.gguf",
-        ModelPreset::Qwen3Asr17b => "qwen3-asr-1.7b-f16.gguf",
-        ModelPreset::CohereTranscribe2Nano => "cohere-transcribe-2-nano-f16.gguf",
-        ModelPreset::CohereTranscribe2 => "cohere-transcribe-2-f16.gguf",
-        ModelPreset::ParakeetUltra => "parakeet-ultra-f16.gguf",
-        ModelPreset::ParakeetRedux => "parakeet-redux-f16.gguf",
-    }
-}
-
+// Hosted Q6_K uses the hosted-artifact path; a local Q6_K sits in the Hub cache
+// directory keyed by the hosted F16 it is quantized from.
 fn preset_q6_cache_path(models_dir: &Path, preset: ModelPreset) -> PathBuf {
-    let (owner, repo) = preset.repo().split_once('/').expect("preset owner/repo");
-    hub::hub_cache_dir(
-        models_dir,
-        owner,
-        repo,
-        preset.revision(),
-        preset_f16_filename(preset),
-    )
-    .join(
-        preset
-            .filename()
-            .to_ascii_lowercase()
-            .replace("-q8_0.gguf", "-q6_k.gguf"),
-    )
+    match preset.q6_artifact() {
+        Q6Artifact::Hosted(filename) => hosted_preset_cache_path(models_dir, preset, filename),
+        Q6Artifact::Quantize {
+            f16_filename,
+            q6_filename,
+        } => {
+            let (owner, repo) = preset.repo().split_once('/').expect("preset owner/repo");
+            hub::hub_cache_dir(models_dir, owner, repo, preset.revision(), f16_filename)
+                .join(q6_filename)
+        }
+    }
 }
 
 /// Check offline whether a Q6_K preset needs a quantizer installed.
@@ -367,9 +362,13 @@ fn preset_q6_cache_path(models_dir: &Path, preset: ModelPreset) -> PathBuf {
 /// Returns installation instructions if an uncached preset needs local
 /// quantization and a helper cannot be found beside Parakit or on PATH.
 pub fn ensure_q6_quantizer(models_dir: &Path, preset: ModelPreset) -> Result<()> {
-    if preset.hosted_q6_filename().is_none() && !preset_q6_cache_path(models_dir, preset).is_file()
-    {
-        find_quantizers()?;
+    match preset.q6_artifact() {
+        Q6Artifact::Hosted(_) => {}
+        Q6Artifact::Quantize { .. } => {
+            if !preset_q6_cache_path(models_dir, preset).is_file() {
+                find_quantizers()?;
+            }
+        }
     }
     Ok(())
 }
@@ -383,14 +382,16 @@ fn run_preset_q6<G>(
     begin_quantization: impl FnOnce() -> Result<G>,
     cancelled: Option<&dyn Fn() -> bool>,
 ) -> Result<PathBuf> {
-    if let Some(filename) = preset.hosted_q6_filename() {
-        return run_preset(options, endpoint, token, preset, filename, models_dir);
-    }
+    let f16_filename = match preset.q6_artifact() {
+        Q6Artifact::Hosted(filename) => {
+            return run_preset(options, endpoint, token, preset, filename, models_dir);
+        }
+        Q6Artifact::Quantize { f16_filename, .. } => f16_filename,
+    };
     let q6 = preset_q6_cache_path(models_dir, preset);
     let dir = q6.parent().expect("preset cache parent");
     std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
     let _lock = acquire_artifact_lock(&q6)?;
-    let f16_filename = preset_f16_filename(preset);
     let f16 = dir.join(f16_filename);
     // A custom Hub fetch may own the published F16 path; keep preparation private.
     let temporary_f16 = artifact_sidecar_path(&f16, ".q6-source");
@@ -448,7 +449,7 @@ fn run_official_nemo(
     let paths = FetchPaths {
         nemo: models_dir.join(NEMO_FILENAME),
         f16: models_dir.join(F16_FILENAME),
-        q8: models_dir.join(Q8_FILENAME),
+        q8: preset_cache_path(&models_dir, OFFICIAL_NEMO_PRESET),
     };
     run_official_nemo_with_paths(options, endpoint, token, keep_nemo, keep_f16, paths)
 }

@@ -16,4 +16,5 @@ pub mod qwen;
 pub use family::BackendFamily;
 pub use preset::{
     resolve_model_selection, CheckpointSource, ModelPreset, ModelQuantization, ModelSelection,
+    Q6Artifact,
 };

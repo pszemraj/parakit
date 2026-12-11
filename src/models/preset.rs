@@ -95,14 +95,30 @@ pub enum CheckpointSource {
     },
 }
 
+/// How `--quantize q6_k` obtains a preset's Q6_K GGUF.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Q6Artifact {
+    /// The provider hosts a Q6_K file with this name in the preset's repository.
+    Hosted(&'static str),
+    /// Download the hosted F16 GGUF and quantize it to Q6_K locally.
+    Quantize {
+        /// Hosted F16 file name; it also keys the Q6_K cache directory.
+        f16_filename: &'static str,
+        /// Local Q6_K output file name.
+        q6_filename: &'static str,
+    },
+}
+
 /// Hosted and original-checkpoint metadata for one named preset.
 struct PresetMetadata {
     id: &'static str,
     repo: &'static str,
     filename: &'static str,
-    hosted_q6_filename: Option<&'static str>,
+    q6: Q6Artifact,
     revision: &'static str,
     checkpoint: CheckpointSource,
+    /// Keep the Q8_0 file at the cache root, the legacy Parakeet v3 location.
+    root_cache: bool,
     backend: BackendFamily,
 }
 
@@ -115,90 +131,116 @@ impl ModelPreset {
                 id: "parakeet-v2",
                 repo: "cstr/parakeet-tdt-0.6b-v2-GGUF",
                 filename: "parakeet-tdt-0.6b-v2-q8_0.gguf",
-                hosted_q6_filename: None,
+                q6: Q6Artifact::Quantize {
+                    f16_filename: "parakeet-tdt-0.6b-v2.gguf",
+                    q6_filename: "parakeet-tdt-0.6b-v2-q6_k.gguf",
+                },
                 revision: "8878172f3c45ba231fac8cfd4aff2542b13bc875",
                 checkpoint: CheckpointSource::HostedOnly,
+                root_cache: false,
                 backend: BackendFamily::Parakeet,
             },
             Self::ParakeetV3 => &PresetMetadata {
                 id: "parakeet-v3",
                 repo: "pszemraj/parakeet-tdt-0.6b-v3-gguf",
-                filename: Q8_FILENAME,
-                hosted_q6_filename: None,
+                filename: "parakeet-tdt-0.6b-v3-Q8_0.gguf",
+                q6: Q6Artifact::Quantize {
+                    f16_filename: "parakeet-tdt-0.6b-v3-F16.gguf",
+                    q6_filename: "parakeet-tdt-0.6b-v3-q6_k.gguf",
+                },
                 revision: "main",
                 checkpoint: CheckpointSource::OfficialNemo,
+                root_cache: true,
                 backend: BackendFamily::Parakeet,
             },
             Self::Qwen3Asr06b => &PresetMetadata {
                 id: "qwen3-asr-0.6b",
                 repo: "cstr/qwen3-asr-0.6b-GGUF",
                 filename: "qwen3-asr-0.6b-q8_0.gguf",
-                hosted_q6_filename: None,
+                q6: Q6Artifact::Quantize {
+                    f16_filename: "qwen3-asr-0.6b.gguf",
+                    q6_filename: "qwen3-asr-0.6b-q6_k.gguf",
+                },
                 revision: "58bd3202f835f46b24b17142cb503b0860c737a5",
                 checkpoint: CheckpointSource::Hub {
                     repo: "Qwen/Qwen3-ASR-0.6B",
                     revision: "5eb144179a02acc5e5ba31e748d22b0cf3e303b0",
                 },
+                root_cache: false,
                 backend: BackendFamily::Qwen3,
             },
             Self::Qwen3Asr17b => &PresetMetadata {
                 id: "qwen3-asr-1.7b",
                 repo: "cstr/qwen3-asr-1.7b-GGUF",
                 filename: "qwen3-asr-1.7b-q8_0.gguf",
-                hosted_q6_filename: None,
+                q6: Q6Artifact::Quantize {
+                    f16_filename: "qwen3-asr-1.7b-f16.gguf",
+                    q6_filename: "qwen3-asr-1.7b-q6_k.gguf",
+                },
                 revision: "674df5d44b50a63e7102a18895ed20e3f91de301",
                 checkpoint: CheckpointSource::Hub {
                     repo: "Qwen/Qwen3-ASR-1.7B",
                     revision: "7278e1e70fe206f11671096ffdd38061171dd6e5",
                 },
+                root_cache: false,
                 backend: BackendFamily::Qwen3,
             },
             Self::CohereTranscribe2Nano => &PresetMetadata {
                 id: "cohere-transcribe-2-nano",
                 repo: "cstr/cohere-transcribe-2.0-nano-GGUF",
                 filename: "cohere-transcribe-2-nano-q8_0.gguf",
-                hosted_q6_filename: Some("cohere-transcribe-2-nano-q6_k.gguf"),
+                q6: Q6Artifact::Hosted("cohere-transcribe-2-nano-q6_k.gguf"),
                 revision: "e6ea048e799a67d0d41085ccb48d72f34a6aaecb",
                 checkpoint: CheckpointSource::Hub {
                     repo: "CohereLabs/cohere-transcribe-2.0-nano",
                     revision: "5c711e69110b7a9759876fe2e1ad4d831ab7bdc8",
                 },
+                root_cache: false,
                 backend: BackendFamily::CohereV2,
             },
             Self::CohereTranscribe2 => &PresetMetadata {
                 id: "cohere-transcribe-2",
                 repo: "cstr/cohere-transcribe-2.0-GGUF",
                 filename: "cohere-transcribe-2-q8_0.gguf",
-                hosted_q6_filename: Some("cohere-transcribe-2-q6_k.gguf"),
+                q6: Q6Artifact::Hosted("cohere-transcribe-2-q6_k.gguf"),
                 revision: "22225efed010d41d55c7b6e188111088fab07be4",
                 checkpoint: CheckpointSource::Hub {
                     repo: "CohereLabs/cohere-transcribe-2.0",
                     revision: "48365bd792a8542f8a833ee468c261106a9dc80d",
                 },
+                root_cache: false,
                 backend: BackendFamily::CohereV2,
             },
             Self::ParakeetUltra => &PresetMetadata {
                 id: "parakeet-ultra",
                 repo: "cstr/parakeet-ultra-GGUF",
                 filename: "parakeet-ultra-q8_0.gguf",
-                hosted_q6_filename: None,
+                q6: Q6Artifact::Quantize {
+                    f16_filename: "parakeet-ultra-f16.gguf",
+                    q6_filename: "parakeet-ultra-q6_k.gguf",
+                },
                 revision: "252cd632a21e98ba5edbdeb61c7274d01c54cb73",
                 checkpoint: CheckpointSource::Hub {
                     repo: "moondream/parakeet-ultra",
                     revision: "73175eb7aeb0d82f1e2a6b53b3aabc10a90bcd0b",
                 },
+                root_cache: false,
                 backend: BackendFamily::Parakeet,
             },
             Self::ParakeetRedux => &PresetMetadata {
                 id: "parakeet-redux",
                 repo: "cstr/parakeet-redux-GGUF",
                 filename: "parakeet-redux-q8_0.gguf",
-                hosted_q6_filename: None,
+                q6: Q6Artifact::Quantize {
+                    f16_filename: "parakeet-redux-f16.gguf",
+                    q6_filename: "parakeet-redux-q6_k.gguf",
+                },
                 revision: "3f288b7fb33caff80f1424bd5ea1cecaf9808209",
                 checkpoint: CheckpointSource::Hub {
                     repo: "moondream/parakeet-redux",
                     revision: "2bf128600aac4b16946f7ed8372e56117fe5e23b",
                 },
+                root_cache: false,
                 backend: BackendFamily::Parakeet,
             },
         }
@@ -231,10 +273,20 @@ impl ModelPreset {
         self.metadata().filename
     }
 
+    /// Return how this preset's Q6_K GGUF is obtained.
+    ///
     /// # Returns
-    /// The exact hosted Q6_K filename when the preset has one.
-    pub const fn hosted_q6_filename(self) -> Option<&'static str> {
-        self.metadata().hosted_q6_filename
+    /// The hosted Q6_K file name, or the hosted F16 and local Q6_K names to quantize.
+    pub const fn q6_artifact(self) -> Q6Artifact {
+        self.metadata().q6
+    }
+
+    /// Return whether the hosted Q8_0 file lives at the cache root.
+    ///
+    /// # Returns
+    /// `true` only for Parakeet v3's legacy flat location; other presets use a Hub cache directory.
+    pub const fn uses_root_cache(self) -> bool {
+        self.metadata().root_cache
     }
 
     /// Return the selected hosted artifact revision.
@@ -317,9 +369,6 @@ pub fn resolve_model_selection(
         .unwrap_or(ModelSelection::Preset(ModelPreset::default())))
 }
 
-/// File name for the original Parakeet v3 Q8_0 GGUF, kept at the cache root.
-pub const Q8_FILENAME: &str = "parakeet-tdt-0.6b-v3-Q8_0.gguf";
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -362,19 +411,35 @@ mod tests {
                 _ => BackendFamily::Parakeet,
             };
             assert_eq!(preset.backend(), backend);
-            if let Some(filename) = preset.hosted_q6_filename() {
-                assert!(
-                    filename.ends_with("-q6_k.gguf"),
-                    "{id}: hosted Q6_K filename"
-                );
-                assert_eq!(backend, BackendFamily::CohereV2, "{id}: hosted Q6_K family");
-            } else {
-                assert_ne!(
-                    backend,
-                    BackendFamily::CohereV2,
-                    "{id}: hosted Q6_K missing"
-                );
+            match preset.q6_artifact() {
+                Q6Artifact::Hosted(filename) => {
+                    assert!(
+                        filename.ends_with("-q6_k.gguf"),
+                        "{id}: hosted Q6_K filename"
+                    );
+                    assert_eq!(backend, BackendFamily::CohereV2, "{id}: hosted Q6_K family");
+                }
+                Q6Artifact::Quantize {
+                    f16_filename,
+                    q6_filename,
+                } => {
+                    assert_ne!(
+                        backend,
+                        BackendFamily::CohereV2,
+                        "{id}: hosted Q6_K missing"
+                    );
+                    assert!(f16_filename.ends_with(".gguf"), "{id}: hosted F16 filename");
+                    assert!(
+                        q6_filename.ends_with("-q6_k.gguf"),
+                        "{id}: local Q6_K filename"
+                    );
+                }
             }
+            assert_eq!(
+                preset.uses_root_cache(),
+                preset == ModelPreset::ParakeetV3,
+                "{id}: only Parakeet v3 keeps its Q8_0 at the cache root"
+            );
             if preset == ModelPreset::ParakeetV3 {
                 assert_eq!(preset.revision(), "main");
             } else {
