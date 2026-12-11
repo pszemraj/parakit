@@ -327,27 +327,26 @@ fn run_rules_command(cli: &Cli, rules_cli: &RulesCli) -> Result<()> {
 /// Returns an error for source-only options that do not apply to the selected model.
 fn resolve_fetch_source(cli: &FetchCli) -> Result<FetchSource> {
     if cli.from_source {
+        use parakit::models::CheckpointSource;
         let preset = cli.model_preset.unwrap_or_default();
-        if preset == ModelPreset::ParakeetV2 {
-            anyhow::bail!("parakeet-v2 source rebuilding is not available; use its hosted Q8_0 or --quantize q6_k");
-        }
-        if preset == ModelPreset::ParakeetV3 {
-            if cli.checkpoint_dir.is_some() {
-                anyhow::bail!("--checkpoint-dir requires a Hugging Face checkpoint preset");
+        return match preset.checkpoint_source() {
+            CheckpointSource::HostedOnly => anyhow::bail!("{preset} source rebuilding is not available; use its hosted Q8_0 or --quantize q6_k"),
+            CheckpointSource::OfficialNemo if cli.checkpoint_dir.is_some() => {
+                anyhow::bail!("--checkpoint-dir requires a Hugging Face checkpoint preset")
             }
-            return Ok(FetchSource::OfficialNemo {
+            CheckpointSource::OfficialNemo => Ok(FetchSource::OfficialNemo {
                 keep_nemo: cli.keep_nemo,
                 keep_f16: cli.keep_f16,
-            });
-        }
-        if cli.keep_nemo {
-            anyhow::bail!("--keep-nemo applies only to the parakeet-v3 source rebuild");
-        }
-        return Ok(FetchSource::PresetSource {
-            preset,
-            checkpoint_dir: cli.checkpoint_dir.clone(),
-            keep_f16: cli.keep_f16,
-        });
+            }),
+            CheckpointSource::Hub { .. } if cli.keep_nemo => {
+                anyhow::bail!("--keep-nemo applies only to the parakeet-v3 source rebuild")
+            }
+            CheckpointSource::Hub { .. } => Ok(FetchSource::PresetSource {
+                preset,
+                checkpoint_dir: cli.checkpoint_dir.clone(),
+                keep_f16: cli.keep_f16,
+            }),
+        };
     }
     if cli.quantize == Some(ModelQuantization::Q6K) {
         return Ok(FetchSource::PresetQ6(cli.model_preset.unwrap_or_default()));

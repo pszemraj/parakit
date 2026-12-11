@@ -1,6 +1,7 @@
 //! Hosted preset acquisition and cache regressions.
 
 use super::*;
+use crate::models::CheckpointSource;
 
 #[test]
 fn all_presets_reuse_cached_artifacts_without_network() {
@@ -250,12 +251,11 @@ fn preset_artifacts_and_source_revisions_exist_on_hub() {
             .into_iter()
             .flatten()
             .map(|filename| (preset.repo(), preset.revision(), Some(filename)));
-        for (repo, revision, filename) in hosted.chain(
-            preset
-                .source_repo()
-                .zip(preset.source_revision())
-                .map(|(repo, revision)| (repo, revision, None)),
-        ) {
+        let checkpoint = match preset.checkpoint_source() {
+            CheckpointSource::Hub { repo, revision } => Some((repo, revision, None)),
+            CheckpointSource::HostedOnly | CheckpointSource::OfficialNemo => None,
+        };
+        for (repo, revision, filename) in hosted.chain(checkpoint) {
             let url = format!(
                 "{}/api/models/{repo}/revision/{revision}",
                 net::HF_DEFAULT_ENDPOINT

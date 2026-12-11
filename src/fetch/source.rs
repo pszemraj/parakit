@@ -5,7 +5,7 @@ use super::{
     acquire_artifact_lock, clean_model_intermediate, convert_f16, ensure_q8, find_quantizers,
     preset_cache_path, python_with_imports, run_command, tool_path, FetchOptions,
 };
-use crate::models::{BackendFamily, ModelPreset};
+use crate::models::{BackendFamily, CheckpointSource, ModelPreset};
 use anyhow::{bail, Context, Result};
 use std::fs;
 use std::io::{self, Write};
@@ -46,9 +46,12 @@ pub(super) fn run(
     keep_f16: bool,
     models_dir: &Path,
 ) -> Result<PathBuf> {
-    let repo = preset
-        .source_repo()
-        .context("Parakeet v3 source conversion uses the existing NVIDIA .nemo workflow")?;
+    let (repo, revision) = match preset.checkpoint_source() {
+        CheckpointSource::Hub { repo, revision } => (repo, revision),
+        CheckpointSource::HostedOnly | CheckpointSource::OfficialNemo => {
+            bail!("Parakeet v3 source conversion uses the existing NVIDIA .nemo workflow")
+        }
+    };
     let q8 = preset_cache_path(models_dir, preset);
     let dest_dir = q8.parent().expect("preset cache parent");
     std::fs::create_dir_all(dest_dir).with_context(|| format!("create {}", dest_dir.display()))?;
@@ -73,7 +76,6 @@ pub(super) fn run(
 
     let quantizers = find_quantizers()?;
     if convert {
-        let revision = preset.source_revision().expect("source preset revision");
         let downloaded_dir = models_dir
             .join("checkpoints")
             .join(preset.id())
@@ -427,7 +429,10 @@ mod tests {
                 "--hf",
             ),
         ] {
-            assert_eq!(preset.source_repo(), Some(repo));
+            let CheckpointSource::Hub { repo: actual, .. } = preset.checkpoint_source() else {
+                panic!("{preset:?}: expected a Hugging Face checkpoint");
+            };
+            assert_eq!(actual, repo);
             let (script, flag, _) = converter_recipe(preset.backend());
             assert_eq!((script, flag), (converter, input_flag));
             let q8 = preset_cache_path(Path::new("models"), preset);
@@ -439,7 +444,10 @@ mod tests {
                     .as_str()
             );
         }
-        assert_eq!(ModelPreset::ParakeetV3.source_repo(), None);
+        assert_eq!(
+            ModelPreset::ParakeetV3.checkpoint_source(),
+            CheckpointSource::OfficialNemo
+        );
     }
 
     #[test]
@@ -464,7 +472,10 @@ mod tests {
             let f16_path = f16_path(&q8);
             assert_eq!(f16_path.file_name().unwrap(), f16, "{preset:?}");
             assert_eq!(f16_path.parent(), q8.parent(), "{preset:?}");
-            assert!(preset.source_repo().is_some(), "{preset:?}");
+            assert!(
+                matches!(preset.checkpoint_source(), CheckpointSource::Hub { .. }),
+                "{preset:?}"
+            );
         }
     }
 

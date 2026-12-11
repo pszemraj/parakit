@@ -79,6 +79,22 @@ pub enum ModelPreset {
     ParakeetRedux,
 }
 
+/// Where `parakit fetch --from-source` gets a preset's original checkpoint.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CheckpointSource {
+    /// No source rebuild exists; only the hosted GGUF can be fetched.
+    HostedOnly,
+    /// Rebuild from NVIDIA's official `.nemo` checkpoint.
+    OfficialNemo,
+    /// Convert a pinned Hugging Face checkpoint snapshot.
+    Hub {
+        /// Checkpoint repository as `owner/name`.
+        repo: &'static str,
+        /// Pinned checkpoint commit.
+        revision: &'static str,
+    },
+}
+
 /// Hosted and original-checkpoint metadata for one named preset.
 struct PresetMetadata {
     id: &'static str,
@@ -86,8 +102,7 @@ struct PresetMetadata {
     filename: &'static str,
     hosted_q6_filename: Option<&'static str>,
     revision: &'static str,
-    source_revision: Option<&'static str>,
-    source_repo: Option<&'static str>,
+    checkpoint: CheckpointSource,
     backend: BackendFamily,
 }
 
@@ -102,8 +117,7 @@ impl ModelPreset {
                 filename: "parakeet-tdt-0.6b-v2-q8_0.gguf",
                 hosted_q6_filename: None,
                 revision: "8878172f3c45ba231fac8cfd4aff2542b13bc875",
-                source_revision: None,
-                source_repo: None,
+                checkpoint: CheckpointSource::HostedOnly,
                 backend: BackendFamily::Parakeet,
             },
             Self::ParakeetV3 => &PresetMetadata {
@@ -112,8 +126,7 @@ impl ModelPreset {
                 filename: Q8_FILENAME,
                 hosted_q6_filename: None,
                 revision: "main",
-                source_revision: None,
-                source_repo: None,
+                checkpoint: CheckpointSource::OfficialNemo,
                 backend: BackendFamily::Parakeet,
             },
             Self::Qwen3Asr06b => &PresetMetadata {
@@ -122,8 +135,10 @@ impl ModelPreset {
                 filename: "qwen3-asr-0.6b-q8_0.gguf",
                 hosted_q6_filename: None,
                 revision: "58bd3202f835f46b24b17142cb503b0860c737a5",
-                source_revision: Some("5eb144179a02acc5e5ba31e748d22b0cf3e303b0"),
-                source_repo: Some("Qwen/Qwen3-ASR-0.6B"),
+                checkpoint: CheckpointSource::Hub {
+                    repo: "Qwen/Qwen3-ASR-0.6B",
+                    revision: "5eb144179a02acc5e5ba31e748d22b0cf3e303b0",
+                },
                 backend: BackendFamily::Qwen3,
             },
             Self::Qwen3Asr17b => &PresetMetadata {
@@ -132,8 +147,10 @@ impl ModelPreset {
                 filename: "qwen3-asr-1.7b-q8_0.gguf",
                 hosted_q6_filename: None,
                 revision: "674df5d44b50a63e7102a18895ed20e3f91de301",
-                source_revision: Some("7278e1e70fe206f11671096ffdd38061171dd6e5"),
-                source_repo: Some("Qwen/Qwen3-ASR-1.7B"),
+                checkpoint: CheckpointSource::Hub {
+                    repo: "Qwen/Qwen3-ASR-1.7B",
+                    revision: "7278e1e70fe206f11671096ffdd38061171dd6e5",
+                },
                 backend: BackendFamily::Qwen3,
             },
             Self::CohereTranscribe2Nano => &PresetMetadata {
@@ -142,8 +159,10 @@ impl ModelPreset {
                 filename: "cohere-transcribe-2-nano-q8_0.gguf",
                 hosted_q6_filename: Some("cohere-transcribe-2-nano-q6_k.gguf"),
                 revision: "e6ea048e799a67d0d41085ccb48d72f34a6aaecb",
-                source_revision: Some("5c711e69110b7a9759876fe2e1ad4d831ab7bdc8"),
-                source_repo: Some("CohereLabs/cohere-transcribe-2.0-nano"),
+                checkpoint: CheckpointSource::Hub {
+                    repo: "CohereLabs/cohere-transcribe-2.0-nano",
+                    revision: "5c711e69110b7a9759876fe2e1ad4d831ab7bdc8",
+                },
                 backend: BackendFamily::CohereV2,
             },
             Self::CohereTranscribe2 => &PresetMetadata {
@@ -152,8 +171,10 @@ impl ModelPreset {
                 filename: "cohere-transcribe-2-q8_0.gguf",
                 hosted_q6_filename: Some("cohere-transcribe-2-q6_k.gguf"),
                 revision: "22225efed010d41d55c7b6e188111088fab07be4",
-                source_revision: Some("48365bd792a8542f8a833ee468c261106a9dc80d"),
-                source_repo: Some("CohereLabs/cohere-transcribe-2.0"),
+                checkpoint: CheckpointSource::Hub {
+                    repo: "CohereLabs/cohere-transcribe-2.0",
+                    revision: "48365bd792a8542f8a833ee468c261106a9dc80d",
+                },
                 backend: BackendFamily::CohereV2,
             },
             Self::ParakeetUltra => &PresetMetadata {
@@ -162,8 +183,10 @@ impl ModelPreset {
                 filename: "parakeet-ultra-q8_0.gguf",
                 hosted_q6_filename: None,
                 revision: "252cd632a21e98ba5edbdeb61c7274d01c54cb73",
-                source_revision: Some("73175eb7aeb0d82f1e2a6b53b3aabc10a90bcd0b"),
-                source_repo: Some("moondream/parakeet-ultra"),
+                checkpoint: CheckpointSource::Hub {
+                    repo: "moondream/parakeet-ultra",
+                    revision: "73175eb7aeb0d82f1e2a6b53b3aabc10a90bcd0b",
+                },
                 backend: BackendFamily::Parakeet,
             },
             Self::ParakeetRedux => &PresetMetadata {
@@ -172,8 +195,10 @@ impl ModelPreset {
                 filename: "parakeet-redux-q8_0.gguf",
                 hosted_q6_filename: None,
                 revision: "3f288b7fb33caff80f1424bd5ea1cecaf9808209",
-                source_revision: Some("2bf128600aac4b16946f7ed8372e56117fe5e23b"),
-                source_repo: Some("moondream/parakeet-redux"),
+                checkpoint: CheckpointSource::Hub {
+                    repo: "moondream/parakeet-redux",
+                    revision: "2bf128600aac4b16946f7ed8372e56117fe5e23b",
+                },
                 backend: BackendFamily::Parakeet,
             },
         }
@@ -220,22 +245,14 @@ impl ModelPreset {
         self.metadata().revision
     }
 
-    /// Return the original checkpoint revision used by source rebuilding.
-    ///
-    /// # Returns
-    /// A fixed Hugging Face checkpoint commit when applicable.
-    pub const fn source_revision(self) -> Option<&'static str> {
-        self.metadata().source_revision
-    }
-
-    /// Return the original Hugging Face checkpoint used for source conversion.
+    /// Return where a source rebuild gets this preset's original checkpoint.
     ///
     /// # Returns
     ///
-    /// The checkpoint repository for Qwen, Cohere, and Moondream. V3 uses NVIDIA's
-    /// `.nemo` workflow; v2 supports hosted GGUF acquisition only.
-    pub const fn source_repo(self) -> Option<&'static str> {
-        self.metadata().source_repo
+    /// A pinned Hugging Face checkpoint for Qwen, Cohere, and Moondream, NVIDIA's
+    /// `.nemo` workflow for v3, and no source rebuild for v2.
+    pub const fn checkpoint_source(self) -> CheckpointSource {
+        self.metadata().checkpoint
     }
 
     /// Return the CrispASR backend expected for this preset.
@@ -363,19 +380,16 @@ mod tests {
             } else {
                 assert!(pinned_revision(preset.revision()), "{id}: hosted revision");
             }
-            match (preset.source_repo(), preset.source_revision()) {
-                (Some(repo), Some(revision)) => {
+            match preset.checkpoint_source() {
+                CheckpointSource::HostedOnly => assert_eq!(preset, ModelPreset::ParakeetV2),
+                CheckpointSource::OfficialNemo => assert_eq!(preset, ModelPreset::ParakeetV3),
+                CheckpointSource::Hub { repo, revision } => {
                     assert!(repo_path(repo), "{id}: original checkpoint repository");
                     assert!(
                         pinned_revision(revision),
                         "{id}: original checkpoint revision"
                     );
                 }
-                (None, None) => assert!(matches!(
-                    preset,
-                    ModelPreset::ParakeetV2 | ModelPreset::ParakeetV3
-                )),
-                _ => panic!("{id}: original checkpoint repository and revision must be paired"),
             }
         }
         for unknown in ["qwen3", "parakeet", "Qwen3Asr06b", "qwen3-asr-0.6b-q4"] {
