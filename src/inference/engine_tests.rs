@@ -64,15 +64,22 @@ fn loaded_cohere_discards_chunks_that_end_without_eos() {
     // Capture native stderr to distinguish the prefill guard from a later failure.
     const CHILD: &str = "PARAKIT_TEST_COHERE_CAPS";
     if std::env::var_os(CHILD).is_none() {
-        let output = crate::test_support::exact_test_command(
-            "inference::engine::tests::loaded_cohere_discards_chunks_that_end_without_eos",
-        )
+        // libtest names omit the crate segment that `module_path!` starts with.
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let output = crate::test_support::exact_test_command(&format!(
+            "{module}::loaded_cohere_discards_chunks_that_end_without_eos"
+        ))
         .arg("--ignored")
         .env(CHILD, "1")
         .output()
         .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{stderr}");
+        assert!(
+            stdout.contains("running 1 test"),
+            "the child matched no test: {stdout}"
+        );
         assert!(stderr.contains("chunk ended without EOS"), "{stderr}");
         assert!(stderr.contains("no room after the prompt"), "{stderr}");
         return;
