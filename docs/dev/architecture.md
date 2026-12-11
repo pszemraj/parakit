@@ -108,8 +108,10 @@ The fetch dispatcher selects hosted download, local quantization, or checkpoint 
 | `src/build_info.rs` | Build-time CrispASR and ggml diagnostics. |
 | `src/inference/gpu.rs`, `build/native/ggml_device_shim.cpp` | Bundled ggml device listing through the C++ device shim. |
 | `src/inference/warmup.rs` | Qwen speech readiness and synthetic probes for other families. |
-| `src/inference/` | [CrispASR](https://github.com/CrispStrobe/CrispASR) session ownership, startup defaults (explicit overrides retained), scoped Qwen context, short-audio padding, and raw-ABI CPU/GPU session opening, plus the shared `TARGET_RATE` sample-rate constant. `mod.rs` re-exports the public API. See the [Qwen comparison guide](quality.md#qwen-and-moondream-comparisons) for windowed audio attention. |
-| `src/inference/session.rs` | Raw-ABI session opening and the local FFI helpers. |
+| `src/inference/{mod,engine}.rs` | [CrispASR](https://github.com/CrispStrobe/CrispASR) session ownership, the public re-exports, and the shared `TARGET_RATE` sample-rate constant. |
+| `src/inference/context.rs` | Scoped Qwen context with its retry fallback, and short-audio padding. See the [Qwen comparison guide](quality.md#qwen-and-moondream-comparisons) for windowed audio attention. |
+| `src/inference/{options,runtime}.rs` | Per-family native controls with readiness option restoration, and startup defaults (explicit overrides retained), device modes, and thread counts. |
+| `src/inference/session.rs` | Raw-ABI CPU/GPU session opening and the local FFI helpers. |
 | `src/{lib,checksum,test_support}.rs` | Library crate root, digest helpers, and unit-test fixtures. |
 | `src/rules/{engine,defaults,passes,user}.rs` | Transcript cleanup pipeline, profiles, built-in rule table, procedural passes, and user rules from `config.toml`. |
 | `src/rules/{numbers,number_guards,number_labels,number_quantities,number_versions,number_words}.rs` | Shared numeric tokenization and rendering, quantity extents and connected bounds, protected quantities, calendar years, versions, and number-word/unit vocabulary. |

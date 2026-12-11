@@ -32,6 +32,9 @@ struct CrispAsrOpenParamsV1 {
     reserved: [c_int; 6],
 }
 
+/// Largest CPU thread count parakit accepts. CrispASR's session-open entry points take a C `int`, so config load and `--threads` reject larger values before any model is fetched or opened.
+pub const MAX_THREADS: usize = std::ffi::c_int::MAX as usize;
+
 /// Convert a thread count to the C `int` that every CrispASR session-open entry point takes.
 ///
 /// # Arguments
@@ -302,5 +305,18 @@ pub(crate) fn c_string_lossy(ptr: *const c_char) -> String {
         unsafe { CStr::from_ptr(ptr) }
             .to_string_lossy()
             .into_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crispasr_thread_count_accepts_the_c_int_range_only() {
+        let max = usize::try_from(i32::MAX).unwrap();
+        assert_eq!(crispasr_thread_count(1), Ok(1));
+        assert_eq!(crispasr_thread_count(max), Ok(i32::MAX));
+        assert!(crispasr_thread_count(max + 1).is_err());
     }
 }
