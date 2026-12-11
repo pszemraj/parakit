@@ -112,9 +112,11 @@ impl Engine {
         configure_inference(&session, backend_family, options)?;
         let backend = session.backend();
         let backend_family = BackendFamily::from_crispasr_str(&backend);
-        let qwen = (backend_family == Some(BackendFamily::Qwen3)).then(|| options.qwen.clone());
-        let cohere =
-            (backend_family == Some(BackendFamily::CohereV2)).then(|| options.cohere.clone());
+        let (qwen, cohere) = match backend_family {
+            Some(BackendFamily::Qwen3) => (Some(options.qwen.clone()), None),
+            Some(BackendFamily::CohereV2) => (None, Some(options.cohere.clone())),
+            Some(BackendFamily::Parakeet) | None => (None, None),
+        };
         Ok(Self {
             session,
             backend,
@@ -160,6 +162,13 @@ impl Engine {
     /// The supported family, or `None` for another local CrispASR backend.
     pub fn backend_family(&self) -> Option<BackendFamily> {
         self.backend_family
+    }
+
+    /// # Returns
+    /// Whether the loaded model accepts prior dictation as context.
+    pub fn supports_prior_context(&self) -> bool {
+        self.backend_family
+            .is_some_and(BackendFamily::supports_prior_context)
     }
 
     /// Return the resolved Qwen controls, absent for other backends.
@@ -258,8 +267,7 @@ impl Engine {
     ) -> Result<(String, ContextUsage)> {
         transcribe_scoped(
             &self.session,
-            self.backend_family
-                .is_some_and(BackendFamily::supports_prior_context),
+            self.supports_prior_context(),
             raw_qwen_context_enabled(),
             pcm,
             context,

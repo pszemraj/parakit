@@ -33,7 +33,7 @@ impl InferenceOptions {
         match family {
             Some(BackendFamily::Qwen3) => self.qwen.validate(),
             Some(BackendFamily::CohereV2) => self.cohere.validate(),
-            _ => Ok(()),
+            Some(BackendFamily::Parakeet) | None => Ok(()),
         }
     }
 }
@@ -85,7 +85,7 @@ pub(super) fn configure_inference(
             .map_err(anyhow::Error::msg)
             .context("could not configure Cohere inference")
         }
-        _ => Ok(()),
+        Some(BackendFamily::Parakeet) | None => Ok(()),
     }
 }
 

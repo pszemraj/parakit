@@ -524,9 +524,7 @@ fn run_daemon(
         .map(|meta| format!(" ({})", format_file_size(meta.len())))
         .unwrap_or_default();
     let model_dtype = format!("{dtype}{size}");
-    let context_shortcut_enabled = engine
-        .backend_family()
-        .is_some_and(BackendFamily::supports_prior_context)
+    let context_shortcut_enabled = engine.supports_prior_context()
         && config
             .qwen
             .context_shortcut_enabled(config.daemon.effective_transcript_history());
