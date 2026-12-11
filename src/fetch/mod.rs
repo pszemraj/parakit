@@ -299,11 +299,16 @@ pub fn preset_cache_path(models_dir: &Path, preset: ModelPreset) -> PathBuf {
     hosted_preset_cache_path(models_dir, preset, preset.filename())
 }
 
+// Every built-in preset names its Hub repository as `owner/repo`.
+fn preset_owner_repo(preset: ModelPreset) -> (&'static str, &'static str) {
+    preset.repo().split_once('/').expect("preset owner/repo")
+}
+
 fn hosted_preset_cache_path(models_dir: &Path, preset: ModelPreset, filename: &str) -> PathBuf {
     if preset.uses_root_cache() {
         return models_dir.join(preset.filename());
     }
-    let (owner, repo) = preset.repo().split_once('/').expect("preset owner/repo");
+    let (owner, repo) = preset_owner_repo(preset);
     hub::hub_cache_dir(models_dir, owner, repo, preset.revision(), filename).join(filename)
 }
 
@@ -323,7 +328,7 @@ fn run_preset(
         return Ok(dest);
     }
 
-    let (owner, repo) = preset.repo().split_once('/').expect("preset owner/repo");
+    let (owner, repo) = preset_owner_repo(preset);
     let url = hub::resolve_url(endpoint, owner, repo, preset.revision(), filename);
     let client = net::build_client()?;
     let bearer = net::bearer_for(&url, endpoint, token);
@@ -342,7 +347,7 @@ fn preset_q6_cache_path(models_dir: &Path, preset: ModelPreset) -> PathBuf {
             f16_filename,
             q6_filename,
         } => {
-            let (owner, repo) = preset.repo().split_once('/').expect("preset owner/repo");
+            let (owner, repo) = preset_owner_repo(preset);
             hub::hub_cache_dir(models_dir, owner, repo, preset.revision(), f16_filename)
                 .join(q6_filename)
         }
@@ -407,7 +412,7 @@ fn run_preset_q6<G>(
     let source = if !options.force && use_cached_download(options, &f16, None)? {
         &f16
     } else {
-        let (owner, repo) = preset.repo().split_once('/').expect("preset owner/repo");
+        let (owner, repo) = preset_owner_repo(preset);
         let url = hub::resolve_url(endpoint, owner, repo, preset.revision(), f16_filename);
         let client = net::build_client()?;
         options.downloading(&url);
