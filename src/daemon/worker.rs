@@ -141,7 +141,10 @@ trait WorkerEngine {
     /// Reports session or inference failures to the worker's completion path.
     fn transcribe(&self, pcm: &[f32], context: Option<&str>) -> Result<(String, ContextUsage)>;
 
-    /// Whether this engine supports prior-dictation context.
+    /// Whether this session can take prior-dictation context.
+    ///
+    /// This is the session capability only. The dictation-count, history, and
+    /// age limits are enforced by the history store returning no context.
     ///
     /// # Returns
     /// True only for Qwen3-ASR sessions.

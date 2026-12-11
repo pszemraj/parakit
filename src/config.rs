@@ -238,6 +238,9 @@ impl QwenConfig {
         self.context_dictations() != 0 && history_limit != 0
     }
 
+    /// Decides startup registration of the extra context chord only; the worker
+    /// re-checks the session capability for every capture.
+    ///
     /// # Returns
     /// Whether the extra context shortcut adds a mode: context is available and
     /// the original shortcut does not already request it.

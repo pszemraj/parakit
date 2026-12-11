@@ -56,7 +56,7 @@ impl ContextSession for OwnedSession {
 
 /// Scope optional context to one inference and retry once without it when it misbehaves.
 ///
-/// Context is used only on a Qwen session with raw context routing enabled and
+/// Context is used only on a session whose backend supports it (Qwen) with raw context routing enabled and
 /// at least [`MIN_INFERENCE_SAMPLES`] of audio. The native error cannot say why a
 /// contextual call failed, so any contextual error, whitespace-only output, or
 /// copied output is retried once without context. A failed clear leaves the
@@ -65,7 +65,7 @@ impl ContextSession for OwnedSession {
 /// # Arguments
 ///
 /// * `session` - Native session that runs inference and holds the context.
-/// * `qwen` - Whether the session is Qwen, which is the only family that takes prior context.
+/// * `supports_context` - Whether the session's backend takes prior context (`supports_prior_context`), which is Qwen only. This decides whether this session can use the requested context for this audio.
 /// * `raw_context` - Whether the native runtime routes the context text as raw context.
 /// * `pcm` - Mono 16 kHz samples; padded when shorter than one second.
 /// * `context` - Prior dictation text, ignored when unusable.
@@ -80,15 +80,15 @@ impl ContextSession for OwnedSession {
 /// error when one triggered the retry), or failure to clear the session's context.
 pub(super) fn transcribe_scoped<S: ContextSession>(
     session: &S,
-    qwen: bool,
+    supports_context: bool,
     raw_context: bool,
     pcm: &[f32],
     context: Option<&str>,
 ) -> Result<(String, ContextUsage)> {
     let mut context = context.filter(|text| {
-        !text.is_empty() && qwen && raw_context && pcm.len() >= MIN_INFERENCE_SAMPLES
+        !text.is_empty() && supports_context && raw_context && pcm.len() >= MIN_INFERENCE_SAMPLES
     });
-    let restore = qwen.then(|| QwenContextRestore {
+    let restore = supports_context.then(|| QwenContextRestore {
         session,
         active: true,
     });

@@ -53,7 +53,8 @@ pub(super) fn run_ptt_audio_simulation(
     ));
     let OpenedEngine { engine, recipe, .. } =
         open_cli_engine(start, config, verbose, cli.quiet || !verbose, &log, None)?;
-    let context_enabled = engine.supports_prior_context()
+    // Plain captures carry context only on the default hotkey; this only exempts the cross-cycle parity check.
+    let plain_captures_may_use_context = engine.supports_prior_context()
         && settings.context_on_default_hotkey
         && config
             .qwen
@@ -129,7 +130,9 @@ pub(super) fn run_ptt_audio_simulation(
                 // Same-process parity is a reload invariant, not a cross-build
                 // reference-transcript quality gate.
                 match &*baseline {
-                    Some(expected) if !context_enabled && expected != &transcript => {
+                    Some(expected)
+                        if !plain_captures_may_use_context && expected != &transcript =>
+                    {
                         anyhow::bail!("transcript changed on simulated cycle {cycle}")
                     }
                     None => *baseline = Some(transcript),

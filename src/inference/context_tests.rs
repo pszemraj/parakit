@@ -139,22 +139,22 @@ fn used(chars: usize, retried: bool) -> ContextUsage {
 fn filtered_context_runs_one_ordinary_inference_without_retry() {
     let long = vec![0.0; MIN_INFERENCE_SAMPLES];
     let short = vec![0.0; MIN_INFERENCE_SAMPLES - 1];
-    for (qwen, raw, pcm, context) in [
+    for (supports_context, raw, pcm, context) in [
         (true, true, &long, None),
         (true, true, &long, Some("")),
         (false, true, &long, Some(PRIOR)),
         (true, false, &long, Some(PRIOR)),
         (true, true, &short, Some(PRIOR)),
     ] {
-        let case = format!("{qwen} {raw} {} {context:?}", pcm.len());
+        let case = format!("{supports_context} {raw} {} {context:?}", pcm.len());
         let empty = FakeSession::with_outputs(&[Ok("  ")]);
-        let result = transcribe_scoped(&empty, qwen, raw, pcm, context).unwrap();
+        let result = transcribe_scoped(&empty, supports_context, raw, pcm, context).unwrap();
         assert_eq!(result, ("  ".to_string(), used(0, false)), "{case}");
         assert_eq!(empty.inferences(), 1, "{case}");
         let failed = FakeSession::with_outputs(&[Err("native failure")]);
-        let error = transcribe_scoped(&failed, qwen, raw, pcm, context).unwrap_err();
+        let error = transcribe_scoped(&failed, supports_context, raw, pcm, context).unwrap_err();
         assert_eq!(error.to_string(), "native failure", "{case}");
-        let expected: &[&str] = if qwen {
+        let expected: &[&str] = if supports_context {
             &["set:", "infer", "set:"]
         } else {
             &["infer"]

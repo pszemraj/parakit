@@ -14,6 +14,8 @@ If the helper fails to attach or `Ctrl+Space` passes through after an upgrade, f
 
 Check the [context shortcut and history requirements](models/qwen3-asr.md#prior-dictation-context) and look for a shortcut conflict on [Windows](windows-desktop.md#hotkey) or [X11](linux-desktop.md#shortcut-conflicts).
 
+Also check the launch environment. If [`CRISPASR_QWEN3_HOTWORDS_AS_CONTEXT`](configuration.md#crispasr_qwen3_hotwords_as_context) is set to `0`, Parakit transcribes without prior context even though the context shortcut still records an ordinary dictation.
+
 ## Literal Space Appears
 
 Follow the checks for [passive X11](linux-desktop.md#passive-x11-listen), [focused-field IBus](linux-desktop.md#ibus-setup), or the [evdev proxy](linux-desktop.md#evdev-proxy), depending on the active Linux backend.
