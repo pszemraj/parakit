@@ -126,6 +126,7 @@ fn main() {
         "src/parakeet_orchestrate.cpp",
         "src/cohere_v2.cpp",
         "src/core/mel.cpp",
+        "src/core/step_graph_cache.h",
         "src/core/gguf_loader.cpp",
         "src/core/gguf_file.h",
     ] {

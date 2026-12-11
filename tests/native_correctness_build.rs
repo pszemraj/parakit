@@ -12,6 +12,7 @@ const SOURCE: &str = include_str!("../vendor/CrispASR/src/crispasr_c_api.cpp");
 const PARAKEET_SOURCE: &str = include_str!("../vendor/CrispASR/src/parakeet_orchestrate.cpp");
 const COHERE_SOURCE: &str = include_str!("../vendor/CrispASR/src/cohere_v2.cpp");
 const MEL_SOURCE: &str = include_str!("../vendor/CrispASR/src/core/mel.cpp");
+const STEP_CACHE_SOURCE: &str = include_str!("../vendor/CrispASR/src/core/step_graph_cache.h");
 
 struct Scratch(PathBuf);
 
@@ -148,6 +149,32 @@ fn windows_line_endings_apply_the_same_corrections() {
         native_correctness::patch_mel_source(&MEL_SOURCE.replace('\n', "\r\n")).unwrap()
             == native_correctness::patch_mel_source(MEL_SOURCE).unwrap()
     );
+    assert!(
+        native_correctness::patch_step_cache_source(&STEP_CACHE_SOURCE.replace('\n', "\r\n"))
+            .unwrap()
+            == native_correctness::patch_step_cache_source(STEP_CACHE_SOURCE).unwrap()
+    );
+}
+
+#[test]
+fn decoder_cache_success_uses_info_logging_and_preserves_failure_diagnostics() {
+    let patched = native_correctness::patch_step_cache_source(STEP_CACHE_SOURCE).unwrap();
+    assert!(patched.contains("log_callback(GGML_LOG_LEVEL_INFO, notice, log_user_data)"));
+    let notice = "                n_builds++;";
+    assert_eq!(
+        patched.split_once(notice).unwrap().0,
+        STEP_CACHE_SOURCE.split_once(notice).unwrap().0.replace(
+            "namespace core_step_cache {",
+            "namespace parakit_step_cache {"
+        )
+    );
+    let after_notice = "                entries.push_back(std::move(e));";
+    assert_eq!(
+        patched.split_once(after_notice).unwrap().1,
+        STEP_CACHE_SOURCE.split_once(after_notice).unwrap().1
+    );
+    assert!(native_correctness::patch_step_cache_source(&patched).is_err());
+    assert!(native_correctness::patch_step_cache_source(&STEP_CACHE_SOURCE.repeat(2)).is_err());
 }
 
 #[test]
@@ -178,6 +205,8 @@ fn preparation_writes_only_the_output_copy() {
     let mel = source_dir.join("src/core/mel.cpp");
     fs::create_dir_all(mel.parent().unwrap()).unwrap();
     fs::write(&mel, MEL_SOURCE).unwrap();
+    let step_cache = source_dir.join("src/core/step_graph_cache.h");
+    fs::write(&step_cache, STEP_CACHE_SOURCE).unwrap();
     let output_dir = scratch.0.join("out");
     let generated = native_correctness::prepare(&source_dir, &output_dir).unwrap();
     assert!(generated.starts_with(&output_dir));
@@ -210,6 +239,11 @@ fn preparation_writes_only_the_output_copy() {
     assert_eq!(
         fs::read_to_string(generated.join("core/mel.cpp")).unwrap(),
         native_correctness::patch_mel_source(MEL_SOURCE).unwrap()
+    );
+    assert_eq!(fs::read_to_string(&step_cache).unwrap(), STEP_CACHE_SOURCE);
+    assert_eq!(
+        fs::read_to_string(generated.join("core/step_graph_cache.h")).unwrap(),
+        native_correctness::patch_step_cache_source(STEP_CACHE_SOURCE).unwrap()
     );
     let revised = format!("// revised source\n{SOURCE}");
     fs::write(&input, &revised).unwrap();

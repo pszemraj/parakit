@@ -34,6 +34,12 @@ pub fn prepare(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
         patch_cohere_source,
     )?;
     prepare_source(&source_dir, &output_dir, "core/mel.cpp", patch_mel_source)?;
+    prepare_source(
+        &source_dir,
+        &output_dir,
+        "core/step_graph_cache.h",
+        patch_step_cache_source,
+    )?;
     Ok(output_dir)
 }
 
@@ -78,6 +84,37 @@ pub fn patch_parakeet_source(source: &str) -> Result<String, String> {
     )
 }
 
+/// Route successful decoder-cache notices through the native INFO log callback.
+///
+/// # Returns
+/// A header copy that respects the daemon's log level without hiding warnings.
+///
+/// # Errors
+/// Reports a missing or duplicate notice anchor in the pinned source.
+pub fn patch_step_cache_source(source: &str) -> Result<String, String> {
+    let source = replace_once(
+        &source.replace("\r\n", "\n"),
+        "namespace core_step_cache {",
+        "namespace parakit_step_cache {",
+        "decoder-cache namespace",
+    )?;
+    // Other native backends include the original header. Give the corrected
+    // inline methods their own symbols rather than conflicting definitions.
+    replace_once(
+        &source,
+        r#"                std::fprintf(stderr, "%s: step-graph cache ACTIVE — built bucket Lk=%d (width=%d, %d built)\n", tag, lk,
+                             width > 0 ? width : kDefaultWidth, n_builds);"#,
+        r#"                ggml_log_callback log_callback;
+                void* log_user_data;
+                ggml_log_get(&log_callback, &log_user_data);
+                char notice[256];
+                std::snprintf(notice, sizeof(notice), "%s: step-graph cache ACTIVE — built bucket Lk=%d (width=%d, %d built)\n", tag, lk,
+                              width > 0 ? width : kDefaultWidth, n_builds);
+                log_callback(GGML_LOG_LEVEL_INFO, notice, log_user_data);"#,
+        "decoder-cache success notice",
+    )
+}
+
 /// Configure the Cohere CPU backends and reject incomplete transcriptions.
 ///
 /// # Arguments
@@ -93,7 +130,13 @@ pub fn patch_parakeet_source(source: &str) -> Result<String, String> {
 ///
 /// Reports missing or duplicate native source anchors.
 pub fn patch_cohere_source(source: &str) -> Result<String, String> {
-    let source = patch_cohere_threads(&source.replace("\r\n", "\n"))?;
+    let source = replace_once(
+        &source.replace("\r\n", "\n"),
+        "#include \"core/step_graph_cache.h\"",
+        "#include \"core/step_graph_cache.h\"\nnamespace core_step_cache = parakit_step_cache;",
+        "Cohere decoder-cache namespace",
+    )?;
+    let source = patch_cohere_threads(&source)?;
     patch_cohere_completion(&source)
 }
 
