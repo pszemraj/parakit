@@ -67,6 +67,49 @@ impl BackendFamily {
         }
     }
 
+    /// # Returns
+    /// The error text for model-specific flags applied to another model, or `None` if the
+    /// family has no model-specific flags.
+    const fn controls_requirement(self) -> Option<&'static str> {
+        match self {
+            Self::Parakeet => None,
+            Self::Qwen3 => Some("Qwen controls require a Qwen3-ASR model"),
+            Self::CohereV2 => Some("Cohere controls require a Cohere Transcribe 2 model"),
+        }
+    }
+
+    /// Check that explicitly requested model-specific controls apply to the model.
+    ///
+    /// # Arguments
+    /// * `requested` - Families whose controls were explicitly supplied, in reporting order.
+    /// * `model` - The model's family, or `None` for an unrecognized backend.
+    /// * `detected` - Raw backend label to append to the message for a detected GGUF.
+    ///
+    /// # Returns
+    /// Success when every requested family's controls apply to `model`.
+    ///
+    /// # Errors
+    /// Reports the first requested family, in the given order, that has controls and differs
+    /// from `model`.
+    pub fn check_controls(
+        requested: &[Self],
+        model: Option<Self>,
+        detected: Option<&str>,
+    ) -> anyhow::Result<()> {
+        for &family in requested {
+            let Some(requirement) = family.controls_requirement() else {
+                continue;
+            };
+            if model != Some(family) {
+                match detected {
+                    Some(backend) => anyhow::bail!("{requirement} (detected {backend})"),
+                    None => anyhow::bail!("{requirement}"),
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Estimate the memory needed to reload a model on the selected GPU.
     ///
     /// # Arguments
@@ -132,6 +175,32 @@ mod tests {
             assert_eq!(family.reports_loader_backend(), loader_backend, "{family}");
         }
         assert_eq!(BackendFamily::from_crispasr_str("whisper"), None);
+    }
+
+    #[test]
+    fn check_controls_reports_first_mismatch_in_request_order() {
+        use BackendFamily::{CohereV2, Parakeet, Qwen3};
+        let qwen = "Qwen controls require a Qwen3-ASR model";
+        let cohere = "Cohere controls require a Cohere Transcribe 2 model";
+        let message = |requested: &[BackendFamily], model, detected| {
+            BackendFamily::check_controls(requested, model, detected)
+                .unwrap_err()
+                .to_string()
+        };
+        assert_eq!(message(&[Qwen3], Some(Parakeet), None), qwen);
+        assert_eq!(
+            message(&[Qwen3], Some(Parakeet), Some("parakeet")),
+            format!("{qwen} (detected parakeet)")
+        );
+        assert_eq!(message(&[Qwen3, CohereV2], Some(CohereV2), None), qwen);
+        assert_eq!(
+            message(&[CohereV2], None, Some("whisper")),
+            format!("{cohere} (detected whisper)")
+        );
+        assert!(BackendFamily::check_controls(&[], Some(Parakeet), None).is_ok());
+        assert!(BackendFamily::check_controls(&[Parakeet], Some(Qwen3), None).is_ok());
+        assert!(BackendFamily::check_controls(&[Qwen3, CohereV2], Some(Qwen3), None).is_err());
+        assert!(BackendFamily::check_controls(&[Qwen3], Some(Qwen3), Some("qwen3")).is_ok());
     }
 
     #[test]

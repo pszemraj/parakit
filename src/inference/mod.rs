@@ -17,7 +17,7 @@ mod session;
 pub mod warmup;
 
 pub use context::ContextUsage;
-pub use engine::Engine;
+pub use engine::{check_model_controls, Engine};
 pub use options::InferenceOptions;
 pub use runtime::{
     default_thread_count, initialize_crispasr_runtime_defaults, recommended_thread_count,

@@ -267,6 +267,34 @@ impl Engine {
     }
 }
 
+/// Check that explicitly requested model-specific controls apply to a GGUF model.
+///
+/// Detects the model's backend from its metadata without opening a session, and only when
+/// `requested` is non-empty. It does not check that the file exists; callers validate that first.
+///
+/// # Arguments
+/// * `path` - GGUF model file.
+/// * `requested` - Families whose controls were explicitly supplied, in reporting order.
+///
+/// # Returns
+/// Success when every requested family's controls apply to the detected backend.
+///
+/// # Errors
+/// Fails if the path is not UTF-8, backend detection fails, or a requested family's controls
+/// belong to a different backend (the message names the detected backend).
+pub fn check_model_controls(path: &Path, requested: &[BackendFamily]) -> Result<()> {
+    if requested.is_empty() {
+        return Ok(());
+    }
+    let path = path.to_str().context("model path is not valid UTF-8")?;
+    let backend = crispasr::Session::detect_backend(path).map_err(anyhow::Error::msg)?;
+    BackendFamily::check_controls(
+        requested,
+        BackendFamily::from_crispasr_str(&backend),
+        Some(&backend),
+    )
+}
+
 /// Match the native runtime's environment table and integer flag semantics.
 fn raw_qwen_context_enabled() -> bool {
     // Startup defaults precede native threads; inference only reads this value.

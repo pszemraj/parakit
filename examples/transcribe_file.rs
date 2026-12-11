@@ -8,7 +8,9 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use parakit::audio_file::prepare_wav_for_model;
 use parakit::fetch;
-use parakit::inference::{default_thread_count, warmup, DeviceMode, Engine, InferenceOptions};
+use parakit::inference::{
+    self, default_thread_count, warmup, DeviceMode, Engine, InferenceOptions,
+};
 use parakit::models::cohere::{CohereOptions, TranscriptMode};
 use parakit::models::gguf;
 use parakit::models::qwen::{normalize_qwen_language, QwenOptions};
@@ -96,25 +98,16 @@ fn main() -> Result<()> {
         transcript_mode: cli.cohere_transcript_mode.unwrap_or_default(),
     };
     cohere.validate().map_err(anyhow::Error::msg)?;
-    let controls = [
-        (
-            cli.qwen_language.is_some() || cli.qwen_max_new_tokens.is_some(),
-            BackendFamily::Qwen3,
-            "Qwen controls require a Qwen3-ASR model",
-        ),
-        (
-            cli.cohere_language.is_some() || cli.cohere_transcript_mode.is_some(),
-            BackendFamily::CohereV2,
-            "Cohere controls require a Cohere Transcribe 2 model",
-        ),
-    ];
+    let mut requested = Vec::new();
+    if cli.qwen_language.is_some() || cli.qwen_max_new_tokens.is_some() {
+        requested.push(BackendFamily::Qwen3);
+    }
+    if cli.cohere_language.is_some() || cli.cohere_transcript_mode.is_some() {
+        requested.push(BackendFamily::CohereV2);
+    }
     let selection = resolve_model_selection(cli.model.as_deref(), cli.model_preset, None, None)?;
     if let ModelSelection::Preset(preset) = &selection {
-        for (explicit, family, error) in controls {
-            if explicit && preset.backend() != family {
-                anyhow::bail!("{error}");
-            }
-        }
+        BackendFamily::check_controls(&requested, Some(preset.backend()), None)?;
     }
 
     let wavs = cli
@@ -132,17 +125,9 @@ fn main() -> Result<()> {
             false,
         )?,
     };
-    if controls.iter().any(|(explicit, _, _)| *explicit) {
+    if !requested.is_empty() {
         parakit::models::cache::validate_model_file(&model_path)?;
-        let model_str = model_path
-            .to_str()
-            .context("model path is not valid UTF-8")?;
-        let backend = crispasr::Session::detect_backend(model_str).map_err(anyhow::Error::msg)?;
-        for (explicit, family, error) in controls {
-            if explicit && BackendFamily::from_crispasr_str(&backend) != Some(family) {
-                anyhow::bail!("{error} (detected {backend})");
-            }
-        }
+        inference::check_model_controls(&model_path, &requested)?;
     }
     let threads = cli
         .threads

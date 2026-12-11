@@ -333,7 +333,11 @@ impl StartCli {
             );
         }
         if let ModelSelection::Preset(preset) = &selection {
-            self.check_backend_controls(Some(preset.backend()), None)?;
+            BackendFamily::check_controls(
+                &self.requested_control_families(),
+                Some(preset.backend()),
+                None,
+            )?;
         }
         Ok(selection)
     }
@@ -367,49 +371,19 @@ impl StartCli {
         Ok(options)
     }
 
-    /// Whether this invocation explicitly requests model-specific controls.
+    /// List the backend families whose model-specific flags were explicitly supplied.
     ///
     /// # Returns
-    /// True when any Qwen or Cohere flag was supplied.
-    pub(crate) fn has_backend_controls(&self) -> bool {
-        self.has_qwen_controls() || self.has_cohere_controls()
-    }
-
-    fn has_qwen_controls(&self) -> bool {
-        self.qwen_language.is_some() || self.qwen_max_new_tokens.is_some()
-    }
-
-    fn has_cohere_controls(&self) -> bool {
-        self.cohere_language.is_some() || self.cohere_transcript_mode.is_some()
-    }
-
-    /// Check explicit model-specific flags against a preset or detected GGUF.
-    ///
-    /// # Arguments
-    /// * `backend` - Recognized backend family, if any.
-    /// * `detected` - Raw backend label to report for a GGUF mismatch.
-    ///
-    /// # Returns
-    /// Success when all supplied flags apply to the model.
-    ///
-    /// # Errors
-    /// Reports an explicitly supplied flag that belongs to another backend.
-    pub(crate) fn check_backend_controls(
-        &self,
-        backend: Option<BackendFamily>,
-        detected: Option<&str>,
-    ) -> anyhow::Result<()> {
-        let error = if self.has_qwen_controls() && backend != Some(BackendFamily::Qwen3) {
-            "Qwen controls require a Qwen3-ASR model"
-        } else if self.has_cohere_controls() && backend != Some(BackendFamily::CohereV2) {
-            "Cohere controls require a Cohere Transcribe 2 model"
-        } else {
-            return Ok(());
-        };
-        match detected {
-            Some(backend) => anyhow::bail!("{error} (detected {backend})"),
-            None => anyhow::bail!("{error}"),
+    /// Qwen before Cohere, matching the order mismatches are reported in.
+    pub(crate) fn requested_control_families(&self) -> Vec<BackendFamily> {
+        let mut requested = Vec::new();
+        if self.qwen_language.is_some() || self.qwen_max_new_tokens.is_some() {
+            requested.push(BackendFamily::Qwen3);
         }
+        if self.cohere_language.is_some() || self.cohere_transcript_mode.is_some() {
+            requested.push(BackendFamily::CohereV2);
+        }
+        requested
     }
 
     /// Return the selected compute device: CLI `--device`, then config
