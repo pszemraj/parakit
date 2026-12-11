@@ -33,7 +33,13 @@ fn version_output_identifies_the_cli_binary_without_loading_config() {
     let root = common::fixture_root_with_files("cli-contracts", "cli-version", &["config.toml"]);
     let config = root.join("config.toml");
     std::fs::write(&config, "invalid = [").unwrap();
-    for flag in ["-V", "--version"] {
+    // The Windows daemon uses a per-user named pipe, outside the fixture runtime.
+    let flags = if cfg!(unix) {
+        &["-V", "--version"][..]
+    } else {
+        &["-V"][..]
+    };
+    for flag in flags {
         let output = isolated_parakit(&root)
             .env("PARAKIT_CONFIG_PATH", &config)
             .arg(flag)
@@ -42,13 +48,10 @@ fn version_output_identifies_the_cli_binary_without_loading_config() {
         assert!(output.status.success(), "{output:?}");
         assert!(output.stderr.is_empty());
         let text = String::from_utf8(output.stdout).unwrap();
-        assert!(text.starts_with(&format!(
-            "parakit {} (CLI binary)\n",
-            env!("CARGO_PKG_VERSION")
-        )));
-        if flag == "--version" {
-            assert!(text.contains("Run `parakit status`"));
-        }
+        assert_eq!(
+            text,
+            format!("parakit {} (CLI binary)\n", env!("CARGO_PKG_VERSION"))
+        );
     }
 }
 
@@ -76,6 +79,7 @@ fn status_distinguishes_cli_daemon_and_unreported_versions() {
             &["status"][..],
             &["--verbose", "status"],
             &["--quiet", "status"],
+            &["--version"],
         ] {
             let root = common::fixture_root("cli-contracts", &format!("status-version-{name}"));
             let runtime = isolated_runtime_dir(&root);
@@ -119,6 +123,10 @@ fn status_distinguishes_cli_daemon_and_unreported_versions() {
             assert!(output.status.success(), "{name}/{flags:?}: {output:?}");
             assert!(output.stderr.is_empty());
             let text = String::from_utf8(output.stdout).unwrap();
+            if flags == ["--version"] {
+                assert_eq!(text, format!("parakit {cli_version} (CLI binary)\nRun `parakit status` to compare with the running daemon.\n"));
+                continue;
+            }
             if flags.contains(&"--quiet") {
                 assert!(text.is_empty(), "{text}");
                 continue;

@@ -1,7 +1,7 @@
 //! Application entry point and top-level command dispatch for the `parakit` binary.
 
 use anyhow::{Context, Result};
-use clap::Parser;
+use clap::{CommandFactory, Parser};
 use crossbeam_channel::{bounded, unbounded};
 
 mod cache_command;
@@ -72,7 +72,18 @@ pub(crate) fn run(launch: LaunchMode) -> Result<()> {
         let (cli, config) = checked?;
         (cli, Some(config))
     } else {
-        (Cli::parse(), None)
+        match Cli::try_parse() {
+            Ok(cli) => (cli, None),
+            Err(err) if err.kind() == clap::error::ErrorKind::DisplayVersion => {
+                let short = Cli::command().render_version();
+                // Only the long form offers to compare versions with a live daemon.
+                if err.to_string() != short && !daemon::ipc::daemon_responsive().unwrap_or(false) {
+                    return parakit::output::write_stdout(format_args!("{short}"));
+                }
+                err.exit()
+            }
+            Err(err) => err.exit(),
+        }
     };
     let restarting = launch != LaunchMode::Initial;
     // Unconditional, CLI-only pass: keeps native ggml log filtering behavior
