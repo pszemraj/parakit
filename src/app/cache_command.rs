@@ -96,11 +96,29 @@ fn list_nested_gguf_files(parent: &Path) -> Vec<PathBuf> {
     entries
 }
 
+/// Join a relative path's components with `/`, regardless of platform.
+///
+/// Builds `parakit cache list` display paths. The caller applies its own policy for a path that turns out not to be relative to the expected base.
+///
+/// # Arguments
+///
+/// * `rel` - A relative path, already stripped of its base directory.
+///
+/// # Returns
+///
+/// `rel`'s components joined with `/`.
+fn slash_joined(rel: &Path) -> String {
+    rel.components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 /// Display a `hub/…`/`url/…` cache entry by its path relative to `dir`,
 /// with `/` separators regardless of platform.
 fn relative_cache_display(dir: &Path, path: &Path) -> String {
     path.strip_prefix(dir)
-        .map(model::slash_joined)
+        .map(slash_joined)
         .unwrap_or_else(|_| model_file_name(path))
 }
 

@@ -478,26 +478,6 @@ pub fn models_dir() -> Result<PathBuf> {
     }
 }
 
-/// Join a relative path's components with `/`, regardless of platform.
-///
-/// Shared core of `parakit cache list` display paths. The caller applies its own policy for
-/// a path that turns out not to be relative to the expected base, so only
-/// the join itself lives here.
-///
-/// # Arguments
-///
-/// * `rel` - A relative path, already stripped of its base directory.
-///
-/// # Returns
-///
-/// `rel`'s components joined with `/`.
-pub fn slash_joined(rel: &Path) -> String {
-    rel.components()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
 #[cfg(test)]
 mod preset_tests {
     use super::*;
