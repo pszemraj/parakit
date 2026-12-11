@@ -60,10 +60,10 @@ pub(super) fn run(
     std::fs::create_dir_all(dest_dir).with_context(|| format!("create {}", dest_dir.display()))?;
     let f16 = f16_path(&q8);
     let _lock = acquire_artifact_lock(&q8)?;
-    let cohere = preset.backend() == BackendFamily::CohereV2;
+    let stage_view = stages_checkpoint_view(preset.backend());
     let cached_q8 = !options.force && q8.is_file();
     let convert = !cached_q8 && (options.force || !f16.is_file());
-    if cohere && !convert {
+    if stage_view && !convert {
         warn_on_staging_cleanup(clear_interrupted_view(dest_dir, checkpoint_dir));
     }
     if cached_q8 {
@@ -119,7 +119,7 @@ pub(super) fn run(
             }
             run_command(&mut command, "download original Hugging Face checkpoint")?;
         }
-        let view = if cohere {
+        let view = if stage_view {
             cohere_checkpoint_view(checkpoint, dest_dir)?
         } else {
             None
@@ -291,6 +291,14 @@ fn converter_recipe(backend: BackendFamily) -> (&'static str, &'static str, &'st
             "--model-dir",
             "import gguf, numpy",
         ),
+    }
+}
+
+// Only Cohere checkpoints need the aliased-config view described at `VIEW_DIR`.
+fn stages_checkpoint_view(backend: BackendFamily) -> bool {
+    match backend {
+        BackendFamily::Parakeet | BackendFamily::Qwen3 => false,
+        BackendFamily::CohereV2 => true,
     }
 }
 
