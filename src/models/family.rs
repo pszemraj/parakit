@@ -12,6 +12,9 @@ pub enum BackendFamily {
 }
 
 impl BackendFamily {
+    /// Every backend family, for exhaustive iteration.
+    pub const ALL: [Self; 3] = [Self::Parakeet, Self::Qwen3, Self::CohereV2];
+
     /// Return the canonical backend name used by CrispASR.
     ///
     /// # Returns
@@ -29,24 +32,39 @@ impl BackendFamily {
     /// # Returns
     /// The matching family, or `None` for other backend names.
     pub fn from_crispasr_str(backend: &str) -> Option<Self> {
-        match backend {
-            "parakeet" => Some(Self::Parakeet),
-            "qwen3" => Some(Self::Qwen3),
-            "cohere_v2" => Some(Self::CohereV2),
-            _ => None,
-        }
+        Self::ALL
+            .into_iter()
+            .find(|family| family.as_crispasr_str() == backend)
     }
 
     /// # Returns
     /// Whether the backend accepts prior dictation as context.
     pub const fn supports_prior_context(self) -> bool {
-        matches!(self, Self::Qwen3)
+        match self {
+            Self::Parakeet => false,
+            Self::Qwen3 => true,
+            Self::CohereV2 => false,
+        }
     }
 
     /// # Returns
     /// Whether warmup must decode a speech sample to verify readiness.
     pub const fn needs_readiness_probe(self) -> bool {
-        matches!(self, Self::Qwen3)
+        match self {
+            Self::Parakeet => false,
+            Self::Qwen3 => true,
+            Self::CohereV2 => false,
+        }
+    }
+
+    /// # Returns
+    /// Whether opening the model at verbosity 1 makes the native loader report its backend.
+    pub const fn reports_loader_backend(self) -> bool {
+        match self {
+            Self::Parakeet => false,
+            Self::Qwen3 => false,
+            Self::CohereV2 => true,
+        }
     }
 
     /// Estimate the memory needed to reload a model on the selected GPU.
@@ -100,15 +118,22 @@ mod tests {
 
     #[test]
     fn backend_names_and_capabilities_follow_family() {
-        for (family, name, context, readiness) in [
-            (BackendFamily::Parakeet, "parakeet", false, false),
-            (BackendFamily::Qwen3, "qwen3", true, true),
-            (BackendFamily::CohereV2, "cohere_v2", false, false),
-        ] {
+        let expected = [
+            (BackendFamily::Parakeet, "parakeet", false, false, false),
+            (BackendFamily::Qwen3, "qwen3", true, true, false),
+            (BackendFamily::CohereV2, "cohere_v2", false, false, true),
+        ];
+        assert_eq!(
+            BackendFamily::ALL,
+            expected.map(|(family, ..)| family),
+            "ALL must list every family"
+        );
+        for (family, name, context, readiness, loader_backend) in expected {
             assert_eq!(family.as_crispasr_str(), name);
             assert_eq!(BackendFamily::from_crispasr_str(name), Some(family));
             assert_eq!(family.supports_prior_context(), context, "{family}");
             assert_eq!(family.needs_readiness_probe(), readiness, "{family}");
+            assert_eq!(family.reports_loader_backend(), loader_backend, "{family}");
         }
         assert_eq!(BackendFamily::from_crispasr_str("whisper"), None);
     }

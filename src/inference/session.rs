@@ -86,7 +86,8 @@ impl OwnedSession {
         use_gpu: bool,
     ) -> Result<Self, String> {
         let path = CString::new(model_path).map_err(|err| format!("invalid path: {err}"))?;
-        let cohere = backend == BackendFamily::CohereV2.as_crispasr_str();
+        let report_loader_backend = BackendFamily::from_crispasr_str(backend)
+            .is_some_and(BackendFamily::reports_loader_backend);
         let backend =
             CString::new(backend).map_err(|err| format!("invalid backend name: {err}"))?;
         let params = CrispAsrOpenParamsV1 {
@@ -95,7 +96,7 @@ impl OwnedSession {
             use_gpu: c_int::from(use_gpu),
             // Cohere level 1 reports the actual loader backend; chunk text
             // requires level 2. Daemon load policies suppress routine output.
-            verbosity: c_int::from(cohere),
+            verbosity: c_int::from(report_loader_backend),
             flash_attn: 1,
             n_gpu_layers: -1,
             reserved: [0; 6],
