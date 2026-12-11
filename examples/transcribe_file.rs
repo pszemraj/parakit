@@ -13,7 +13,7 @@ use parakit::inference::{
 };
 use parakit::models::cohere::{CohereOptions, TranscriptMode};
 use parakit::models::gguf;
-use parakit::models::qwen::{normalize_qwen_language, QwenOptions};
+use parakit::models::qwen::{normalize_qwen_language, QwenOptions, DEFAULT_MAX_NEW_TOKENS};
 use parakit::models::{resolve_model_selection, BackendFamily, ModelPreset, ModelSelection};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
@@ -90,7 +90,9 @@ fn main() -> Result<()> {
             .transpose()
             .map_err(anyhow::Error::msg)?
             .flatten(),
-        max_new_tokens: cli.qwen_max_new_tokens.unwrap_or(512) as usize,
+        max_new_tokens: cli
+            .qwen_max_new_tokens
+            .map_or(DEFAULT_MAX_NEW_TOKENS, |tokens| tokens as usize),
     };
     qwen.validate().map_err(anyhow::Error::msg)?;
     let cohere = CohereOptions {

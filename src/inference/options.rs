@@ -2,7 +2,7 @@
 
 use super::session::OwnedSession;
 use crate::models::cohere::CohereOptions;
-use crate::models::qwen::QwenOptions;
+use crate::models::qwen::{QwenOptions, DEFAULT_MAX_NEW_TOKENS};
 use crate::models::BackendFamily;
 use anyhow::{Context, Result};
 
@@ -179,7 +179,8 @@ pub(super) fn with_readiness_options(
         budget: options.max_new_tokens as i32,
         active: true,
     };
-    let result = configure_qwen(session, "", 512)
+    // The probe deliberately uses the default budget, whatever the user's setting.
+    let result = configure_qwen(session, "", DEFAULT_MAX_NEW_TOKENS as i32)
         .map_err(anyhow::Error::msg)
         .and_then(|()| infer());
     restore

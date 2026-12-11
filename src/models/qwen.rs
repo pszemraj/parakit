@@ -1,5 +1,8 @@
 //! Source-language hints and generation limits for Qwen3-ASR.
 
+/// Default generation budget per native audio chunk, also used by the readiness probe.
+pub const DEFAULT_MAX_NEW_TOKENS: usize = 512;
+
 /// Inference controls applied only to the detected `qwen3` backend.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct QwenOptions {
@@ -13,7 +16,7 @@ impl Default for QwenOptions {
     fn default() -> Self {
         Self {
             language: None,
-            max_new_tokens: 512,
+            max_new_tokens: DEFAULT_MAX_NEW_TOKENS,
         }
     }
 }
