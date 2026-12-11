@@ -129,7 +129,7 @@ impl EngineRecipe {
                 .map(|device| device.free_bytes as u64);
             let model_bytes =
                 std::fs::metadata(&self.model_path).map_or(0, |metadata| metadata.len());
-            let needed_bytes = reload_gpu_required_bytes(
+            let needed_bytes = BackendFamily::reload_gpu_required_bytes(
                 self.backend,
                 model_bytes,
                 gpu.map(|device| device.name.as_str()),
@@ -154,18 +154,6 @@ impl EngineRecipe {
             Ok(self.device_mode)
         }
     }
-}
-
-#[cfg(feature = "bundled")]
-fn reload_gpu_required_bytes(
-    backend: Option<BackendFamily>,
-    model_bytes: u64,
-    gpu_name: Option<&str>,
-) -> u64 {
-    // Unknown local backends retain the standard one-GiB workspace estimate.
-    backend
-        .unwrap_or(BackendFamily::Parakeet)
-        .reload_gpu_required_bytes(model_bytes, gpu_name)
 }
 
 /// Decide the reload device from free GPU memory.
@@ -431,9 +419,13 @@ mod tests {
     fn qwen_reload_requires_room_for_its_larger_workspace() {
         let model_bytes = 960 * 1_048_576;
         let free_bytes = model_bytes + (1 << 30);
-        let qwen_needed = reload_gpu_required_bytes(Some(BackendFamily::Qwen3), model_bytes, None);
-        let parakeet_needed =
-            reload_gpu_required_bytes(Some(BackendFamily::Parakeet), model_bytes, None);
+        let qwen_needed =
+            BackendFamily::reload_gpu_required_bytes(Some(BackendFamily::Qwen3), model_bytes, None);
+        let parakeet_needed = BackendFamily::reload_gpu_required_bytes(
+            Some(BackendFamily::Parakeet),
+            model_bytes,
+            None,
+        );
         assert_eq!(
             reload_device_for_free_memory(DeviceMode::Auto, Some(free_bytes), qwen_needed),
             Some(DeviceMode::Cpu)
@@ -457,10 +449,16 @@ mod tests {
     fn metal_qwen_reload_counts_both_registered_model_views() {
         let model_bytes = 2390 * 1_048_576;
         let free_bytes = 5 << 30;
-        let metal_needed =
-            reload_gpu_required_bytes(Some(BackendFamily::Qwen3), model_bytes, Some("MTL0"));
-        let cuda_needed =
-            reload_gpu_required_bytes(Some(BackendFamily::Qwen3), model_bytes, Some("CUDA0"));
+        let metal_needed = BackendFamily::reload_gpu_required_bytes(
+            Some(BackendFamily::Qwen3),
+            model_bytes,
+            Some("MTL0"),
+        );
+        let cuda_needed = BackendFamily::reload_gpu_required_bytes(
+            Some(BackendFamily::Qwen3),
+            model_bytes,
+            Some("CUDA0"),
+        );
 
         // Five GiB passed the old guard but is below measured 1.7B Q8 Metal
         // readiness allocation. Auto must fall back; explicit GPU must refuse.
@@ -477,22 +475,15 @@ mod tests {
             Some(DeviceMode::Gpu)
         );
         for name in ["CUDA0", "Vulkan0"] {
-            let needed =
-                reload_gpu_required_bytes(Some(BackendFamily::Qwen3), model_bytes, Some(name));
+            let needed = BackendFamily::reload_gpu_required_bytes(
+                Some(BackendFamily::Qwen3),
+                model_bytes,
+                Some(name),
+            );
             assert_eq!(needed, cuda_needed);
             assert_eq!(
                 reload_device_for_free_memory(DeviceMode::Gpu, Some(free_bytes), needed),
                 Some(DeviceMode::Gpu)
-            );
-        }
-        for backend in [
-            Some(BackendFamily::Parakeet),
-            Some(BackendFamily::CohereV2),
-            None,
-        ] {
-            assert_eq!(
-                reload_gpu_required_bytes(backend, model_bytes, Some("MTL0")),
-                model_bytes + (1 << 30)
             );
         }
     }

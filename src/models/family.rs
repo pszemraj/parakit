@@ -70,15 +70,20 @@ impl BackendFamily {
     /// Estimate the memory needed to reload a model on the selected GPU.
     ///
     /// # Arguments
+    /// * `family` - The model's backend family, or `None` for an unknown local backend.
     /// * `model_bytes` - Size of the selected GGUF file.
     /// * `gpu_name` - Preferred ggml device name, such as Metal's `MTL0`.
     ///
     /// # Returns
     /// Bytes needed for model registrations and typical dictation workspace.
     /// Longer audio can exceed this estimate. See docs/dev/memory.md.
-    pub fn reload_gpu_required_bytes(self, model_bytes: u64, gpu_name: Option<&str>) -> u64 {
-        let (model_views, workspace) = match self {
-            Self::Qwen3 => {
+    pub fn reload_gpu_required_bytes(
+        family: Option<Self>,
+        model_bytes: u64,
+        gpu_name: Option<&str>,
+    ) -> u64 {
+        let (model_views, workspace) = match family {
+            Some(Self::Qwen3) => {
                 // On Metal the main model and audio tower each register a full-file mmap view.
                 let views = if gpu_name.is_some_and(|name| name.starts_with("MTL")) {
                     2
@@ -88,7 +93,8 @@ impl BackendFamily {
                 // Qwen Q8_0 CUDA/Vulkan runs needed more than one GiB beyond weights.
                 (views, 2 << 30)
             }
-            Self::Parakeet | Self::CohereV2 => (1, 1 << 30),
+            // Unknown local backends keep the standard one-GiB workspace estimate.
+            Some(Self::Parakeet) | Some(Self::CohereV2) | None => (1, 1 << 30),
         };
         model_bytes
             .saturating_mul(model_views)
@@ -126,5 +132,29 @@ mod tests {
             assert_eq!(family.reports_loader_backend(), loader_backend, "{family}");
         }
         assert_eq!(BackendFamily::from_crispasr_str("whisper"), None);
+    }
+
+    #[test]
+    fn reload_estimate_counts_qwen_workspace_and_metal_views() {
+        let model_bytes = 2390 * 1_048_576;
+        let qwen = |gpu| {
+            BackendFamily::reload_gpu_required_bytes(Some(BackendFamily::Qwen3), model_bytes, gpu)
+        };
+        assert_eq!(qwen(Some("MTL0")), 2 * model_bytes + (2 << 30));
+        assert_eq!(qwen(Some("CUDA0")), model_bytes + (2 << 30));
+        assert_eq!(qwen(Some("Vulkan0")), qwen(Some("CUDA0")));
+        for family in [
+            Some(BackendFamily::Parakeet),
+            Some(BackendFamily::CohereV2),
+            None,
+        ] {
+            for gpu in [None, Some("MTL0"), Some("CUDA0")] {
+                assert_eq!(
+                    BackendFamily::reload_gpu_required_bytes(family, model_bytes, gpu),
+                    model_bytes + (1 << 30),
+                    "{family:?} {gpu:?}"
+                );
+            }
+        }
     }
 }
