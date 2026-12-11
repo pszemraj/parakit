@@ -386,7 +386,7 @@ pub(super) fn run_hub_repo(
         .split_once('/')
         .ok_or_else(|| anyhow!("invalid repo '{repo}': expected owner/repo"))?;
     let revision = revision.unwrap_or("main");
-    let models_dir = crate::model::models_dir()?;
+    let models_dir = crate::models::cache::models_dir()?;
     if let Some(filename) = file.filter(|filename| is_gguf_name(filename)) {
         let basename = hub_file_name(filename)?;
         let dest = hub_cache_dir(&models_dir, owner, name, revision, filename).join(basename);
@@ -437,7 +437,7 @@ mod tests {
     fn explicit_cached_file_needs_no_hub_request() {
         const CHILD: &str = "PARAKIT_HUB_CACHE_CHILD";
         if std::env::var_os(CHILD).is_some() {
-            let models = crate::model::models_dir().unwrap();
+            let models = crate::models::cache::models_dir().unwrap();
             let filename = "nested/model-Q8_0.gguf";
             let dest =
                 hub_cache_dir(&models, "owner", "repo", "main", filename).join("model-Q8_0.gguf");
@@ -505,7 +505,7 @@ mod tests {
         )
         .env(CHILD, "1")
         .env("XDG_CACHE_HOME", root.join("cache"))
-        .env(crate::model::MODELS_DIR_ENV, &models)
+        .env(crate::models::cache::MODELS_DIR_ENV, &models)
         .output()
         .unwrap();
         assert!(output.status.success(), "{output:?}");

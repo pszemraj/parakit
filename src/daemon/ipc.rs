@@ -260,6 +260,12 @@ pub(crate) struct StatusDetail {
     /// Effective per-chunk Qwen generation budget.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) qwen_max_new_tokens: Option<usize>,
+    /// Effective Cohere language code, including `auto`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) cohere_language: Option<String>,
+    /// Effective Cohere transcript style, `clean` or `verbatim`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) cohere_transcript_mode: Option<String>,
     /// Model dtype/size label.
     pub(crate) dtype: String,
     /// Resolved runtime compute device summary.
@@ -302,6 +308,10 @@ pub(crate) struct DaemonInfo {
     pub(crate) qwen_language: Option<String>,
     /// Effective per-chunk Qwen generation budget.
     pub(crate) qwen_max_new_tokens: Option<usize>,
+    /// Effective Cohere language code, including `auto`.
+    pub(crate) cohere_language: Option<String>,
+    /// Effective Cohere transcript style, `clean` or `verbatim`.
+    pub(crate) cohere_transcript_mode: Option<&'static str>,
     /// Model dtype/size label.
     pub(crate) dtype: String,
     /// Selected microphone summary.
@@ -574,6 +584,8 @@ impl SharedState {
                 model_preset: info.model_preset.clone(),
                 qwen_language: info.qwen_language.clone(),
                 qwen_max_new_tokens: info.qwen_max_new_tokens,
+                cohere_language: info.cohere_language.clone(),
+                cohere_transcript_mode: info.cohere_transcript_mode.map(str::to_owned),
                 dtype: info.dtype.clone(),
                 device: info.device.clone(),
                 backend: info.backend.clone(),

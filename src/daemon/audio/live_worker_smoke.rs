@@ -18,7 +18,10 @@ use crate::daemon::{
 };
 use anyhow::{ensure, Context, Result};
 use crossbeam_channel::{bounded, unbounded, Sender};
-use parakit::{data_log::DataLogger, inference::DeviceMode, qwen::QwenOptions};
+use parakit::{
+    data_log::DataLogger,
+    inference::{DeviceMode, InferenceOptions},
+};
 use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink, Source};
 use serde_json::{json, Value};
 use std::{fs::File, io::BufReader, path::Path, sync::Arc, thread};
@@ -223,15 +226,13 @@ fn microphone_coordinator_worker_reloads_after_idle() {
         model_preset: None,
         threads: 6,
         device_mode: device,
-        #[cfg(feature = "bundled")]
-        backend: String::new(),
-        qwen: QwenOptions::default(),
+        backend: None,
+        inference: InferenceOptions::default(),
         verbose: true,
     };
     let (engine, device_summary) = recipe.open(&log).unwrap();
     let recipe = EngineRecipe {
-        #[cfg(feature = "bundled")]
-        backend: engine.backend().to_owned(),
+        backend: engine.backend_family(),
         ..recipe
     };
     let backend = engine.backend().to_owned();

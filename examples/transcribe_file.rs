@@ -8,11 +8,13 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use parakit::audio_file::prepare_wav_for_model;
 use parakit::fetch;
-use parakit::gguf;
-use parakit::inference::{default_thread_count, DeviceMode, Engine};
-use parakit::model::{resolve_model_selection, ModelPreset, ModelSelection};
-use parakit::qwen::{normalize_qwen_language, QwenOptions};
-use parakit::warmup;
+use parakit::inference::{
+    self, default_thread_count, warmup, DeviceMode, Engine, InferenceOptions,
+};
+use parakit::models::cohere::{CohereOptions, TranscriptMode};
+use parakit::models::gguf;
+use parakit::models::qwen::{normalize_qwen_language, QwenOptions, DEFAULT_MAX_NEW_TOKENS};
+use parakit::models::{resolve_model_selection, BackendFamily, ModelPreset, ModelSelection};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -27,13 +29,13 @@ struct Cli {
     #[arg(short = 'm', long, conflicts_with = "model_preset")]
     model: Option<PathBuf>,
 
-    /// Hosted Q8_0 preset; defaults to parakeet-ultra. Qwen is experimental and Redux is for testing only.
+    /// Named model preset; defaults to parakeet-ultra. Qwen is experimental and Redux is for testing only.
     #[arg(long, value_enum)]
     model_preset: Option<ModelPreset>,
 
-    /// Preset precision; missing Q6_K is generated and cached locally.
+    /// Preset precision: q8_0 (default) or q6_k. Cohere downloads Q6_K directly; other presets use crispasr-quantize.
     #[arg(long, value_enum, conflicts_with = "model")]
-    quantize: Option<parakit::model::ModelQuantization>,
+    quantize: Option<parakit::models::ModelQuantization>,
 
     /// Qwen source language code/name, or auto (default).
     #[arg(long)]
@@ -42,6 +44,14 @@ struct Cli {
     /// Qwen generation budget per chunk (1 to 4096; default 512).
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=4096))]
     qwen_max_new_tokens: Option<u32>,
+
+    /// Cohere source language code, or auto (default).
+    #[arg(long)]
+    cohere_language: Option<String>,
+
+    /// Cohere's native transcript style (default: clean).
+    #[arg(long, value_enum)]
+    cohere_transcript_mode: Option<TranscriptMode>,
 
     /// WAV input; repeat --audio to transcribe a sequence on one loaded engine.
     #[arg(short = 'a', long, required = true)]
@@ -80,15 +90,26 @@ fn main() -> Result<()> {
             .transpose()
             .map_err(anyhow::Error::msg)?
             .flatten(),
-        max_new_tokens: cli.qwen_max_new_tokens.unwrap_or(512) as usize,
+        max_new_tokens: cli
+            .qwen_max_new_tokens
+            .map_or(DEFAULT_MAX_NEW_TOKENS, |tokens| tokens as usize),
     };
     qwen.validate().map_err(anyhow::Error::msg)?;
-    let explicit_qwen = cli.qwen_language.is_some() || cli.qwen_max_new_tokens.is_some();
+    let cohere = CohereOptions {
+        language: cli.cohere_language.clone(),
+        transcript_mode: cli.cohere_transcript_mode.unwrap_or_default(),
+    };
+    cohere.validate().map_err(anyhow::Error::msg)?;
+    let mut requested = Vec::new();
+    if cli.qwen_language.is_some() || cli.qwen_max_new_tokens.is_some() {
+        requested.push(BackendFamily::Qwen3);
+    }
+    if cli.cohere_language.is_some() || cli.cohere_transcript_mode.is_some() {
+        requested.push(BackendFamily::CohereV2);
+    }
     let selection = resolve_model_selection(cli.model.as_deref(), cli.model_preset, None, None)?;
-    if explicit_qwen
-        && matches!(&selection, ModelSelection::Preset(preset) if preset.backend() != "qwen3")
-    {
-        anyhow::bail!("Qwen controls require a Qwen3-ASR model");
+    if let ModelSelection::Preset(preset) = &selection {
+        BackendFamily::check_controls(&requested, Some(preset.backend()), None)?;
     }
 
     let wavs = cli
@@ -106,24 +127,23 @@ fn main() -> Result<()> {
             false,
         )?,
     };
-    if explicit_qwen {
-        parakit::model::validate_model_file(&model_path)?;
-        let model_str = model_path
-            .to_str()
-            .context("model path is not valid UTF-8")?;
-        let backend = crispasr::Session::detect_backend(model_str).map_err(anyhow::Error::msg)?;
-        if backend != "qwen3" {
-            anyhow::bail!("Qwen controls require a Qwen3-ASR model (detected {backend})");
-        }
+    if !requested.is_empty() {
+        parakit::models::cache::validate_model_file(&model_path)?;
+        inference::check_model_controls(&model_path, &requested)?;
     }
     let threads = cli
         .threads
         .map(NonZeroUsize::get)
         .unwrap_or_else(default_thread_count);
-    let engine = Engine::open_with_options(&model_path, threads, cli.device, &qwen)
+    let options = InferenceOptions { qwen, cohere };
+    let engine = Engine::open_with_options(&model_path, threads, cli.device, &options)
         .with_context(|| format!("could not open model {}", model_path.display()))?;
     let dtype = gguf::dtype_label(&model_path);
-    if engine.backend() == "qwen3" && !cli.warmup_seconds.is_empty() {
+    if engine
+        .backend_family()
+        .is_some_and(BackendFamily::needs_readiness_probe)
+        && !cli.warmup_seconds.is_empty()
+    {
         anyhow::bail!("--warmup-seconds is synthetic Parakeet warmup; use --warmup for Qwen");
     }
 
@@ -135,7 +155,7 @@ fn main() -> Result<()> {
 
     if cli.warmup {
         #[cfg(feature = "bundled")]
-        let has_gpu = parakit::gpu::has_gpu_device();
+        let has_gpu = parakit::inference::gpu::has_gpu_device();
         #[cfg(not(feature = "bundled"))]
         let has_gpu = false;
         let started = Instant::now();
@@ -167,12 +187,10 @@ fn main() -> Result<()> {
             if cli.repeat.get() > 1 {
                 println!("run:     {idx}/{}", cli.repeat);
             }
-            println!("infer:   {:.0}ms", infer.as_secs_f32() * 1000.0);
-            println!("rtf:     {:.2}x", real_time_factor(audio_secs, infer));
-            println!(
-                "speed:   {:.2}x realtime",
-                realtime_speed(audio_secs, infer)
-            );
+            let infer_secs = infer.as_secs_f32();
+            println!("infer:   {:.0}ms", infer_secs * 1000.0);
+            println!("rtf:     {:.2}x", ratio(infer_secs, audio_secs));
+            println!("speed:   {:.2}x realtime", ratio(audio_secs, infer_secs));
             println!("Raw:     {}", raw);
         }
 
@@ -186,18 +204,11 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn real_time_factor(audio_secs: f32, infer: Duration) -> f32 {
-    if audio_secs <= 0.0 {
+fn ratio(numerator: f32, denominator: f32) -> f32 {
+    if denominator <= 0.0 {
         return f32::INFINITY;
     }
-    infer.as_secs_f32() / audio_secs
-}
-
-fn realtime_speed(audio_secs: f32, infer: Duration) -> f32 {
-    if infer.is_zero() {
-        return f32::INFINITY;
-    }
-    audio_secs / infer.as_secs_f32()
+    numerator / denominator
 }
 
 #[cfg(test)]
@@ -245,8 +256,9 @@ mod tests {
         ];
 
         for (audio_secs, infer, expected_rtf, expected_speed) in cases {
-            assert_metric_eq(real_time_factor(audio_secs, infer), expected_rtf);
-            assert_metric_eq(realtime_speed(audio_secs, infer), expected_speed);
+            let infer_secs = infer.as_secs_f32();
+            assert_metric_eq(ratio(infer_secs, audio_secs), expected_rtf);
+            assert_metric_eq(ratio(audio_secs, infer_secs), expected_speed);
         }
     }
 

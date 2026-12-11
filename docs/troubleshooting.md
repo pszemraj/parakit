@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Start with the failing [doctor check](running.md#first-run) or inspect the running daemon's [status](running.md#daemon-control).
+Use [doctor](running.md#first-run) before startup. If your daemon is already running, use its [status](running.md#daemon-control). An active daemon can hold both the startup lock and the dictation shortcut.
 
 ## Hotkey Problems
 
@@ -12,7 +12,9 @@ If the helper fails to attach or `Ctrl+Space` passes through after an upgrade, f
 
 ## Qwen Context Has No Effect
 
-Check the active model in `parakit status --verbose` and recent dictations in `parakit history --plain`. Follow the [context shortcut and history requirements](models/qwen3-asr.md#prior-dictation-context) and check shortcut registration on [Windows](windows-desktop.md#hotkey) or [X11](linux-desktop.md#shortcut-conflicts).
+Check the [context shortcut and history requirements](models/qwen3-asr.md#prior-dictation-context) and look for a shortcut conflict on [Windows](windows-desktop.md#hotkey) or [X11](linux-desktop.md#shortcut-conflicts).
+
+Also check the launch environment. If [`CRISPASR_QWEN3_HOTWORDS_AS_CONTEXT`](configuration.md#crispasr_qwen3_hotwords_as_context) is set to `0`, Parakit transcribes without prior context even though the context shortcut still records an ordinary dictation.
 
 ## Literal Space Appears
 
@@ -20,25 +22,15 @@ Follow the checks for [passive X11](linux-desktop.md#passive-x11-listen), [focus
 
 ## Text Does Not Insert
 
-With the daemon running, start a delayed [`test-paste`](running.md#daemon-control) from a terminal, then focus an empty field in the target app before the delay ends. The request sends input to the focused field.
+Run the [delayed paste test](running.md#daemon-control) in a disposable field and inspect the field before retrying. Compare the [insertion outcome](logging.md#insertion-outcomes) with the expected [paste mode](running.md#insertion).
 
-```bash
-sleep 3 && parakit test-paste "hello from parakit"
-```
-
-```powershell
-Start-Sleep -Seconds 3; parakit test-paste "hello from parakit"
-```
-
-1. Inspect the target before retrying. Check the [logged outcome](logging.md#insertion-outcomes) and use [transcript recovery](running.md#clipboard-staging-and-restore) if needed.
-2. Compare the configured [paste mode](running.md#insertion) and [focus checks](running.md#focus-changes) with the target. See [how to apply configuration or flag changes](configuration.md#validation-and-recovery).
-3. For a diagnostic that uses its own probe, see `parakit doctor --deep` on [Linux](linux-desktop.md#deep-doctor-check), [macOS](macos-desktop.md#doctor---deep), or [Windows](windows-desktop.md#doctor---deep). The check depends on the insertion backend and mode.
+For a diagnostic with its own probe, see `parakit doctor --deep` on [Linux](linux-desktop.md#deep-doctor-check), [macOS](macos-desktop.md#doctor---deep), or [Windows](windows-desktop.md#doctor---deep).
 
 ## macOS Paste Could Not Be Confirmed
 
 Inspect the target first. If the transcript is missing and the notification says it was copied, press `Cmd+V`. If the notification says the clipboard changed, recover the transcript with `parakit copy-last` when history is enabled.
 
-For recurring warnings in one app, use the [delayed paste test](#text-does-not-insert). If the text lands and [paste confirmation](macos-desktop.md#insertion) keeps timing out, try [direct mode](running.md#insertion).
+For recurring warnings in one app, use the [delayed paste test](running.md#daemon-control). If the text lands and [paste confirmation](macos-desktop.md#insertion) keeps timing out, try [direct mode](running.md#insertion).
 
 ## Wrong Microphone
 
@@ -50,11 +42,11 @@ pactl list sources
 parakit doctor
 ```
 
-See [microphone switching](running.md#microphone) for Bluetooth and device changes, or [Windows microphone permissions](windows-desktop.md#microphone-permissions) if access was denied.
+See [microphone switching](running.md#microphone) for Bluetooth and device changes, or the microphone permissions for [macOS](macos-desktop.md#permissions) or [Windows](windows-desktop.md#microphone-permissions) if access was denied.
 
 ## Model Reload Fails After Idle
 
-Read `model error` and the model filename in `parakit status --verbose`. Check the [model path or cache](running.md#model-cache) and [device visibility](running.md#device-selection), then press the hotkey to retry. To change the model or device, follow [configuration and recovery](configuration.md#validation-and-recovery). See [idle model offload](running.md#idle-model-offload) and [allocation ownership](dev/memory.md#allocation-ownership) for high memory use after offload.
+Read `model error` and the model filename in `parakit status --verbose`. Check the [model cache](running.md#model-cache) and [device visibility](running.md#device-selection), then [retry model loading](running.md#idle-model-offload). See [allocation ownership](dev/memory.md#allocation-ownership) if memory stays high after offload.
 
 ## Build And Model Issues
 
@@ -64,7 +56,7 @@ If `crispasr-quantize` or `crispasr-quantize.exe` is missing, [add the quantizer
 
 ## Downloads Behind A Corporate Proxy
 
-If `parakit fetch` reports a TLS or connection error, check the operating system's trust store and your proxy settings. For TLS interception, install your organization's CA or configure a certificate file or directory. If Hugging Face is blocked, set the mirror endpoint and supply a token if the mirror requires one. See the [download environment variables](configuration.md#environment-variables) for which requests use these settings.
+If `parakit fetch` reports a TLS or connection error, check [proxy and certificate settings](configuration.md#https_proxy-http_proxy-all_proxy-no_proxy). If the Hugging Face host is blocked, set the [mirror endpoint](configuration.md#hf_endpoint) and provide a token if that mirror requires one.
 
 ```bash
 export HF_ENDPOINT=https://artifactory.example.com/huggingface

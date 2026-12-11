@@ -10,7 +10,7 @@
 ## Daily Use
 
 - [Run the daemon, choose a model, and insert text](running.md)
-- [Use Qwen3-ASR with language hints and prior dictation](models/qwen3-asr.md)
+- [Qwen3-ASR language and context](models/qwen3-asr.md) and [Cohere transcription modes](configuration.md#cohere-transcription)
 - [Configuration and environment](configuration.md), [starter config](example.toml), and [TOML reference](config_reference.toml)
 - [Cleaning profiles, rules, and word replacements](cleaning-rules.md)
 - [Transcription and insertion logs](logging.md)
@@ -20,4 +20,4 @@
 
 - [Daemon architecture](dev/architecture.md) and [model memory](dev/memory.md)
 - [Quality checks](dev/quality.md) and [native model validation](dev/model-validation.md)
-- [Model conversion and CrispASR maintenance](dev/README.md)
+- [Rebuild a model from source](running.md#source-rebuild), [install conversion tools](dev/README.md#source-rebuild) or [update CrispASR](dev/README.md#updating-crispasr)

@@ -21,7 +21,7 @@ A successful transcription normally produces two lines. The first records the te
 {"kind":"insertion","session_id":"session-a","ref_id":7,"outcome":"pasted"}
 ```
 
-Match both `session_id` and the sequence number (`record_id` on the transcription, `ref_id` on the insertion). The sequence restarts at zero for each logger session. An interrupted insertion can leave an unmatched transcription. No-speech captures and failed transcriptions produce neither line.
+Match both the session ID and the sequence number (`record_id` on the transcription, `ref_id` on the insertion). Interrupted insertion can leave an unmatched transcript. No-speech captures and failed transcriptions produce neither line.
 
 ## Transcription Record Fields
 
@@ -42,7 +42,7 @@ Match both `session_id` and the sequence number (`record_id` on the transcriptio
 | `drops_trailing_period` | boolean | Whether the messaging-style terminal-period pass was enabled. |
 | `number_threshold` | number or null | The [number-conversion threshold](cleaning-rules.md#numbers) in effect for digit conversion; `null` when cleaning is disabled. |
 | `rules_fired` | array | Passes that changed text, in application order, as `{"name":...,"matches":...}` objects. |
-| `cleaning_failure` | string | Error text from a bounded matcher that exceeded its limit; the cleaner then keeps the original transcript instead of inserting a partial transformation. Omitted when cleaning succeeded. |
+| `cleaning_failure` | string | Bounded matcher error. Omitted when cleaning succeeds. See [cleaning failures](cleaning-rules.md#inspect-and-test). |
 | `inference` | object | Model identity and controls for this transcription. Absent in older rows and when a library caller provides no metadata. |
 
 The daemon records the following fields in `inference`.
@@ -51,19 +51,21 @@ The daemon records the following fields in `inference`.
 | --- | --- |
 | `model` | Loaded GGUF filename, including a custom model selected with `-m`. |
 | `model_preset` | Named preset, when selected. Omitted for custom files, including locally generated Q6_K selected with `-m`. |
-| `backend` | Model backend family, such as `parakeet` or `qwen3`. |
+| `backend` | Native backend identifier. Parakeet uses `parakeet`, Qwen uses `qwen3`, and both Cohere presets use `cohere_v2`. |
 | `quantization` | GGUF file-level quantization label. If its file-type header is absent, the tensor type containing the most model elements; `unknown` when metadata cannot be read or identified. |
 | `requested_device` | Original `auto`, `cpu` or `gpu` policy. |
 | `session_device` | Policy used to open the current session, including CPU fallback after reload. |
 | `confirmed_device` | `cpu` for explicitly opened CPU sessions; otherwise omitted when execution is unconfirmed. |
-| `qwen_language` | Effective forced language, or `auto`; Qwen only. |
+| `qwen_language` | Effective Qwen language hint or `auto`; Qwen only. |
 | `qwen_max_new_tokens` | Effective per-chunk generation budget; Qwen only. |
+| `cohere_language` | Effective Cohere language code sent to the native session, or `auto`; Cohere only. |
+| `cohere_transcript_mode` | Effective Cohere transcript style, `clean` or `verbatim`; Cohere only. `clean` drops fillers inside the model before parakit's cleaning rules see the text, so do not mix modes when replaying a log to evaluate rules. |
 | `context_mode` | Shortcut intent latched on press: `plain` for the original shortcut or `with_context` for the context shortcut. The default-hotkey setting can enable context for `plain`. Qwen only. |
 | `context_chars` | Unicode characters supplied as prior context, including separators. Zero when history is unavailable or discarded. After a retry, counts the initial context. The context text itself is omitted. Qwen only. |
 | `context_retried` | Whether [Qwen retried without context](models/qwen3-asr.md#prior-dictation-context). `infer_ms` includes both attempts. |
 | `native_api_version` | Linked native C API version, when reported. |
 
-The quantization label describes the artifact as a whole. An `F16` model can contain F32 biases. For runtime device selection and the limits of GPU detection, see [device selection](running.md#device-selection). Qwen fields describe the dictation after warmup. The daemon also prints the three context fields with `--verbose`. Log readers should accept older records without `inference` and ignore unfamiliar fields.
+An `F16` artifact can contain F32 biases. See [device selection](running.md#device-selection) for the limits of GPU detection. Log readers should accept older records and ignore unfamiliar fields.
 
 ## Insertion Record Fields
 
@@ -110,6 +112,6 @@ For unconfirmed macOS pastes, see the [Accessibility confirmation rules](macos-d
 | `unverified_no_baseline` | An element was available but neither the pre-chord read nor the immediate fallback supplied a baseline. |
 | `unverified_short_transcript` | A transcript under 12 normalized characters reached the deadline without the exact insertion delta. |
 | `unverified_focus_lost` | The element became unavailable and the frontmost app changed or could no longer be identified. Restoration is skipped. |
-| `no_evidence` | There was no confirmation before the deadline. If the transcript is still on the clipboard, the outcome is `copied_only`. If the clipboard changed or cannot be verified, it is `pasted_unverified`. Inspect the target before [recovering the text](troubleshooting.md#macos-paste-could-not-be-confirmed). |
+| `no_evidence` | There was no confirmation before the deadline. Use the [macOS recovery steps](troubleshooting.md#macos-paste-could-not-be-confirmed). |
 
 A restore failure after a completed or unverified paste leaves the delivery outcome intact. Look at `clipboard_restored`, `failure_reason`, or verbose output for restoration diagnostics. See [clipboard staging and restore](running.md#clipboard-staging-and-restore) for the policy.

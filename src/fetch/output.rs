@@ -1,7 +1,7 @@
 //! Concise acquisition feedback, with native tool diagnostics behind verbose mode.
 
-use super::{toml_path_literal, FetchOptions, FetchSource};
-use crate::model::{ModelPreset, ModelQuantization};
+use super::{toml_path_literal, FetchOptions, FetchSource, OFFICIAL_NEMO_PRESET};
+use crate::models::{ModelPreset, ModelQuantization};
 use crate::output::ProgressStage;
 use anyhow::{bail, Context, Result};
 use std::io::{Read as _, Write as _};
@@ -44,7 +44,7 @@ impl FetchOptions {
         self.verbose_status(format_args!("parakit: saved to {}", path.display()));
         let preset = match &self.source {
             FetchSource::HostedQ8 => Some(ModelPreset::default()),
-            FetchSource::OfficialNemo { .. } => Some(ModelPreset::ParakeetV3),
+            FetchSource::OfficialNemo { .. } => Some(OFFICIAL_NEMO_PRESET),
             FetchSource::Preset(preset)
             | FetchSource::PresetQ6(preset)
             | FetchSource::PresetSource { preset, .. } => Some(*preset),

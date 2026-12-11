@@ -1,7 +1,8 @@
-//! Inference padding, context fallback, and runtime default regressions.
+//! Context scoping, retry fallback, short-audio padding, and segment-joining regressions.
 
 use super::*;
-use std::cell::{Cell, RefCell};
+use crate::models::BackendFamily;
+use std::cell::RefCell;
 use std::collections::VecDeque;
 
 #[test]
@@ -138,22 +139,22 @@ fn used(chars: usize, retried: bool) -> ContextUsage {
 fn filtered_context_runs_one_ordinary_inference_without_retry() {
     let long = vec![0.0; MIN_INFERENCE_SAMPLES];
     let short = vec![0.0; MIN_INFERENCE_SAMPLES - 1];
-    for (qwen, raw, pcm, context) in [
+    for (supports_context, raw, pcm, context) in [
         (true, true, &long, None),
         (true, true, &long, Some("")),
         (false, true, &long, Some(PRIOR)),
         (true, false, &long, Some(PRIOR)),
         (true, true, &short, Some(PRIOR)),
     ] {
-        let case = format!("{qwen} {raw} {} {context:?}", pcm.len());
+        let case = format!("{supports_context} {raw} {} {context:?}", pcm.len());
         let empty = FakeSession::with_outputs(&[Ok("  ")]);
-        let result = transcribe_scoped(&empty, qwen, raw, pcm, context).unwrap();
+        let result = transcribe_scoped(&empty, supports_context, raw, pcm, context).unwrap();
         assert_eq!(result, ("  ".to_string(), used(0, false)), "{case}");
         assert_eq!(empty.inferences(), 1, "{case}");
         let failed = FakeSession::with_outputs(&[Err("native failure")]);
-        let error = transcribe_scoped(&failed, qwen, raw, pcm, context).unwrap_err();
+        let error = transcribe_scoped(&failed, supports_context, raw, pcm, context).unwrap_err();
         assert_eq!(error.to_string(), "native failure", "{case}");
-        let expected: &[&str] = if qwen {
+        let expected: &[&str] = if supports_context {
             &["set:", "infer", "set:"]
         } else {
             &["infer"]
@@ -268,159 +269,21 @@ fn panicking_inference_still_clears_the_context() {
     assert_eq!(session.log(), [SET_PRIOR, "infer", "set:"]);
 }
 
-#[derive(Default)]
-struct FakeOptionSession {
-    language: RefCell<String>,
-    budget: Cell<i32>,
-    log: RefCell<Vec<String>>,
-    reject_budget: Option<i32>,
-}
-
-impl QwenOptionSession for FakeOptionSession {
-    fn set_source_language(&self, language: &str) -> Result<(), String> {
-        self.log.borrow_mut().push(format!("language:{language}"));
-        *self.language.borrow_mut() = language.into();
-        Ok(())
-    }
-
-    fn set_max_new_tokens(&self, budget: i32) -> Result<(), String> {
-        self.log.borrow_mut().push(format!("budget:{budget}"));
-        if self.reject_budget == Some(budget) {
-            return Err("budget setter failed".into());
-        }
-        self.budget.set(budget);
-        Ok(())
-    }
-}
-
-fn user_qwen_options() -> QwenOptions {
-    QwenOptions {
-        language: Some("en".into()),
-        max_new_tokens: 1,
-    }
-}
-
 #[test]
-fn readiness_restores_options_after_success_inference_error_and_setup_error() {
-    for failure in ["none", "inference", "setup"] {
-        let session = FakeOptionSession {
-            reject_budget: (failure == "setup").then_some(512),
-            ..FakeOptionSession::default()
-        };
-        let result = with_readiness_options(&session, &user_qwen_options(), || {
-            assert_ne!(failure, "setup", "failed setup must not run inference");
-            assert_eq!(*session.language.borrow(), "");
-            assert_eq!(session.budget.get(), 512);
-            if failure == "inference" {
-                anyhow::bail!("readiness inference failed");
-            }
-            Ok(())
-        });
-        assert_eq!(result.is_err(), failure != "none", "{failure}");
-        if let Err(error) = result {
-            assert_eq!(
-                error.to_string(),
-                if failure == "setup" {
-                    "budget setter failed"
-                } else {
-                    "readiness inference failed"
-                }
-            );
-        }
-        assert_eq!(*session.language.borrow(), "English", "{failure}");
-        assert_eq!(session.budget.get(), 1, "{failure}");
-        assert_eq!(
-            *session.log.borrow(),
-            ["language:", "budget:512", "language:English", "budget:1"]
-        );
-    }
-}
-
-#[test]
-fn readiness_restoration_failure_is_reported() {
-    let session = FakeOptionSession {
-        reject_budget: Some(1),
-        ..FakeOptionSession::default()
-    };
-    let error = with_readiness_options(&session, &user_qwen_options(), || Ok(())).unwrap_err();
-    let message = format!("{error:#}");
-    assert!(
-        message.contains("restore Qwen options after readiness"),
-        "{message}"
-    );
-    assert!(message.contains("budget setter failed"), "{message}");
-}
-
-#[test]
-fn panicking_readiness_still_restores_user_options() {
-    let session = FakeOptionSession::default();
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _ = with_readiness_options(&session, &user_qwen_options(), || panic!("native panic"));
-    }));
-    assert!(outcome.is_err());
-    assert_eq!(*session.language.borrow(), "English");
-    assert_eq!(session.budget.get(), 1);
-}
-
-#[test]
-#[ignore = "loads the repo-local Qwen model named by PARAKIT_LIVE_MODEL and runs CPU inference"]
-fn loaded_qwen_restores_budget_and_recovers_after_incomplete_decode() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .canonicalize()
-        .unwrap();
-    let model = std::path::PathBuf::from(
-        std::env::var_os("PARAKIT_LIVE_MODEL").expect("PARAKIT_LIVE_MODEL"),
+fn cohere_ignores_prior_dictation_without_calling_hotwords() {
+    let session = FakeSession::with_outputs(&[Ok("new dictation")]);
+    let pcm = vec![0.0; MIN_INFERENCE_SAMPLES];
+    let (text, usage) = transcribe_scoped(
+        &session,
+        BackendFamily::CohereV2.supports_prior_context(),
+        true,
+        &pcm,
+        Some(PRIOR),
     )
-    .canonicalize()
     .unwrap();
-    assert!(
-        model.starts_with(&root),
-        "model must be inside the checkout"
-    );
-    let pcm = crate::audio_file::prepare_wav_for_model(
-        &root.join("vendor/CrispASR/bindings/go/samples/jfk.wav"),
-    )
-    .unwrap()
-    .samples;
-    let options = user_qwen_options();
-    let engine = Engine::open_with_options(model, 8, DeviceMode::Cpu, &options).unwrap();
-    assert_eq!(engine.backend(), "qwen3");
-
-    // Readiness temporarily raises a budget that cannot transcribe this speech.
-    // Exercise it again after failure on the same native session.
-    for _ in 0..2 {
-        crate::warmup::run(&engine, &[]).unwrap();
-        let error = engine.transcribe(&pcm).unwrap_err().to_string();
-        assert!(
-            error.contains("crispasr_session_transcribe failed"),
-            "{error}"
-        );
-    }
-
-    configure_qwen(&engine.session, "English", 512).unwrap();
-    let expected = engine.transcribe(&pcm).unwrap();
-    assert!(!expected.trim().is_empty());
-    configure_qwen(&engine.session, "English", 1).unwrap();
-    assert!(engine.transcribe(&pcm).is_err());
-    configure_qwen(&engine.session, "English", 512).unwrap();
-    assert_eq!(engine.transcribe(&pcm).unwrap(), expected);
-}
-
-#[test]
-fn device_mode_labels_are_stable() {
-    // Exhaustive over ValueEnum::value_variants() with no wildcard arm:
-    // adding a DeviceMode variant without a matching label here is a
-    // compile error, not a silently-missed test case. Mirrors the
-    // value_variants() sweep pattern in config.rs's
-    // assert_serde_matches_clap.
-    for device in DeviceMode::value_variants() {
-        let expected = match device {
-            DeviceMode::Auto => "auto",
-            DeviceMode::Cpu => "cpu",
-            DeviceMode::Gpu => "gpu",
-        };
-        assert_eq!(device.as_str(), expected, "{device:?}");
-    }
+    assert_eq!(text, "new dictation");
+    assert_eq!(usage, ContextUsage::default());
+    assert_eq!(session.log(), ["infer"]);
 }
 
 #[test]
@@ -446,93 +309,4 @@ fn segment_text_preserves_empty_segment_spacing() {
             "{segments:?}"
         );
     }
-}
-
-#[test]
-fn missing_model_path_fails_before_crispasr() {
-    let err = match Engine::open(
-        "target/tmp/definitely-missing-parakit-model.gguf",
-        1,
-        DeviceMode::Auto,
-    ) {
-        Ok(_) => panic!("missing model path should fail"),
-        Err(err) => err,
-    };
-    assert!(err.to_string().contains("model path is not a file"));
-}
-
-#[test]
-fn crispasr_thread_count_accepts_the_c_int_range_only() {
-    let max = usize::try_from(i32::MAX).unwrap();
-    assert_eq!(crispasr_thread_count(1), Ok(1));
-    assert_eq!(crispasr_thread_count(max), Ok(i32::MAX));
-    assert!(crispasr_thread_count(max + 1).is_err());
-}
-
-#[test]
-fn out_of_range_thread_count_is_rejected_in_every_device_mode() {
-    let too_many = usize::try_from(i32::MAX).unwrap() + 1;
-    for device in DeviceMode::value_variants() {
-        let err = match Engine::open(
-            "target/tmp/definitely-missing-parakit-model.gguf",
-            too_many,
-            *device,
-        ) {
-            Ok(_) => panic!("{device:?}: an out-of-range thread count must fail"),
-            Err(err) => err,
-        };
-        assert!(
-            err.to_string()
-                .contains("thread count is too large for CrispASR"),
-            "{device:?}: {err:#}"
-        );
-    }
-}
-
-#[test]
-fn recommended_threads_are_valid_and_scale() {
-    for (available, expected) in [
-        (0, 1),
-        (1, 1),
-        (2, 2),
-        (3, 2),
-        (4, 2),
-        (8, 4),
-        (12, 6),
-        (16, 8),
-        (32, 16),
-        (64, 32),
-    ] {
-        assert_eq!(recommended_thread_count(available), expected);
-    }
-}
-
-#[test]
-fn empty_detected_backend_is_rejected() {
-    let err = validate_detected_backend("  ".to_string()).expect_err("empty backend fails");
-
-    assert!(err
-        .to_string()
-        .contains("backend detection returned an empty backend"));
-}
-
-#[test]
-fn runtime_env_defaults_only_fill_unset_variables() {
-    let existing = ["OPENBLAS_NUM_THREADS"];
-    let defaults =
-        windows_cpu_runtime_env_defaults(8, |key| existing.iter().any(|entry| entry == &key));
-
-    assert_eq!(
-        defaults,
-        vec![
-            RuntimeEnvDefault {
-                key: "OMP_NUM_THREADS",
-                value: "8".to_string(),
-            },
-            RuntimeEnvDefault {
-                key: "OMP_WAIT_POLICY",
-                value: "PASSIVE".to_string(),
-            },
-        ]
-    );
 }

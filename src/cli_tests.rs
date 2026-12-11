@@ -46,6 +46,7 @@ fn startup_options_are_recognized_as_settings_for_a_new_instance() {
         &["--threads", "2"],
         &["--no-sounds"],
         &["--qwen-language", "en"],
+        &["--cohere-transcript-mode", "verbatim"],
         &["--keep-trailing-period"],
         &["--quantize", "q6_k"],
     ] {
@@ -71,8 +72,9 @@ fn preset_selection_overrides_the_other_config_selection_kind() {
     );
     assert_eq!(
         start
-            .effective_qwen_options(&config)
+            .effective_inference_options(&config)
             .unwrap()
+            .qwen
             .normalized_language()
             .unwrap(),
         Some("Filipino".to_owned())
@@ -91,28 +93,32 @@ fn preset_selection_overrides_the_other_config_selection_kind() {
 fn qwen_controls_prefer_cli_and_validate_before_acquisition() {
     let mut config = ConfigFile::default();
     assert_eq!(
-        start_from(&[]).effective_qwen_options(&config).unwrap(),
-        QwenOptions::default()
+        start_from(&[])
+            .effective_inference_options(&config)
+            .unwrap(),
+        InferenceOptions::default()
     );
     config.qwen.language = Some("de".to_owned());
     config.qwen.max_new_tokens = Some(1024);
     assert_eq!(
         start_from(&[])
-            .effective_qwen_options(&config)
+            .effective_inference_options(&config)
             .unwrap()
+            .qwen
             .max_new_tokens,
         1024
     );
     let start = start_from(&["--qwen-language", "yue", "--qwen-max-new-tokens", "4096"]);
-    let options = start.effective_qwen_options(&config).unwrap();
+    let options = start.effective_inference_options(&config).unwrap().qwen;
     assert_eq!(
         options.normalized_language().unwrap(),
         Some("Cantonese".to_owned())
     );
     assert_eq!(options.max_new_tokens, 4096);
     let options = start_from(&["--qwen-language", "auto"])
-        .effective_qwen_options(&config)
-        .unwrap();
+        .effective_inference_options(&config)
+        .unwrap()
+        .qwen;
     assert_eq!(options.normalized_language().unwrap(), None);
     assert_eq!(options.max_new_tokens, 1024);
     for args in [
@@ -134,6 +140,46 @@ fn qwen_controls_prefer_cli_and_validate_before_acquisition() {
             Cli::try_parse_from(["parakit"].into_iter().chain(args.iter().copied())).is_err(),
             "{args:?}"
         );
+    }
+}
+
+#[test]
+fn cohere_controls_follow_cli_precedence_and_require_a_cohere_model() {
+    let mut config = ConfigFile::default();
+    config.daemon.model_preset = Some(ModelPreset::CohereTranscribe2Nano);
+    config.cohere.language = Some("de".to_owned());
+    config.cohere.transcript_mode = TranscriptMode::Verbatim;
+
+    let start = start_from(&[]);
+    let configured = start.effective_inference_options(&config).unwrap().cohere;
+    assert_eq!(
+        configured.normalized_language().unwrap().as_deref(),
+        Some("de")
+    );
+    assert_eq!(configured.transcript_mode, TranscriptMode::Verbatim);
+
+    let start = start_from(&[
+        "--cohere-language",
+        " AUTO ",
+        "--cohere-transcript-mode",
+        "clean",
+    ]);
+    assert_eq!(
+        start.checked_model_selection(&config).unwrap(),
+        ModelSelection::Preset(ModelPreset::CohereTranscribe2Nano)
+    );
+    let effective = start.effective_inference_options(&config).unwrap().cohere;
+    assert_eq!(effective.normalized_language().unwrap(), None);
+    assert_eq!(effective.transcript_mode, TranscriptMode::Clean);
+    assert!(start
+        .checked_model_selection(&ConfigFile::default())
+        .is_err());
+
+    for (flag, value) in [
+        ("--cohere-language", "en-US"),
+        ("--cohere-transcript-mode", "raw"),
+    ] {
+        assert!(Cli::try_parse_from(["parakit", "start", flag, value]).is_err());
     }
 }
 

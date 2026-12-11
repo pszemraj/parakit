@@ -4,6 +4,40 @@ use std::env;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// Build a command for the Cargo-built `parakit` binary with isolated runtime and cache dirs.
+///
+/// # Arguments
+///
+/// * `root` - Fixture root that receives `runtime` and `cache` directories.
+///
+/// # Returns
+///
+/// A command with `XDG_RUNTIME_DIR` and `XDG_CACHE_HOME` rooted below `root`.
+#[allow(dead_code)]
+pub(crate) fn isolated_parakit(root: &Path) -> Command {
+    isolated_parakit_from(root, Path::new(env!("CARGO_BIN_EXE_parakit")))
+}
+
+/// Build a command for a specific `parakit` executable with isolated runtime and cache dirs.
+///
+/// # Arguments
+///
+/// * `root` - Fixture root that receives `runtime` and `cache` directories.
+/// * `exe` - Executable to run.
+///
+/// # Returns
+///
+/// A command with `XDG_RUNTIME_DIR` and `XDG_CACHE_HOME` rooted below `root`.
+#[allow(dead_code)]
+pub(crate) fn isolated_parakit_from(root: &Path, exe: &Path) -> Command {
+    let mut command = Command::new(exe);
+    command
+        .env("XDG_RUNTIME_DIR", root.join("runtime"))
+        .env("XDG_CACHE_HOME", root.join("cache"));
+    command
+}
 
 /// Return a clean test fixture root under `target/tmp`.
 ///
@@ -87,7 +121,12 @@ pub(crate) fn copy_without_quantizer(root: &Path, exe: &Path) -> (PathBuf, OsStr
     let bin = root.join("bin");
     fs::create_dir(&bin).unwrap();
     let copy = bin.join(exe.file_name().unwrap());
-    fs::copy(exe, &copy).unwrap();
+    // Link rather than copy where possible: writing the file leaves a window in which a child
+    // forked by a concurrent test still holds the write descriptor, and executing the copy then
+    // fails with "Text file busy".
+    if fs::hard_link(exe, &copy).is_err() {
+        fs::copy(exe, &copy).unwrap();
+    }
     // Moving a Windows executable also moves its first DLL search directory.
     #[cfg(windows)]
     for entry in fs::read_dir(exe.parent().unwrap()).unwrap() {

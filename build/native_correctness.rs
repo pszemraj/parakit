@@ -12,41 +12,54 @@ use std::path::{Path, PathBuf};
 ///
 /// # Returns
 ///
-/// Paths of the corrected C API and Parakeet orchestration translation units.
+/// Directory containing the corrected sources in their original relative paths.
 ///
 /// # Errors
 ///
 /// Reports unreadable source, unsupported source anchors, or output write errors.
-pub fn prepare(source_dir: &Path, out_dir: &Path) -> Result<(PathBuf, PathBuf), String> {
-    Ok((
-        prepare_source(source_dir, out_dir, "crispasr_c_api.cpp", patch_source)?,
-        prepare_source(
-            source_dir,
-            out_dir,
-            "parakeet_orchestrate.cpp",
-            patch_parakeet_source,
-        )?,
-    ))
+pub fn prepare(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
+    let source_dir = source_dir.join("src");
+    let output_dir = out_dir.join("native-correctness");
+    prepare_source(&source_dir, &output_dir, "crispasr_c_api.cpp", patch_source)?;
+    prepare_source(
+        &source_dir,
+        &output_dir,
+        "parakeet_orchestrate.cpp",
+        patch_parakeet_source,
+    )?;
+    prepare_source(
+        &source_dir,
+        &output_dir,
+        "cohere_v2.cpp",
+        patch_cohere_source,
+    )?;
+    prepare_source(&source_dir, &output_dir, "core/mel.cpp", patch_mel_source)?;
+    prepare_source(
+        &source_dir,
+        &output_dir,
+        "core/step_graph_cache.h",
+        patch_step_cache_source,
+    )?;
+    Ok(output_dir)
 }
 
 fn prepare_source(
     source_dir: &Path,
-    out_dir: &Path,
+    output_dir: &Path,
     filename: &str,
     patch: fn(&str) -> Result<String, String>,
-) -> Result<PathBuf, String> {
-    let source_path = source_dir.join("src").join(filename);
+) -> Result<(), String> {
+    let source_path = source_dir.join(filename);
     let source = fs::read_to_string(&source_path)
         .map_err(|err| format!("read {}: {err}", source_path.display()))?;
     let patched = patch(&source)?;
-    let output_dir = out_dir.join("native-correctness");
-    fs::create_dir_all(&output_dir)
-        .map_err(|err| format!("create {}: {err}", output_dir.display()))?;
     let output = output_dir.join(filename);
+    let parent = output.parent().expect("generated source parent");
+    fs::create_dir_all(parent).map_err(|err| format!("create {}: {err}", parent.display()))?;
     if fs::read_to_string(&output).ok().as_deref() != Some(patched.as_str()) {
         fs::write(&output, patched).map_err(|err| format!("write {}: {err}", output.display()))?;
     }
-    Ok(output)
+    Ok(())
 }
 
 /// Remove the successful gap-recovery notice while preserving native warnings.
@@ -68,6 +81,238 @@ pub fn patch_parakeet_source(source: &str) -> Result<String, String> {
         "        if (!no_prints)\n            fprintf(stderr, \"crispasr[parakeet]: gap-fill recovered %d word(s) the first pass dropped\\n\", recovered);",
         "        (void)no_prints; // Successful recovery does not need an informational stderr notice.",
         "Parakeet recovery notice",
+    )
+}
+
+/// Route successful decoder-cache notices through the native INFO log callback.
+///
+/// # Returns
+/// A header copy that respects the daemon's log level without hiding warnings.
+///
+/// # Errors
+/// Reports a missing or duplicate notice anchor in the pinned source.
+pub fn patch_step_cache_source(source: &str) -> Result<String, String> {
+    let source = replace_once(
+        &source.replace("\r\n", "\n"),
+        "namespace core_step_cache {",
+        "namespace parakit_step_cache {",
+        "decoder-cache namespace",
+    )?;
+    // Other native backends include the original header. Give the corrected
+    // inline methods their own symbols rather than conflicting definitions.
+    replace_once(
+        &source,
+        r#"                std::fprintf(stderr, "%s: step-graph cache ACTIVE — built bucket Lk=%d (width=%d, %d built)\n", tag, lk,
+                             width > 0 ? width : kDefaultWidth, n_builds);"#,
+        r#"                ggml_log_callback log_callback;
+                void* log_user_data;
+                ggml_log_get(&log_callback, &log_user_data);
+                char notice[256];
+                std::snprintf(notice, sizeof(notice), "%s: step-graph cache ACTIVE — built bucket Lk=%d (width=%d, %d built)\n", tag, lk,
+                              width > 0 ? width : kDefaultWidth, n_builds);
+                log_callback(GGML_LOG_LEVEL_INFO, notice, log_user_data);"#,
+        "decoder-cache success notice",
+    )
+}
+
+/// Configure the Cohere CPU backends and reject incomplete transcriptions.
+///
+/// # Arguments
+///
+/// * `source` - Original pinned Cohere translation unit.
+///
+/// # Returns
+///
+/// A source copy with a session thread budget for the front end and CPU
+/// inference, and an end-of-sequence requirement on each transcribed chunk.
+///
+/// # Errors
+///
+/// Reports missing or duplicate native source anchors.
+pub fn patch_cohere_source(source: &str) -> Result<String, String> {
+    let source = replace_once(
+        &source.replace("\r\n", "\n"),
+        "#include \"core/step_graph_cache.h\"",
+        "#include \"core/step_graph_cache.h\"\nnamespace core_step_cache = parakit_step_cache;",
+        "Cohere decoder-cache namespace",
+    )?;
+    let source = patch_cohere_threads(&source)?;
+    patch_cohere_completion(&source)
+}
+
+fn patch_cohere_threads(source: &str) -> Result<String, String> {
+    let source = replace_once(
+        source,
+        r#"    c->params = params;
+    c->backend_cpu = core_cpu_backend::init();
+    core_cpu_backend::set_n_threads(c->backend_cpu, params.n_threads > 0 ? params.n_threads : 4);
+    c->backend = params.use_gpu ? crispasr_init_gpu_backend() : nullptr;
+    if (!c->backend)
+        c->backend = c->backend_cpu;"#,
+        r#"    params.n_threads = params.n_threads > 0 ? params.n_threads : 4;
+    c->params = params;
+    c->backend_cpu = core_cpu_backend::init();
+    c->backend = params.use_gpu ? crispasr_init_gpu_backend() : nullptr;
+    if (!c->backend)
+        c->backend = c->backend_cpu;
+    core_cpu_backend::set_n_threads(c->backend_cpu, params.n_threads);
+    // GPU selection may return a separate CPU backend.
+    if (c->backend != c->backend_cpu && core_cpu_backend::is_cpu(c->backend))
+        core_cpu_backend::set_n_threads(c->backend, params.n_threads);"#,
+        "Cohere CPU thread count",
+    )?;
+    let source = replace_once(
+        &source,
+        r#"    if (cpu && env_or("CRISPASR_COHERE_V2_CPU_BLAS", cpu_blas_default))
+        c->backend_blas = ggml_backend_init_by_name("BLAS", nullptr);"#,
+        r#"    if (cpu && env_or("CRISPASR_COHERE_V2_CPU_BLAS", cpu_blas_default)) {
+        auto dev = ggml_backend_dev_by_name("BLAS");
+        if (dev) {
+            // Other pinned ggml BLAS providers ignore the limit inside SGEMM.
+            const std::string provider = ggml_backend_dev_description(dev);
+            const bool bounded = provider == "OpenBLAS" || provider == "BLIS" || provider == "AOCL-BLAS" ||
+                                 provider == "NVPL" || provider == "MKL";
+            auto reg = ggml_backend_dev_backend_reg(dev);
+            auto set_threads = reinterpret_cast<ggml_backend_set_n_threads_t>(
+                ggml_backend_reg_get_proc_address(reg, "ggml_backend_set_n_threads"));
+            if (bounded && set_threads) {
+                c->backend_blas = ggml_backend_dev_init(dev, nullptr);
+                if (c->backend_blas)
+                    set_threads(c->backend_blas, params.n_threads);
+            }
+        }
+    }"#,
+        "Cohere BLAS thread count",
+    )?;
+    let source = replace_once(
+        &source,
+        "std::vector<float> compute_mel(const model& m, const float* samples, int n, int& T) {\n    const auto& hp = m.hp;",
+        "std::vector<float> compute_mel(const cohere_v2_context* c, const float* samples, int n, int& T) {\n    const auto& m = c->m;\n    const auto& hp = m.hp;",
+        "Cohere mel context",
+    )?;
+    let source = replace_once(
+        &source,
+        "    core_mel::Params p;\n    p.n_fft = hp.n_fft;",
+        "    core_mel::Params p;\n    p.n_threads = c->params.n_threads;\n    p.n_fft = hp.n_fft;",
+        "Cohere mel thread count",
+    )?;
+    let source = replace_once(
+        &source,
+        "compute_mel(c->m, samples, n, T)",
+        "compute_mel(c, samples, n, T)",
+        "Cohere mel API call",
+    )?;
+    replace_once(
+        &source,
+        "compute_mel(c->m, samples + st.a, st.b - st.a, st.T)",
+        "compute_mel(c, samples + st.a, st.b - st.a, st.T)",
+        "Cohere mel transcription call",
+    )
+}
+
+/// Honor a session's thread budget without changing the mel projection precision.
+///
+/// # Returns
+///
+/// A source copy that uses bounded native rows for a thread-limited FP32 projection.
+///
+/// # Errors
+///
+/// Reports a missing or duplicate projection anchor in the pinned source.
+pub fn patch_mel_source(source: &str) -> Result<String, String> {
+    let source = replace_once(
+        &source.replace("\r\n", "\n"),
+        r#"    const bool projection_parallel = crispasr_env::truthy("CRISPASR_MEL_PROJECTION_PARALLEL");"#,
+        r#"    bool projection_parallel = crispasr_env::truthy("CRISPASR_MEL_PROJECTION_PARALLEL");
+#if defined(HAVE_BLAS)
+    // Bounded FP32 uses the native rows in place of CBLAS.
+    if (p.matmul == MatmulPrecision::Float && p.n_threads > 0) {
+        const bool bounded_default = p.n_threads > 1 && !crispasr_env::present("CRISPASR_MEL_PROJECTION_PARALLEL");
+        projection_parallel = mel_parallel && (projection_parallel || bounded_default);
+    }
+#endif"#,
+        "mel bounded OpenMP projection",
+    )?;
+    let source = replace_once(
+        &source,
+        "        do_matmul(double{0});\n    } else {\n#if defined(HAVE_BLAS)",
+        "        do_matmul(double{0});\n#if defined(HAVE_BLAS)\n    // CBLAS has no portable per-call thread limit.\n    } else if (p.n_threads <= 0) {",
+        "mel CBLAS thread budget",
+    )?;
+    replace_once(
+        &source,
+        "#else\n        do_matmul(float{0.0f});\n#endif\n    }",
+        "#endif\n    } else {\n        do_matmul(float{0.0f});\n    }",
+        "mel bounded FP32 projection",
+    )
+}
+
+fn patch_cohere_completion(source: &str) -> Result<String, String> {
+    let source = replace_once(
+        source,
+        r#"bool greedy(cohere_v2_context* c, const float* enc, int T_enc, const std::vector<int32_t>& prompt, int max_new,
+            std::vector<int32_t>& out, std::vector<float>* logprobs, std::vector<float>* all_logits) {"#,
+        r#"bool finish_transcript_chunk(bool reached_eos) {
+    if (!reached_eos)
+        fprintf(stderr, "%s: incomplete decode (chunk ended without EOS); transcription discarded\n", kTag);
+    return reached_eos;
+}
+
+bool greedy(cohere_v2_context* c, const float* enc, int T_enc, const std::vector<int32_t>& prompt, int max_new,
+            std::vector<int32_t>& out, std::vector<float>* logprobs, std::vector<float>* all_logits,
+            bool require_eos = true) {"#,
+        "Cohere single-chunk decoder",
+    )?;
+    // The beam paths stay unpatched: Parakit never sets a session beam size, so
+    // Cohere keeps its greedy default (`beam_size = 1`).
+    let source = replace_once(
+        &source,
+        r#"    for (int step = 0; step < limit; step++) {
+        if (all_logits)
+            all_logits->insert(all_logits->end(), logits.begin(), logits.end());
+        const int t = pick_token(c, hw, logits.data(), (int)logits.size(), scratch);
+        if (t == hp.eos)
+            break;"#,
+        r#"    bool reached_eos = false;
+    for (int step = 0; step < limit; step++) {
+        if (all_logits)
+            all_logits->insert(all_logits->end(), logits.begin(), logits.end());
+        const int t = pick_token(c, hw, logits.data(), (int)logits.size(), scratch);
+        if (t == hp.eos) {
+            reached_eos = true;
+            break;
+        }"#,
+        "Cohere greedy EOS tracking",
+    )?;
+    let source = replace_once(
+        &source,
+        "        ggml_backend_event_synchronize(c->kpipe_ev[spec_slot]);\n    // Measurement only",
+        "        ggml_backend_event_synchronize(c->kpipe_ev[spec_slot]);\n    if (require_eos && !finish_transcript_chunk(reached_eos))\n        return false;\n    // Measurement only",
+        "Cohere greedy completion",
+    )?;
+    let source = replace_once(
+        &source,
+        "    return true;\n}\n\nbool build_prompt(",
+        "    return finish_transcript_chunk(std::all_of(done.begin(), done.end(), [](char eos) { return eos != 0; }));\n}\n\nbool build_prompt(",
+        "Cohere grouped greedy completion",
+    )?;
+    let source = replace_once(
+        &source,
+        "    std::vector<int32_t> all_ids;\n    std::vector<float> all_lp;",
+        r#"    if (std::min(hp.max_length, hp.max_ctx) <= (int)prompt.size()) {
+        fprintf(stderr, "%s: decoder context has no room after the prompt; transcription discarded\n", kTag);
+        return nullptr;
+    }
+    std::vector<int32_t> all_ids;
+    std::vector<float> all_lp;"#,
+        "Cohere transcription token capacity",
+    )?;
+    // The raw decoder API deliberately returns a caller-limited token/logit prefix.
+    replace_once(
+        &source,
+        "                out_logits ? &all : nullptr))",
+        "                out_logits ? &all : nullptr, /*require_eos=*/false))",
+        "Cohere raw decoder",
     )
 }
 
@@ -192,7 +437,16 @@ pub(super) fn replace_once(
 const CHUNK_START: &str = r#"    auto* merged = new crispasr_session_result();
     for (const auto& range : ranges) {
         const size_t b = range.first, e = range.second;
+        const int saved_tokens = s->max_new_tokens;
+        if (s->max_new_tokens_per_second > 0.0f) {
+            session_apply_max_new_tokens(s, core_session::compute_piece_max_tokens(s->max_new_tokens_per_second,
+                                                                                   s->max_new_tokens_min, (int)(e - b),
+                                                                                   SR, saved_tokens));
+        }
         crispasr_session_result* part = transcribe_single(s, pcm + b, (int)(e - b), language);
+        if (s->max_new_tokens_per_second > 0.0f) {
+            session_apply_max_new_tokens(s, saved_tokens);
+        }
         if (!part)
             continue;"#;
 
@@ -200,7 +454,16 @@ const CHUNK_REPLACEMENT: &str = r#"    return parakit_asr::transcribe_chunks<cri
         ranges,
         [&](const auto& range) {
             const size_t b = range.first, e = range.second;
-            return transcribe_single(s, pcm + b, (int)(e - b), language);
+            const int saved_tokens = s->max_new_tokens;
+            if (s->max_new_tokens_per_second > 0.0f) {
+                session_apply_max_new_tokens(s, core_session::compute_piece_max_tokens(
+                    s->max_new_tokens_per_second, s->max_new_tokens_min, (int)(e - b), SR, saved_tokens));
+            }
+            auto* part = transcribe_single(s, pcm + b, (int)(e - b), language);
+            if (s->max_new_tokens_per_second > 0.0f) {
+                session_apply_max_new_tokens(s, saved_tokens);
+            }
+            return part;
         },
         [&](auto& merged_result, auto& part_result, const auto& range) {
         auto* merged = &merged_result;

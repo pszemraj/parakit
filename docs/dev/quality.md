@@ -20,12 +20,18 @@ The all-features check can request accelerator toolchains that the current host 
 
 For changes to the quantizer, run `cargo test --all-targets --features quantizer` with the daemon's bundled inference library enabled. This covers explicit selection of the quantizer binary in the test harness. On Linux it also tests that an output write failure returns an error, using a GGUF with a long tensor name.
 
-Run `cargo test --lib preset_artifacts_and_source_revisions_exist_on_hub -- --ignored` when changing preset metadata. This opt-in network test checks every hosted Q8_0 filename and original checkpoint revision against the public Hugging Face Hub without downloading model weights.
+Run `cargo test --lib preset_artifacts_and_source_revisions_exist_on_hub -- --ignored` when changing preset metadata. This opt-in network test checks every hosted Q8_0 and Q6_K filename, the hosted F16 filename each locally quantized Q6_K starts from, and every original checkpoint revision against the public Hugging Face Hub without downloading model weights.
 
 `tests/native_correctness_build.rs` verifies bundled source-patch application, the CMake hook that compiles the generated copies, and model-free native decoder fault and correctness checks. Readiness option restoration on success and failure is covered by the Rust inference tests. The opt-in loaded-Qwen test checks that readiness restores a one-token budget, incomplete decodes return errors, and the same session recovers with a sufficient budget and repeats its complete transcript. Point `PARAKIT_LIVE_MODEL` at a Qwen GGUF inside the checkout and run:
 
 ```sh
-cargo test --lib inference::tests::loaded_qwen_restores_budget_and_recovers_after_incomplete_decode -- --ignored --exact --test-threads=1
+cargo test --lib inference::engine::tests::loaded_qwen_restores_budget_and_recovers_after_incomplete_decode -- --ignored --exact --test-threads=1
+```
+
+The opt-in loaded-Cohere test transcribes a short clip and a two-chunk clip. It repeats both with a temporary model copy limited to six tokens after the prompt, then to zero. It checks the native diagnostics to distinguish reaching the generation limit without an end-of-sequence token from having no room to decode. Point `PARAKIT_LIVE_COHERE_MODEL` at a Cohere Transcribe 2 GGUF inside the checkout and run:
+
+```sh
+cargo test --lib inference::engine::tests::loaded_cohere_discards_chunks_that_end_without_eos -- --ignored --exact --nocapture
 ```
 
 The native opt-in test builds a separate CPU library using the production source corrections and CMake hook. Only that generated source copy calls the test fault wrappers. It injects decoder embedding and forward-pass failures, invalid EOS tokenizations, and a second-chunk embedding failure after a completed first chunk. Each failure must return no C API result, and the same loaded session must recover without changing its complete transcript. With the same repo-local `PARAKIT_LIVE_MODEL`, run:
@@ -156,7 +162,7 @@ cargo run --release --no-default-features --features bundled --example transcrib
   --qwen-language auto --qwen-max-new-tokens 512
 ```
 
-For latency work, use short real clips around 2s, 5s, 15s, and 25s. Longer quality clips help catch transcription drift, but should not drive startup or post-release latency policy. Use `transcribe-file --warmup` to apply the [daemon readiness policy](../running.md#idle-model-offload). Repeatable `--warmup-seconds N` flags remain available for Parakeet shape diagnostics and are rejected for Qwen.
+For latency work, use short real clips around 2s, 5s, 15s, and 25s. Longer quality clips help catch transcription drift, but should not drive startup or post-release latency policy. Use `transcribe-file --warmup` to apply the [daemon readiness policy](../running.md#idle-model-offload). For Parakeet or Cohere diagnostics, repeat `--warmup-seconds N` to choose synthetic audio lengths. Qwen always needs the speech-based probe when warming up, so use `--warmup` for Qwen.
 
 ## PTT Worker Simulation
 
@@ -180,7 +186,7 @@ Simulation bypasses the daemon singleton and control endpoint and leaves an exis
 
 Add `--model-idle-minutes 1 --simulate-ptt-repeat 2 --simulate-ptt-idle-seconds 61` to test idle reload. Both simulate flags require `--simulate-ptt-audio`. The worker acknowledges every dictation, and simulation verifies residency after each wait, including the final one. The immediate simulated release exercises queuing during reload. With history enabled and context disabled, transcripts must match across cycles on the same worker. Missing transcripts, reload failures, and missed offloads return a failure status. Use `--model-idle-minutes 0` to check that the session remains loaded.
 
-Simulation requests the original shortcut's mode. To compare Qwen context, set `context_on_default_hotkey = true` under `[qwen]` in the isolated configuration, with nonzero `context_dictations` and `daemon.transcript_history`; the first successful capture supplies history for later captures. Keep context disabled for ordinary reload-parity checks.
+Simulation uses the original shortcut's mode. Enable [Qwen context on that shortcut](../models/qwen3-asr.md#prior-dictation-context) to test context across captures. Keep context disabled for reload-parity checks.
 
 ### Cleaned Worker Parity
 
@@ -295,15 +301,17 @@ Use the [WAV quality target](#wav-quality-target) with `--device cpu --repeat 3`
 
 ### Checkpoint Conversion Acceptance
 
-Use the [source-rebuild commands](README.md#source-rebuild) with an isolated model cache and `--keep-f16 --force` to exercise original checkpoint download, F16 conversion, and Q8_0 quantization for both Qwen sizes and both Moondream models. Also run one rebuild from a local original snapshot with `--checkpoint-dir`; verify that the supplied snapshot remains after success and failure. Existing Parakeet v3 `.nemo` rebuilding must continue to work.
+Install the [conversion tools](README.md#source-rebuild). Run the [source rebuild](../running.md#source-rebuild) with an isolated model cache and `--keep-f16 --force` for both Qwen sizes, both Moondream models, and both Cohere sizes. Exercise Parakeet v3's `.nemo` path separately. Rebuild from a local snapshot using `--checkpoint-dir` and check that its files remain unchanged after success and failure.
+
+For Cohere, use an original snapshot with the compact `alignment_head_config` keys. Interrupt conversion after the generated `.cohere-input` directory appears. Retry the same preset and verify that the run reclaims its staging directory, produces the Q8_0 model, and leaves the original snapshot and the other preset's staging untouched. The [source conversion tests](../../src/fetch/source.rs) cover staging ownership and the generated config aliases.
 
 For each rebuilt model, open the retained F16 and resulting Q8_0 artifacts through `transcribe-file` and the actual daemon worker. Follow the [reference comparison procedure](#recommended-ab-procedure) on the same audio, including silence and chunk-boundary speech. Keep known runtime quality limitations open until these comparisons establish a change.
 
-Check the [source-rebuild cache and retention behavior](README.md#source-rebuild) with the converter/network unavailable, `--force`, and injected conversion/quantization failures. Failed rebuilds must preserve the completed cached model. Confirm named-preset startup selects the completed artifact. Keep generated models and reports in ignored test directories.
+Check [cache reuse and retention](../running.md#source-rebuild) with conversion tools and network disabled. Separately force a rebuild and inject conversion or quantization failure. The previous completed artifact must remain usable. Read back `parakit cache list` and confirm named-preset startup selects that model. Keep generated models and reports in ignored test directories.
 
 ## Cleaning Corpus Replay
 
-Use `parakit rules test "<raw text>"` to reproduce a changed transcript. Turn off candidate passes one at a time with `--disable-rule` to isolate the cause. Add cases for both the intended repair and related text that should stay intact in [the rule tests](../../src/rules/tests.rs) or [pipeline regressions](../../tests/cleaning_regressions.rs). For personal vocabulary, configure a [word replacement or user rule](../cleaning-rules.md#word-replacements).
+Use [rule previews](../cleaning-rules.md#inspect-and-test) to reproduce a changed transcript. Disable candidate passes one at a time to isolate the cause. Add cases for the intended repair and related text that should stay intact in [the rule tests](../../src/rules/tests.rs) or [pipeline regressions](../../tests/cleaning_regressions.rs).
 
 Replay historical JSONL logs with the audit example.
 
@@ -316,7 +324,7 @@ cargo run --no-default-features --features bundled --example audit-cleaning -- \
 
 Run it again with `--profile aggressive` when changing an aggressive-only pass. Compare record counts, changed-from-raw counts, agreement with historical output, per-pass activation counts, and every retained difference example. A lower rule count or a larger changed-text count is not a quality metric; preservation of intended meaning and per-pass precision are.
 
-The audit removes one terminal period by default, matching daemon behavior. Add `--keep-trailing-period` when comparing prose-oriented output separately, and use `--number-threshold VALUE` to replay a non-default number-conversion threshold.
+Use `--keep-trailing-period` for [prose-oriented output](../cleaning-rules.md#profiles) and `--number-threshold VALUE` to replay a different [number threshold](../cleaning-rules.md#threshold-and-adjacent-numbers).
 
 The audit applies built-in rules only and does not load `config.toml`, including `[[rules.user]]` and `[replacements]`. Pass profile, threshold, trailing-period, and disabled-rule choices explicitly. Use `parakit rules test` to validate configured personal replacements.
 
@@ -326,7 +334,7 @@ Number-rule invariants and personal vocabulary handling are in [cleaning rules](
 
 Before adding a built-in rule or exception, count hits over a log replay. For merge acceptance, compare the candidate with the released cleaner over the same corpus and settings. When simplifying an existing rule, also compare with the branch baseline. Inspect every changed row for meaning. Keep raw logs and generated excerpts in ignored storage.
 
-TODO: Review the existing backtracking-regex path in a separate follow-up, including the `fancy-regex` dependency, backtrack limits, fail-open behavior, and failure log field. Keep that work separate from numeric and repetition-rule simplification.
+For changes to backreference matching, run `cargo test --lib fancy_regex_failure_fails_open_to_the_original_transcript`. It forces the backtrack budget to zero and checks that the cleaner preserves the original text, reports a failure, and clears partial rule hits.
 
 ## Runtime Smoke Checks
 
@@ -346,7 +354,7 @@ Check:
 - releasing Control before Space, and Space before Control, each stops recording once;
 - releasing Alt or Option during contextual recording preserves the press-time mode and recording;
 - an occupied optional context shortcut warns without disabling the original shortcut on registered backends;
-- enabling `qwen.context_on_default_hotkey` and running `parakit restart` applies context to the original shortcut and leaves the extra shortcut unregistered. Disable it and run `parakit restart` again to check that ordinary dictation and the extra shortcut return;
+- applying the [context shortcut setting](../models/qwen3-asr.md#prior-dictation-context) in either direction changes both shortcuts after restart;
 - on Windows, `Ctrl+Right Alt+Space` and, on AltGr layouts, `AltGr+Space` are consumed without recording while the extra shortcut is registered;
 - focus changes do not paste into the new target;
 - short speech is padded and transcribed, with ordinary inference below one second; silence leaves history and the receiving application unchanged;
@@ -355,7 +363,7 @@ Check:
 - sounds still play in quiet mode unless `--no-sounds` is set;
 - logging writes raw and cleaned text without crashing the daemon.
 
-Run daemon/IPC checks sequentially with isolated config, cache/runtime paths, and a model copy. After [idle offload](../running.md#idle-model-offload), hold PTT through reload, speak, and release: early speech must be retained, readiness must precede the listening cue, and insertion must occur once. Release PTT immediately during a separate reload: the queued capture must complete once without a late listening cue. Restore a missing model before the next PTT, then check status and history. Check stop/restart and sleep/wake on the native desktop. Verify [sound cues](../running.md#logging-and-sounds) on failed readiness and silence, and with `--no-sounds`. Headless tests verify cue ordering and cancellation; audible playback, physical input, and insertion require native observation. Mark unobserved checks and unavailable backends pending.
+Run daemon/IPC checks sequentially using the [isolated state setup](model-validation.md). After [idle offload](../running.md#idle-model-offload), hold PTT through reload, speak, and release: early speech must be retained, readiness must precede the listening cue, and insertion must occur once. Release PTT immediately during a separate reload: the queued capture must complete once without a late listening cue. Restore a missing model before the next PTT, then check status and history. Check stop/restart and sleep/wake on the native desktop. Verify [sound cues](../running.md#logging-and-sounds) on failed readiness and silence, and with `--no-sounds`. Headless tests verify cue ordering and cancellation; audible playback, physical input, and insertion require native observation. Mark unobserved checks and unavailable backends pending.
 
 On macOS, an opt-in acoustic control plays two WAVs through the speakers and records them through the production CPAL/Rubato microphone path. It checks three successive captures (first WAV, second WAV, first WAV), retains only text and signal measurements, and can measure the real speaker cues. This does not synthesize or validate the physical global hotkey. Use public speech WAVs, an active desktop with microphone permission, and repository-local model, WAV, and report paths. The report file must already exist.
 
@@ -434,4 +442,4 @@ While one entry is selected, add dictations and confirm preview and clipboard co
 
 ### Ordered audio
 
-Repeat `transcribe-file --audio` to run ordered inputs on one loaded engine. [Worker simulation](#ptt-worker-simulation) accepts repeated `--simulate-ptt-audio` paths; it replays the full sequence per cycle before the idle interval. Its failure path reads history back and rejects replacement of the preceding successful transcript. See the [native Qwen sequence](model-validation.md#qwen-options-long-input-and-reload) for the short/long/short acceptance case.
+Repeat `--audio` in the [WAV helper](#wav-quality-target) or `--simulate-ptt-audio` in [worker simulation](#ptt-worker-simulation) to check an ordered sequence. Simulation replays the full sequence before each idle interval and checks that a failed dictation preserves the preceding successful history entry. Use the [native Qwen short/long/short case](model-validation.md#qwen-options-long-input-and-reload).

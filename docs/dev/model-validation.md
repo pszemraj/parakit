@@ -6,11 +6,11 @@ Initialize the submodules and place `laptop-fixtures.zip` under `target/tmp/new-
 
 ## Shared test matrix
 
-Run Q8_0 and Q6_K for all six [presets](../running.md#model-presets) on each tested backend. Start with an empty isolated model directory to exercise first-time acquisition. Install the [quantizer](../build.md#install-the-q6_k-quantizer) for Q6_K preparation. Keep the command output and exit status for each case.
+Run Q8_0 and Q6_K for every [preset](../running.md#model-presets) on each tested backend. Start with an empty isolated model directory to exercise first-time acquisition. Install the [quantizer](../build.md#install-the-q6_k-quantizer) for the Q6_K files of the presets that are not hosted as Q6_K; both Cohere Transcribe 2 presets download theirs. Keep the command output and exit status for each case.
 
 Compare the [WAV helper](quality.md#wav-quality-target) and [worker simulation](quality.md#ptt-worker-simulation) on the same inputs. The 16 kHz `short.wav` bypasses resampling. Its upsampled derivatives cover 44.1 kHz mono, 48 kHz stereo downmix, and full and partial 1024-frame source blocks. Run `cargo test resampl` on each host to check chunk and tail drain, reset and reuse, callback parity, recording boundaries, and the 16 kHz bypass.
 
-Keep build and doctor output, native inference diagnostics, and [JSONL session-device metadata](../logging.md#transcription-record-fields). Use native diagnostics or per-process GPU activity to confirm accelerator use. A CPU-only build must reject an explicit GPU request. Follow the [memory measurement procedure](memory.md#measuring-memory) on each tested backend.
+Keep build and doctor output, native inference diagnostics, and [JSONL session-device metadata](../logging.md#transcription-record-fields). Confirm accelerator use with the [GPU validation checks](quality.md#gpu-feature-validation). Follow the [memory measurement procedure](memory.md#measuring-memory) on each tested backend.
 
 ## macOS CPU and Metal
 
@@ -42,7 +42,7 @@ unzip -o "$FIXTURE_ZIP" -d "$FIXTURES"
 Choose a short cache root for the [daemon control socket](../configuration.md#xdg_runtime_dir). The Metal cache override isolates the shader archive from the installed daemon's cache.
 
 ~~~bash
-PRESETS=(parakeet-v2 parakeet-v3 parakeet-ultra parakeet-redux qwen3-asr-0.6b qwen3-asr-1.7b)
+PRESETS=(parakeet-v2 parakeet-v3 parakeet-ultra parakeet-redux qwen3-asr-0.6b qwen3-asr-1.7b cohere-transcribe-2-nano cohere-transcribe-2)
 QUANTS=(q8_0 q6_k)
 DEVICES=(gpu cpu)
 AUDIO=() WORKER_AUDIO=()
@@ -76,7 +76,7 @@ done
 
 ## Windows CPU and supported GPU backends
 
-Use the [Windows prerequisites and build scripts](../../scripts/windows/README.md) from an x64 Visual Studio developer PowerShell, with a short checkout path for Vulkan. CPU is required. Add Vulkan when its SDK/device is available, and CUDA on a supported NVIDIA/CUDA setup. Record unavailable backends and their hardware/toolkit reason as pending.
+Set up the [Windows toolchain and build scripts](../../scripts/windows/README.md). Test CPU and each available GPU backend. Record the reason for any pending backend.
 
 Verify `cargo run -- --help` and `cargo test resampl` from a fresh developer shell without a Parakit installation, bundle, native build directory, or external BLAS runtime directory on the inherited PATH. Cargo supplies staged runtime DLLs through the build script's `OUT_DIR/bin` link-search directive. Keep separately installed toolkit runtimes on PATH when the build does not bundle them. The bundle checks below add a DLL directory explicitly, so they do not validate this Cargo loader path.
 
@@ -103,7 +103,7 @@ $Fixtures = Join-Path $PWD "target\tmp\new-models\fixtures"
 $FixtureZip = Join-Path $PWD "target\tmp\new-models\laptop-fixtures.zip"
 New-Item -ItemType Directory -Force $Fixtures | Out-Null
 Expand-Archive -Path $FixtureZip -DestinationPath $Fixtures -Force
-$Presets = @("parakeet-v2", "parakeet-v3", "parakeet-ultra", "parakeet-redux", "qwen3-asr-0.6b", "qwen3-asr-1.7b")
+$Presets = @("parakeet-v2", "parakeet-v3", "parakeet-ultra", "parakeet-redux", "qwen3-asr-0.6b", "qwen3-asr-1.7b", "cohere-transcribe-2-nano", "cohere-transcribe-2")
 $Quants = @("q8_0", "q6_k")
 $Files = @("short", "resample-44100-mono", "resample-48000-stereo", "resample-full-block-48000", "resample-partial-block-48000")
 $Audio = $Files | ForEach-Object { "--audio"; Join-Path $Fixtures "$_.wav" }
@@ -167,7 +167,7 @@ Keep the isolated `CARGO_HOME` short too: Cargo nests Git checkouts and submodul
 
 Use the language, token, and chunking controls described in the [Qwen3-ASR guide](../models/qwen3-asr.md). Keep Qwen attention overrides unset for acceptance; the default and diagnostic alternatives are described in the [Qwen comparison procedure](quality.md#qwen-and-moondream-comparisons).
 
-The short/270-second/short sequence uses forced English and a 4096-token budget. Check option restoration and reload state independently of recognition. The long fixture repeats public JFK speech for memory and chunk-boundary stress. Compare its clipped ending with the waveform and reference. Check short-input parity separately.
+The short/270-second/short sequence and reload commands use forced English and a 4096-token budget. Verify that the reopened engine reapplies those options, then repeat reload without the Qwen flags to check the default automatic language and 512-token budget. The long fixture repeats public JFK speech for memory and chunk-boundary stress. Compare its clipped ending with the waveform and reference. Check short-input parity separately.
 
 Also record default auto/512, forced German on `fleurs-de_de-0.wav`, and forced English on `fleurs-en_us-422.wav` (containing the spoken word "language"). Use a budget of 1 for a separate failure-path check: readiness should complete, while actual transcription fails without a successful JSONL row or history entry.
 
@@ -175,13 +175,20 @@ Run the [ordered-audio checks](quality.md#ordered-audio) on native hosts. Evalua
 
 For every preset and precision, also check representative longer speech, silence, repeats, and idle offload/reload through the helper and worker. Use the 29/30/31-second boundary fixtures for both Qwen sizes. A worker no-speech error on silence must leave history and insertion unchanged.
 
-For Q6_K, record first-time preparation with the quantizer available. Then repeat fetching and startup with the network disabled, F16 unavailable, and the helper removed from beside Parakit and from the process `PATH`.
+Record first-time [Q6_K acquisition](../running.md#model-presets). Repeat fetching and startup with the network disabled, F16 unavailable, and the quantizer removed from beside Parakit and from the process `PATH`.
 
 Use `silence.wav` and `noise-only.wav` as synthetic controls for unwanted insertion and history changes. For `quiet-rms26-complete.wav`, `quiet-rms26-complete-lowgain.wav`, `human-speech-noise-tail.wav`, and `quiet-loud-quiet.wav`, use the fixture README to check expected opening and closing phrases and tail behavior. Listen when the transcripts disagree.
 
+## Cohere controls and reload
+
+- Run both Cohere presets with a speech fixture containing audible fillers or repetitions. Run the [native modes](../configuration.md#cohere-transcription) on the same clip with Parakit cleaning disabled. Compare raw text against the recording. Repeat with an explicit language hint and with automatic detection.
+- Replay a clip after idle offload. Check that the worker reopens the intended model and retains the configured language and mode. In non-verbose mode, check stderr for errors and warnings while confirming that routine Cohere loader lines from [the reload filter](architecture.md#state-machine) stay quiet.
+- On a bundled CPU-only build, replay the same clip with `--device auto` and `--device cpu` at a small nondefault thread count such as `--threads 2`. Confirm CPU selection in the verbose Cohere loader output and compare the transcripts. If measuring native thread use, inspect the compute threads during inference. The thread count in the startup banner reports the request.
+- Use [checkpoint conversion acceptance](quality.md#checkpoint-conversion-acceptance) for Cohere source rebuilds, interruption recovery, and cache reuse.
+
 ## Physical desktop checks
 
-Use isolated configuration for the tested preset, precision, device, and Qwen options; leave installed settings intact. Check both Qwen sizes, both precisions, and one Parakeet preset on each available native device path. Follow the general [desktop smoke checks](quality.md#runtime-smoke-checks) as well.
+Use isolated configuration for the tested preset, precision, device, and Qwen options; leave installed settings intact. Check both Qwen sizes, both precisions, one Cohere preset, and one Parakeet preset on each available native device path. Follow the general [desktop smoke checks](quality.md#runtime-smoke-checks) as well.
 
 1. Dictate a sentence with a negation, number, and the word language. Confirm one insertion, inspect the transcript, and repeat with normal cleaning enabled.
 2. Launch the isolated daemon without CLI overrides. Use `parakit restart`, then verify the new PID, saved selection, and Qwen options with `parakit status --verbose`.

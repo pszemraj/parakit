@@ -27,6 +27,7 @@ const PROBE_KEY: &str = "zz_probe";
 const TABLES: &[&str] = &[
     "daemon",
     "qwen",
+    "cohere",
     "cleaning",
     "logging",
     "hotkey",
@@ -43,21 +44,16 @@ fn join(parent: &str, name: &str) -> String {
     }
 }
 
-/// Build a document whose only content is an unknown key inside `table`.
-fn probe_document(table: &str) -> String {
-    if table.is_empty() {
-        return format!("{PROBE_KEY} = 1\n");
-    }
-    match table.strip_suffix("[]") {
-        Some(array) => format!("[[{array}]]\n{PROBE_KEY} = 1\n"),
-        None => format!("[{table}]\n{PROBE_KEY} = 1\n"),
-    }
-}
-
 /// Return the key names `table` accepts, as listed by serde's unknown-key error.
 fn accepted_names(table: &str) -> BTreeSet<String> {
-    let error = toml::from_str::<ConfigFile>(&probe_document(table))
-        .expect_err("an unknown key must be rejected");
+    let probe = if table.is_empty() {
+        format!("{PROBE_KEY} = 1\n")
+    } else if let Some(array) = table.strip_suffix("[]") {
+        format!("[[{array}]]\n{PROBE_KEY} = 1\n")
+    } else {
+        format!("[{table}]\n{PROBE_KEY} = 1\n")
+    };
+    let error = toml::from_str::<ConfigFile>(&probe).expect_err("an unknown key must be rejected");
     let message = error.message();
     assert!(
         message.contains(&format!("unknown field `{PROBE_KEY}`")),
@@ -122,17 +118,6 @@ fn is_table_header(text: &str) -> bool {
             || (text.starts_with('[') && text.ends_with(']') && !text.starts_with("[[")))
 }
 
-/// Return the dotted path a header opens, with `[]` marking an array of tables.
-fn header_path(header: &str) -> String {
-    match header.strip_prefix("[[") {
-        Some(array) => format!("{}[]", array.trim_end_matches("]]")),
-        None => header
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .to_owned(),
-    }
-}
-
 /// Return `text` with every commented-out example key and table header
 /// uncommented, so the examples can be parsed and loaded.
 fn uncomment_examples(text: &str) -> String {
@@ -192,12 +177,6 @@ struct KeyBlock {
     comments: Vec<String>,
 }
 
-impl KeyBlock {
-    fn first_line(&self) -> &str {
-        self.comments.first().map_or("", String::as_str)
-    }
-}
-
 /// Group the keys of a reference file with the comment block above each.
 ///
 /// A blank line or a table header ends a comment block, so a section
@@ -212,7 +191,13 @@ fn key_blocks(text: &str) -> BTreeMap<String, KeyBlock> {
             _ => line,
         };
         if is_table_header(body) {
-            table = header_path(body);
+            table = match body.strip_prefix("[[") {
+                Some(array) => format!("{}[]", array.trim_end_matches("]]")),
+                None => body
+                    .trim_start_matches('[')
+                    .trim_end_matches(']')
+                    .to_owned(),
+            };
             comments.clear();
         } else if is_key_assignment(body) {
             let name = body.split_once(" = ").expect("checked above").0;
@@ -322,6 +307,15 @@ fn effective_snapshot(config: &ConfigFile) -> BTreeMap<&'static str, String> {
     put(
         "qwen.context_max_age_minutes",
         config.qwen.context_max_age_minutes().to_string(),
+    );
+    let cohere = config.cohere.options();
+    put(
+        "cohere.language",
+        format!("{:?}", cohere.normalized_language().unwrap()),
+    );
+    put(
+        "cohere.transcript_mode",
+        cohere.transcript_mode.as_str().to_owned(),
     );
     put(
         "daemon.device",
@@ -480,7 +474,6 @@ fn template_documents_exactly_the_accepted_keys() {
     assert_documents_accepted_keys("config::TEMPLATE", TEMPLATE);
 
     assert_model_alternatives_load("template-uncommented", TEMPLATE);
-    assert!(TEMPLATE.contains("Uncached q6_k requires the optional crispasr-quantize helper"));
 }
 
 #[test]
@@ -492,6 +485,26 @@ fn reference_loads_and_every_value_is_the_default() {
         effective_snapshot(&ConfigFile::default()),
         "a value set in docs/config_reference.toml differs from the program default"
     );
+}
+
+#[test]
+fn reference_accepts_each_named_preset() {
+    use parakit::models::{resolve_model_selection, ModelSelection};
+
+    let mut reference: toml::Table = REFERENCE.parse().unwrap();
+    for &preset in ModelPreset::value_variants() {
+        reference["daemon"]
+            .as_table_mut()
+            .unwrap()
+            .insert("model_preset".into(), preset.id().into());
+        let path = write_fixture(preset.id(), &toml::to_string(&reference).unwrap());
+        let daemon = load_from_path(&path).unwrap().daemon;
+        assert_eq!(
+            resolve_model_selection(None, None, daemon.model.as_deref(), daemon.model_preset)
+                .unwrap(),
+            ModelSelection::Preset(preset),
+        );
+    }
 }
 
 #[test]
@@ -581,7 +594,9 @@ fn assert_values_listed(key: &str, values: &[String]) {
     let type_line = blocks
         .get(key)
         .unwrap_or_else(|| panic!("{key}: not documented"))
-        .first_line()
+        .comments
+        .first()
+        .map_or("", String::as_str)
         .to_owned();
     for value in values {
         assert!(
@@ -597,22 +612,19 @@ fn closed_value_sets_are_fully_enumerated() {
     assert_values_listed("daemon.quantize", &variant_names::<ModelQuantization>());
     assert_values_listed("daemon.device", &variant_names::<DeviceMode>());
     assert_values_listed("daemon.paste_mode", &variant_names::<PasteMode>());
+    assert_values_listed("cohere.transcript_mode", &variant_names::<TranscriptMode>());
     #[cfg(target_os = "linux")]
     assert_values_listed(
         "daemon.insertion_backend",
         &variant_names::<crate::daemon::desktop::linux_insertion::InsertionBackend>(),
     );
+    #[cfg(target_os = "linux")]
+    assert_values_listed("hotkey.backend", &variant_names::<HotkeyBackend>());
     assert_values_listed("cleaning.profile", &variant_names::<CleaningProfile>());
     assert_values_listed(
         "rules.user[].position",
         &variant_names::<parakit::rules::RulePosition>(),
     );
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn hotkey_backend_values_are_fully_enumerated() {
-    assert_values_listed("hotkey.backend", &variant_names::<HotkeyBackend>());
 }
 
 #[test]

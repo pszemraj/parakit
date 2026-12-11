@@ -6,18 +6,7 @@ use std::process::Command;
 
 #[allow(dead_code)]
 mod common;
-
-fn isolated_parakit(root: &Path) -> Command {
-    isolated_parakit_from(root, Path::new(env!("CARGO_BIN_EXE_parakit")))
-}
-
-fn isolated_parakit_from(root: &Path, exe: &Path) -> Command {
-    let mut command = Command::new(exe);
-    command
-        .env("XDG_RUNTIME_DIR", root.join("runtime"))
-        .env("XDG_CACHE_HOME", root.join("cache"));
-    command
-}
+use common::{isolated_parakit, isolated_parakit_from};
 
 #[cfg(unix)]
 fn isolated_runtime_dir(root: &Path) -> std::path::PathBuf {
@@ -44,7 +33,13 @@ fn version_output_identifies_the_cli_binary_without_loading_config() {
     let root = common::fixture_root_with_files("cli-contracts", "cli-version", &["config.toml"]);
     let config = root.join("config.toml");
     std::fs::write(&config, "invalid = [").unwrap();
-    for flag in ["-V", "--version"] {
+    // The Windows daemon uses a per-user named pipe, outside the fixture runtime.
+    let flags = if cfg!(unix) {
+        &["-V", "--version"][..]
+    } else {
+        &["-V"][..]
+    };
+    for flag in flags {
         let output = isolated_parakit(&root)
             .env("PARAKIT_CONFIG_PATH", &config)
             .arg(flag)
@@ -53,13 +48,10 @@ fn version_output_identifies_the_cli_binary_without_loading_config() {
         assert!(output.status.success(), "{output:?}");
         assert!(output.stderr.is_empty());
         let text = String::from_utf8(output.stdout).unwrap();
-        assert!(text.starts_with(&format!(
-            "parakit {} (CLI binary)\n",
-            env!("CARGO_PKG_VERSION")
-        )));
-        if flag == "--version" {
-            assert!(text.contains("Run `parakit status`"));
-        }
+        assert_eq!(
+            text,
+            format!("parakit {} (CLI binary)\n", env!("CARGO_PKG_VERSION"))
+        );
     }
 }
 
@@ -87,6 +79,7 @@ fn status_distinguishes_cli_daemon_and_unreported_versions() {
             &["status"][..],
             &["--verbose", "status"],
             &["--quiet", "status"],
+            &["--version"],
         ] {
             let root = common::fixture_root("cli-contracts", &format!("status-version-{name}"));
             let runtime = isolated_runtime_dir(&root);
@@ -130,6 +123,10 @@ fn status_distinguishes_cli_daemon_and_unreported_versions() {
             assert!(output.status.success(), "{name}/{flags:?}: {output:?}");
             assert!(output.stderr.is_empty());
             let text = String::from_utf8(output.stdout).unwrap();
+            if flags == ["--version"] {
+                assert_eq!(text, format!("parakit {cli_version} (CLI binary)\nRun `parakit status` to compare with the running daemon.\n"));
+                continue;
+            }
             if flags.contains(&"--quiet") {
                 assert!(text.is_empty(), "{text}");
                 continue;
@@ -258,19 +255,33 @@ fn simulated_ptt_rejects_missing_model_before_loading_output() {
 
 #[test]
 fn simulated_ptt_validates_rule_names_before_audio_or_model_loading() {
-    let output = isolated_parakit_with_empty_config("invalid-simulated-rule")
-        .args([
-            "start",
-            "--disable-rule",
-            "typo",
-            "--simulate-ptt-audio",
-            "target/tmp/nonexistent-audio.wav",
-        ])
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("no rule named 'typo'"));
+    for (name, selection) in [
+        ("invalid-simulated-rule", &[][..]),
+        (
+            "invalid-simulated-rule-cohere",
+            &[
+                "--model-preset",
+                "cohere-transcribe-2-nano",
+                "--no-cleaning",
+            ][..],
+        ),
+    ] {
+        let output = isolated_parakit_with_empty_config(name)
+            .args([
+                "start",
+                "--disable-rule",
+                "typo",
+                "--simulate-ptt-audio",
+                "target/tmp/nonexistent-audio.wav",
+            ])
+            .args(selection)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{name}: {output:?}");
+        assert!(output.stdout.is_empty(), "{name}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("no rule named 'typo'"), "{name}: {stderr}");
+    }
 }
 
 #[test]
@@ -724,99 +735,6 @@ fn daemon_control_remains_available_during_model_download() {
 }
 
 #[test]
-fn config_show_reports_resolved_model_selection() {
-    for (name, config, model, preset, quantize) in [
-        (
-            "default",
-            "",
-            "(default: hosted Q8_0)",
-            "(default: parakeet-ultra)",
-            "q8_0",
-        ),
-        (
-            "local",
-            "[daemon]\nmodel = 'custom.gguf'\n",
-            "custom.gguf",
-            "(not applicable: local model)",
-            "(from model file)",
-        ),
-        (
-            "default-q6",
-            "[daemon]\nquantize = 'q6_k'\n",
-            "(default: parakeet-ultra Q6_K)",
-            "(default: parakeet-ultra)",
-            "q6_k",
-        ),
-        (
-            "preset",
-            "[daemon]\nmodel_preset = 'qwen3-asr-0.6b'\n",
-            "(preset: qwen3-asr-0.6b)",
-            "qwen3-asr-0.6b",
-            "q8_0",
-        ),
-    ] {
-        let root = common::fixture_root_with_files("cli-contracts", name, &["config.toml"]);
-        let config_path = root.join("config.toml");
-        std::fs::write(&config_path, config).unwrap();
-        let output = isolated_parakit(&root)
-            .env("PARAKIT_CONFIG_PATH", config_path)
-            .args(["config", "show"])
-            .output()
-            .expect("parakit should run");
-
-        assert!(output.status.success(), "{name}: {output:?}");
-        assert!(output.stderr.is_empty(), "{name}: {output:?}");
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        for expected in [
-            format!("    model: {model}"),
-            format!("    model_preset: {preset}"),
-            format!("    quantize: {quantize}"),
-        ] {
-            assert!(
-                stdout.contains(&expected),
-                "{name}: missing {expected:?} in:\n{stdout}"
-            );
-        }
-        for expected in [
-            "    device: (default: auto)",
-            "    threads: (default: auto-detected)",
-            "    paste_mode: (default: platform)",
-            "    keep_transcript_clipboard: false",
-            "    sounds: true",
-            "    transcript_history: (default: 10)",
-            "    enabled: true",
-            "    profile: safe",
-            "    keep_trailing_period: false",
-            "    number_threshold: (default: 4)",
-        ] {
-            assert!(
-                stdout.contains(expected),
-                "missing {expected:?} in:\n{stdout}"
-            );
-        }
-        #[cfg(target_os = "linux")]
-        assert!(stdout.contains("    insertion_backend: (default: auto)"));
-    }
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn config_show_reports_explicit_insertion_backend() {
-    let root =
-        common::fixture_root_with_files("cli-contracts", "insertion-backend", &["config.toml"]);
-    let config_path = root.join("config.toml");
-    std::fs::write(&config_path, "[daemon]\ninsertion_backend = 'x11'\n").unwrap();
-    let output = isolated_parakit(&root)
-        .env("PARAKIT_CONFIG_PATH", config_path)
-        .args(["config", "show"])
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    assert!(output.stderr.is_empty(), "{output:?}");
-    assert!(String::from_utf8_lossy(&output.stdout).contains("    insertion_backend: x11"));
-}
-
-#[test]
 fn closed_stdout_ends_output_commands_quietly() {
     let commands: &[&[&str]] = &[
         &["config", "show"],
@@ -888,6 +806,12 @@ fn replacement_reports_startup_errors_through_preflight() {
             &["--qwen-language", "en"],
             "x11",
             "Qwen controls require a Qwen3-ASR model (detected parakeet)",
+        ),
+        (
+            "[daemon]\nmodel = 'parakeet.gguf'\n",
+            &["--cohere-transcript-mode", "verbatim"],
+            "x11",
+            "Cohere controls require a Cohere Transcribe 2 model (detected parakeet)",
         ),
         (
             "[daemon]\n",
@@ -973,7 +897,7 @@ fn replacement_reports_startup_errors_through_preflight() {
     };
     for &(config, args, session, expected) in cases {
         #[cfg(feature = "bundled")]
-        if config == GPU_CONFIG && parakit::gpu::has_gpu_device() {
+        if config == GPU_CONFIG && parakit::inference::gpu::has_gpu_device() {
             continue;
         }
         std::fs::write(root.join("config.toml"), config).unwrap();

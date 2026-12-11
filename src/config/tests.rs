@@ -3,6 +3,34 @@
 use super::*;
 
 #[test]
+fn cohere_options_validate_on_load() {
+    let path = write_fixture(
+        "cohere",
+        "[cohere]\nlanguage = ' JA '\ntranscript_mode = 'verbatim'\n",
+    );
+    let config = load_from_path(&path).unwrap();
+    let options = config.inference_options().cohere;
+    assert_eq!(
+        options.normalized_language().unwrap().as_deref(),
+        Some("ja")
+    );
+    assert_eq!(options.transcript_mode, TranscriptMode::Verbatim);
+
+    for (text, expected) in [
+        (
+            "[cohere]\nlanguage = 'en-US'\n",
+            "unsupported Cohere language",
+        ),
+        ("[cohere]\ntranscript_mode = 'raw'\n", "transcript_mode"),
+    ] {
+        let path = write_fixture("bad-cohere", text);
+        let error = format!("{:#}", load_from_path(&path).unwrap_err());
+        assert!(error.contains(expected), "{error}");
+        assert!(error.contains(&path.display().to_string()), "{error}");
+    }
+}
+
+#[test]
 fn model_alternatives_and_qwen_controls_are_validated_on_load() {
     let path = write_fixture("qwen", "[daemon]\nmodel_preset = 'qwen3-asr-0.6b'\n[qwen]\nlanguage = 'yue'\nmax_new_tokens = 4096\n[cleaning]\nenabled = false\n");
     let config = load_from_path(&path).unwrap();

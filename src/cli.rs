@@ -1,9 +1,11 @@
 //! Command-line interface definitions for the `parakit` binary.
 
 use clap::{Args, Parser, Subcommand};
-use parakit::inference::DeviceMode;
-use parakit::model::{resolve_model_selection, ModelPreset, ModelQuantization, ModelSelection};
-use parakit::qwen::QwenOptions;
+use parakit::inference::{DeviceMode, InferenceOptions};
+use parakit::models::cohere::{normalize_cohere_language, TranscriptMode};
+use parakit::models::{
+    resolve_model_selection, BackendFamily, ModelPreset, ModelQuantization, ModelSelection,
+};
 use parakit::rules::CleaningProfile;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
@@ -68,9 +70,9 @@ pub(crate) enum Commands {
     Ibus(crate::ibus_command::IbusCli),
     /// Inspect and test the transcript cleaning rules.
     Rules(RulesCli),
-    /// Acquire a GGUF model: a hosted Q8_0 preset, a Hugging Face repo, or a direct URL.
+    /// Acquire a GGUF model from a named preset, a Hugging Face repo, or a direct URL.
     #[command(
-        long_about = "Download a model without starting dictation.\n\nWith no arguments, downloads the default Parakeet Ultra Q8_0 model. Use --model-preset to select another model, or add --quantize q6_k to prepare Q6_K locally. Run the same command again to resume an interrupted download.\n\nExamples:\n  parakit fetch\n  parakit fetch --model-preset qwen3-asr-1.7b --quantize q6_k\n  parakit fetch --model-preset parakeet-ultra\n\nFetching does not change the running model. The command prints how to start with the downloaded model. Normal startup downloads missing models automatically, so a separate fetch is optional.\n\nAdvanced: pass a Hugging Face repo or direct GGUF URL as the source, or use --from-source to convert the original checkpoint locally."
+        long_about = "Download a model without starting dictation.\n\nWith no arguments, downloads the default Parakeet Ultra Q8_0 model. Use --model-preset to select another model. With --quantize q6_k, Cohere presets download Q6_K directly and other presets prepare it locally. Run the same command again to resume an interrupted download.\n\nExamples:\n  parakit fetch\n  parakit fetch --model-preset qwen3-asr-1.7b --quantize q6_k\n  parakit fetch --model-preset cohere-transcribe-2-nano --quantize q6_k\n\nFetching does not change the running model. The command prints how to start with the downloaded model. Normal startup downloads missing models automatically, so a separate fetch is optional.\n\nAdvanced: pass a Hugging Face repo or direct GGUF URL as the source, or use --from-source to convert the original checkpoint locally."
     )]
     Fetch(FetchCli),
     /// Inspect the parakit model cache.
@@ -162,7 +164,7 @@ pub(crate) struct StartCli {
     #[arg(long, value_enum)]
     pub(crate) model_preset: Option<ModelPreset>,
 
-    /// Preset precision: q8_0 (default) or q6_k. First-time Q6_K preparation requires the optional crispasr-quantize tool.
+    /// Preset precision: q8_0 (default) or q6_k. Cohere downloads Q6_K directly; other presets use crispasr-quantize.
     #[arg(long, value_enum, conflicts_with = "model")]
     pub(crate) quantize: Option<ModelQuantization>,
 
@@ -173,6 +175,14 @@ pub(crate) struct StartCli {
     /// Qwen generation budget per native chunk (1 to 4096; default 512).
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=4096))]
     pub(crate) qwen_max_new_tokens: Option<u32>,
+
+    /// Cohere source language code, or auto to detect the language (default).
+    #[arg(long, value_name = "LANGUAGE", value_parser = parse_cohere_language)]
+    pub(crate) cohere_language: Option<String>,
+
+    /// Cohere's native transcript style (default: clean), independent of Parakit's cleaning rules.
+    #[arg(long, value_enum)]
+    pub(crate) cohere_transcript_mode: Option<TranscriptMode>,
 
     /// CPU inference threads. Defaults to half the logical CPUs, at least 2 (1 on a single-CPU machine).
     #[arg(long, value_name = "N", value_parser = parse_thread_count)]
@@ -215,20 +225,20 @@ pub(crate) struct StartCli {
     #[arg(long, conflicts_with = "no_sounds")]
     pub(crate) sounds: bool,
 
-    /// Disable all text cleaning rules (raw transcript inserted as-is).
+    /// Disable Parakit's text cleaning rules. Cohere's native transcript mode still applies.
     /// Overrides a configured `cleaning.enabled = true`; conflicts with
     /// `--cleaning`.
     #[arg(long, conflicts_with = "cleaning")]
     pub(crate) no_cleaning: bool,
 
-    /// Enable the text cleaning pipeline. Overrides a configured
-    /// `cleaning.enabled = false`; conflicts with `--no-cleaning`.
+    /// Enable Parakit's text cleaning (on by default).
+    /// Overrides a configured `cleaning.enabled = false`; conflicts with `--no-cleaning`.
     #[arg(long, conflicts_with = "no_cleaning")]
     pub(crate) cleaning: bool,
 
     /// Cleanup behavior tier. `safe` keeps semantic discourse markers such as
     /// comparative `like`; `aggressive` also deletes them. Defaults to
-    /// `config.toml`'s `cleaning.profile`, then `safe`.
+    /// `config.toml`'s `cleaning.profile`, then `safe`. This does not enable cleaning.
     #[arg(long, value_name = "PROFILE", value_parser = <CleaningProfile as std::str::FromStr>::from_str)]
     pub(crate) cleaning_profile: Option<CleaningProfile>,
 
@@ -311,7 +321,7 @@ impl StartCli {
     ///
     /// # Errors
     ///
-    /// Reports conflicting model options or a preset that cannot use explicit Qwen controls.
+    /// Reports conflicting model options or a preset incompatible with explicit backend controls.
     pub(crate) fn checked_model_selection(
         &self,
         config: &ConfigFile,
@@ -322,42 +332,58 @@ impl StartCli {
                 "--quantize selects a preset's precision; use --model-preset to override daemon.model"
             );
         }
-        if self.has_qwen_controls()
-            && matches!(&selection, ModelSelection::Preset(preset) if preset.backend() != "qwen3")
-        {
-            anyhow::bail!("Qwen controls require a Qwen3-ASR model");
+        if let ModelSelection::Preset(preset) = &selection {
+            BackendFamily::check_controls(
+                &self.requested_control_families(),
+                Some(preset.backend()),
+                None,
+            )?;
         }
         Ok(selection)
     }
 
-    /// Resolve and validate Qwen controls before model acquisition.
+    /// Resolve and validate inference controls before model acquisition.
     ///
     /// # Returns
-    /// The effective Qwen options.
+    /// The effective inference options.
     ///
     /// # Errors
     /// Returns an error for an unsupported language or token budget.
-    pub(crate) fn effective_qwen_options(
+    pub(crate) fn effective_inference_options(
         &self,
         config: &ConfigFile,
-    ) -> anyhow::Result<QwenOptions> {
-        let mut options = config.qwen.options();
+    ) -> anyhow::Result<InferenceOptions> {
+        let mut options = config.inference_options();
         if let Some(language) = &self.qwen_language {
-            options.language = Some(language.clone());
+            options.qwen.language = Some(language.clone());
         }
         if let Some(max_new_tokens) = self.qwen_max_new_tokens {
-            options.max_new_tokens = max_new_tokens as usize;
+            options.qwen.max_new_tokens = max_new_tokens as usize;
         }
-        options.validate().map_err(anyhow::Error::msg)?;
+        if let Some(language) = &self.cohere_language {
+            options.cohere.language = Some(language.clone());
+        }
+        if let Some(mode) = self.cohere_transcript_mode {
+            options.cohere.transcript_mode = mode;
+        }
+        options.qwen.validate().map_err(anyhow::Error::msg)?;
+        options.cohere.validate().map_err(anyhow::Error::msg)?;
         Ok(options)
     }
 
-    /// Whether this invocation explicitly requests Qwen-only controls.
+    /// List the backend families whose model-specific flags were explicitly supplied.
     ///
     /// # Returns
-    /// True when either Qwen flag was supplied.
-    pub(crate) fn has_qwen_controls(&self) -> bool {
-        self.qwen_language.is_some() || self.qwen_max_new_tokens.is_some()
+    /// Qwen before Cohere, matching the order mismatches are reported in.
+    pub(crate) fn requested_control_families(&self) -> Vec<BackendFamily> {
+        let mut requested = Vec::new();
+        if self.qwen_language.is_some() || self.qwen_max_new_tokens.is_some() {
+            requested.push(BackendFamily::Qwen3);
+        }
+        if self.cohere_language.is_some() || self.cohere_transcript_mode.is_some() {
+            requested.push(BackendFamily::CohereV2);
+        }
+        requested
     }
 
     /// Return the selected compute device: CLI `--device`, then config
@@ -523,11 +549,11 @@ pub(crate) enum ConfigCommand {
 /// Arguments controlling model acquisition for `parakit fetch`.
 #[derive(Args, Debug)]
 pub(crate) struct FetchCli {
-    /// Select a model's hosted Q8_0 artifact, or rebuild it with --from-source.
+    /// Select a named model preset, or rebuild it with --from-source.
     #[arg(long, value_enum, conflicts_with_all = ["source", "file", "sha256"])]
     pub(crate) model_preset: Option<ModelPreset>,
 
-    /// Download hosted q8_0 or use the optional crispasr-quantize tool to prepare q6_k from the preset's F16 GGUF.
+    /// Preset precision: q8_0 (default) or q6_k. Cohere downloads Q6_K directly; other presets use crispasr-quantize.
     #[arg(
         long,
         value_enum,
@@ -569,7 +595,7 @@ pub(crate) struct FetchCli {
     #[arg(long, conflicts_with_all = ["source", "file", "sha256"])]
     pub(crate) from_source: bool,
 
-    /// Use a local Hugging Face checkpoint directory for a Qwen or Moondream rebuild.
+    /// Use a local Hugging Face checkpoint directory for a Qwen, Cohere, or Moondream rebuild.
     #[arg(long, value_name = "PATH", requires = "from_source")]
     pub(crate) checkpoint_dir: Option<PathBuf>,
 
@@ -587,9 +613,16 @@ pub(crate) struct FetchCli {
 /// # Errors
 /// Returns a message for an unsupported language.
 fn parse_qwen_language(value: &str) -> Result<String, String> {
-    parakit::qwen::normalize_qwen_language(value)
+    parakit::models::qwen::normalize_qwen_language(value)
         .map(|language| language.unwrap_or_else(|| "auto".to_owned()))
-        .map_err(|error| error.to_string())
+}
+
+/// Normalize a Cohere CLI language to an ISO code or `auto`.
+///
+/// # Errors
+/// Returns the supported language codes for an invalid value.
+fn parse_cohere_language(value: &str) -> Result<String, String> {
+    normalize_cohere_language(value).map(|language| language.unwrap_or_else(|| "auto".to_owned()))
 }
 
 /// Validate a `--sha256` CLI value: exactly 64 hexadecimal characters.

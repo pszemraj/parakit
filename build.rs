@@ -77,7 +77,6 @@ fn main() {
     println!("cargo:rerun-if-changed=build/native_correctness.rs");
     println!("cargo:rerun-if-changed=build/native_correctness.cmake");
     println!("cargo:rerun-if-changed=build/native/qwen_correctness.hpp");
-    println!("cargo:rerun-if-changed=build/native/gguf_loader_windows.cpp");
     println!("cargo:rerun-if-changed=build/openblas_roots.rs");
     println!("cargo:rerun-if-changed=build/unix_openblas.rs");
     println!("cargo:rerun-if-changed=build/windows_openblas.rs");
@@ -105,7 +104,9 @@ fn main() {
         native_link::emit_external_search_paths(Some(Path::new(&dir)));
         println!("cargo:rustc-link-lib=dylib=crispasr");
         emit_rpath(Path::new(&dir));
-        native_link::emit_direct_ggml_link_if_bundled(bundled);
+        if bundled {
+            println!("cargo:rustc-link-lib=dylib=ggml");
+        }
         return;
     }
 
@@ -123,10 +124,15 @@ fn main() {
         "src/parakeet.cpp",
         "src/crispasr_c_api.cpp",
         "src/parakeet_orchestrate.cpp",
+        "src/cohere_v2.cpp",
+        "src/core/mel.cpp",
+        "src/core/step_graph_cache.h",
+        "src/core/gguf_loader.cpp",
+        "src/core/gguf_file.h",
     ] {
         println!("cargo:rerun-if-changed={}", src_dir.join(source).display());
     }
-    let (patched_c_api, patched_parakeet) =
+    let corrected_sources =
         native_correctness::prepare(&src_dir, &PathBuf::from(env::var_os("OUT_DIR").unwrap()))
             .unwrap_or_else(|err| panic!("could not prepare CrispASR session corrections: {err}"));
     // 4. Run cmake. The `cmake` crate handles incremental builds, MSVC
@@ -140,8 +146,7 @@ fn main() {
             "CMAKE_PROJECT_crispasr_INCLUDE",
             manifest_dir.join("build/native_correctness.cmake"),
         )
-        .define("PARAKIT_CRISPASR_C_API_SOURCE", &patched_c_api)
-        .define("PARAKIT_PARAKEET_SOURCE", &patched_parakeet)
+        .define("PARAKIT_NATIVE_CORRECTNESS_DIR", &corrected_sources)
         .define(
             "PARAKIT_NATIVE_CORRECTNESS_INCLUDE",
             manifest_dir.join("build/native"),
@@ -154,6 +159,9 @@ fn main() {
         .define("GGML_OPENMP", "ON")
         .define("GGML_CPU_REPACK", "ON")
         .define("GGML_BACKEND_DL", "OFF")
+        // Keep compiler caching with the selected compiler/wrapper instead of
+        // letting ggml add a second cache launcher when ccache is installed.
+        .define("GGML_CCACHE", "OFF")
         // Optional conversion tools are installed separately on PATH.
         .define("CRISPASR_BUILD_TESTS", "OFF")
         .define("CRISPASR_BUILD_EXAMPLES", "OFF")
@@ -163,21 +171,11 @@ fn main() {
         .define("CMAKE_BUILD_WITH_INSTALL_RPATH", "OFF")
         .define("CMAKE_INSTALL_RPATH_USE_LINK_PATH", "OFF");
 
-    if target_is_windows() {
-        println!(
-            "cargo:rerun-if-changed={}",
-            src_dir.join("src/core/gguf_loader.cpp").display()
-        );
-        cfg.define(
-            "PARAKIT_WINDOWS_GGUF_LOADER_SOURCE",
-            manifest_dir.join("build/native/gguf_loader_windows.cpp"),
-        );
-    }
     configure_windows_msvc_release(&mut cfg);
     let accelerators = AcceleratorConfig::from_env();
 
     let blas = configure_blas(&mut cfg);
-    native_link::configure_pcm_runtime(&mut cfg, blas.enabled);
+    native_link::configure_pcm_runtime(&mut cfg);
     cfg.define("GGML_CUDA", cmake_bool(accelerators.cuda_enabled));
     if accelerators.cuda_enabled {
         cfg.define("GGML_CUDA_NCCL", "OFF");
@@ -315,16 +313,14 @@ fn configure_windows_msvc_release(cfg: &mut cmake::Config) {
 
     cfg.define("CMAKE_C_FLAGS_RELEASE", MSVC_RELEASE_FLAGS)
         .define("CMAKE_CXX_FLAGS_RELEASE", MSVC_RELEASE_FLAGS)
-        .define("CMAKE_ASM_FLAGS_RELEASE", MSVC_RELEASE_FLAGS)
-        // ggml enables ccache when it finds it. On Windows that has produced
-        // permission failures in normal developer shells, so keep MSVC builds
-        // direct and deterministic.
-        .define("GGML_CCACHE", "OFF");
+        .define("CMAKE_ASM_FLAGS_RELEASE", MSVC_RELEASE_FLAGS);
 }
 
 fn configure_blas(cfg: &mut cmake::Config) -> BlasConfig {
     let blas = BlasConfig::from_env();
     cfg.define("GGML_BLAS", cmake_bool(blas.enabled));
+    cfg.define("CRISPASR_MEL_BLAS", cmake_bool(blas.enabled));
+    cfg.define("CRISPASR_CPU_BLAS", cmake_bool(blas.enabled));
     cfg.define("COHERE_MKL", cmake_bool(blas.cohere_mkl));
     if let Some(vendor) = blas.vendor {
         cfg.define("GGML_BLAS_VENDOR", vendor);
@@ -399,10 +395,21 @@ impl BlasConfig {
             "" | "0" | "false" | "no" | "none" | "off" => Self::off(raw, explicit),
             "auto" => Self::auto(raw, explicit),
             "mkl" | "intel" | "intel-mkl" => Self::mkl(raw, explicit),
-            "openblas" => Self::openblas(raw, explicit, detected_openblas()),
+            "openblas" => {
+                let install = if target_is_windows() {
+                    windows_openblas_from_env(true).map(OpenBlasInstall::Windows)
+                } else if target_is_linux() {
+                    unix_openblas_from_configured_roots(true)
+                        .or_else(unix_openblas_from_conventional_roots)
+                        .map(OpenBlasInstall::Unix)
+                } else {
+                    None
+                };
+                Self::openblas(raw, explicit, install)
+            }
             "accelerate" | "apple" => Self::accelerate(raw, explicit),
             "1" | "true" | "yes" | "on" | "blas" | "generic" | "system" => {
-                Self::generic(raw, explicit)
+                Self::new(raw, "generic", Some("Generic"), false, explicit, None)
             }
             other => panic!(
                 "unsupported PARAKIT_BLAS={other}. Use off, auto, openblas, mkl, accelerate, or generic."
@@ -466,10 +473,6 @@ impl BlasConfig {
 
     fn off(requested: String, explicit: bool) -> Self {
         Self::new(requested, "off", None, false, explicit, None)
-    }
-
-    fn generic(requested: String, explicit: bool) -> Self {
-        Self::new(requested, "generic", Some("Generic"), false, explicit, None)
     }
 
     fn openblas(
@@ -619,10 +622,6 @@ fn detect_cuda_toolkit_version() -> Option<String> {
         return None;
     }
     let text = String::from_utf8_lossy(&output.stdout);
-    parse_nvcc_release(&text)
-}
-
-fn parse_nvcc_release(text: &str) -> Option<String> {
     for line in text.lines() {
         let Some((_, after_release)) = line.split_once("release ") else {
             continue;
@@ -749,25 +748,16 @@ fn locate_source(manifest_dir: &Path) -> PathBuf {
     );
 }
 
-fn detected_openblas() -> Option<OpenBlasInstall> {
-    if target_is_windows() {
-        return windows_openblas_from_env(true).map(OpenBlasInstall::Windows);
-    }
-    if !target_is_linux() {
-        return None;
-    }
-
-    unix_openblas_from_configured_roots(true)
-        .or_else(unix_openblas_from_conventional_roots)
-        .map(OpenBlasInstall::Unix)
-}
-
 fn windows_openblas_from_env(explicit_openblas: bool) -> Option<WindowsOpenBlas> {
     if !target_is_windows() {
         return None;
     }
 
-    let import_kind = windows_openblas_import_kind();
+    let import_kind = if env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default() == "gnu" {
+        WindowsOpenBlasImportKind::Gnu
+    } else {
+        WindowsOpenBlasImportKind::Msvc
+    };
 
     if let Some(root) = env_path("PARAKIT_OPENBLAS_ROOT") {
         if let Some(openblas) = find_windows_openblas(&root, import_kind) {
@@ -834,14 +824,6 @@ fn unix_openblas_from_conventional_roots() -> Option<UnixOpenBlas> {
     conventional_openblas_roots(false)
         .into_iter()
         .find_map(|root| find_unix_openblas(&root, &target_arch))
-}
-
-fn windows_openblas_import_kind() -> WindowsOpenBlasImportKind {
-    if env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default() == "gnu" {
-        WindowsOpenBlasImportKind::Gnu
-    } else {
-        WindowsOpenBlasImportKind::Msvc
-    }
 }
 
 fn manual_blas_path_overrides_are_set() -> bool {

@@ -1,7 +1,7 @@
 //! Application entry point and top-level command dispatch for the `parakit` binary.
 
 use anyhow::{Context, Result};
-use clap::Parser;
+use clap::{CommandFactory, Parser};
 use crossbeam_channel::{bounded, unbounded};
 
 mod cache_command;
@@ -11,12 +11,10 @@ use cache_command::run_cache_command;
 use config_command::run_config_command;
 use parakit::data_log::DataLogger;
 use parakit::fetch::{self, FetchOptions, FetchSource};
-use parakit::gguf;
-use parakit::inference::{default_thread_count, DeviceMode, Engine};
-use parakit::model;
-use parakit::model::{ModelPreset, ModelQuantization, ModelSelection};
+use parakit::inference::{default_thread_count, DeviceMode, Engine, InferenceOptions};
+use parakit::models::gguf;
+use parakit::models::{BackendFamily, ModelPreset, ModelQuantization, ModelSelection};
 use parakit::outln;
-use parakit::qwen::QwenOptions;
 use parakit::rules;
 use simulation::run_ptt_audio_simulation;
 use std::ffi::{c_char, c_void, CStr};
@@ -73,7 +71,18 @@ pub(crate) fn run(launch: LaunchMode) -> Result<()> {
         let (cli, config) = checked?;
         (cli, Some(config))
     } else {
-        (Cli::parse(), None)
+        match Cli::try_parse() {
+            Ok(cli) => (cli, None),
+            Err(err) if err.kind() == clap::error::ErrorKind::DisplayVersion => {
+                let short = Cli::command().render_version();
+                // Only the long form offers to compare versions with a live daemon.
+                if err.to_string() != short && !daemon::ipc::daemon_responsive().unwrap_or(false) {
+                    return parakit::output::write_stdout(format_args!("{short}"));
+                }
+                err.exit()
+            }
+            Err(err) => err.exit(),
+        }
     };
     let restarting = launch != LaunchMode::Initial;
     // Unconditional, CLI-only pass: keeps native ggml log filtering behavior
@@ -122,7 +131,11 @@ pub(crate) fn run(launch: LaunchMode) -> Result<()> {
             daemon::ipc::run_client(daemon::ipc::IpcCommand::Restart, cli.quiet, cli.verbose)
         }
         Some(Commands::CopyLast(history_ref)) => {
-            let index = wire_history_index(history_ref.index)?;
+            let index = match history_ref.index {
+                None => 0,
+                Some(0) => anyhow::bail!("transcript index starts at 1; 1 is the most recent"),
+                Some(n) => n - 1,
+            };
             daemon::ipc::run_client(
                 daemon::ipc::IpcCommand::CopyLast { index },
                 cli.quiet,
@@ -229,10 +242,11 @@ fn run_doctor(cli: &Cli, doctor_cli: &DoctorCli) -> Result<()> {
 
 fn ensure_model_prerequisites(start: &StartCli, config: &ConfigFile) -> Result<()> {
     match start.checked_model_selection(config)? {
-        ModelSelection::Local(path) if start.has_qwen_controls() => ensure_qwen_model(&path)?,
-        ModelSelection::Local(path) => model::validate_model_file(&path)?,
+        ModelSelection::Local(path) => {
+            validate_model_controls(&start.requested_control_families(), &path)?
+        }
         ModelSelection::Preset(preset) => {
-            let models_dir = model::models_dir()?;
+            let models_dir = parakit::models::cache::models_dir()?;
             if start.effective_quantization(config) == ModelQuantization::Q6K {
                 fetch::ensure_q6_quantizer(&models_dir, preset)?;
             }
@@ -313,27 +327,26 @@ fn run_rules_command(cli: &Cli, rules_cli: &RulesCli) -> Result<()> {
 /// Returns an error for source-only options that do not apply to the selected model.
 fn resolve_fetch_source(cli: &FetchCli) -> Result<FetchSource> {
     if cli.from_source {
+        use parakit::models::CheckpointSource;
         let preset = cli.model_preset.unwrap_or_default();
-        if preset == ModelPreset::ParakeetV2 {
-            anyhow::bail!("parakeet-v2 source rebuilding is not available; use its hosted Q8_0 or --quantize q6_k");
-        }
-        if preset == ModelPreset::ParakeetV3 {
-            if cli.checkpoint_dir.is_some() {
-                anyhow::bail!("--checkpoint-dir requires a Qwen or Moondream model preset");
+        return match preset.checkpoint_source() {
+            CheckpointSource::HostedOnly => anyhow::bail!("{preset} source rebuilding is not available; use its hosted Q8_0 or --quantize q6_k"),
+            CheckpointSource::OfficialNemo if cli.checkpoint_dir.is_some() => {
+                anyhow::bail!("--checkpoint-dir requires a Hugging Face checkpoint preset")
             }
-            return Ok(FetchSource::OfficialNemo {
+            CheckpointSource::OfficialNemo => Ok(FetchSource::OfficialNemo {
                 keep_nemo: cli.keep_nemo,
                 keep_f16: cli.keep_f16,
-            });
-        }
-        if cli.keep_nemo {
-            anyhow::bail!("--keep-nemo applies only to the parakeet-v3 source rebuild");
-        }
-        return Ok(FetchSource::PresetSource {
-            preset,
-            checkpoint_dir: cli.checkpoint_dir.clone(),
-            keep_f16: cli.keep_f16,
-        });
+            }),
+            CheckpointSource::Hub { .. } if cli.keep_nemo => {
+                anyhow::bail!("--keep-nemo applies only to the parakeet-v3 source rebuild")
+            }
+            CheckpointSource::Hub { .. } => Ok(FetchSource::PresetSource {
+                preset,
+                checkpoint_dir: cli.checkpoint_dir.clone(),
+                keep_f16: cli.keep_f16,
+            }),
+        };
     }
     if cli.quantize == Some(ModelQuantization::Q6K) {
         return Ok(FetchSource::PresetQ6(cli.model_preset.unwrap_or_default()));
@@ -390,7 +403,13 @@ fn run_daemon(
     };
     let verbose = cli.effective_verbose(&config);
     configure_native_logging(verbose);
-    let log = Arc::new(Logger::new(log_level(cli, &config)));
+    let log = Arc::new(Logger::new(if cli.quiet {
+        LogLevel::Quiet
+    } else if verbose {
+        LogLevel::Verbose
+    } else {
+        LogLevel::Normal
+    }));
     #[cfg(target_os = "linux")]
     let hotkey_backend = start.desktop.effective_hotkey_backend(&config);
     #[cfg(not(target_os = "linux"))]
@@ -400,7 +419,7 @@ fn run_daemon(
     let keep_transcript_clipboard = worker_settings.keep_transcript_clipboard;
 
     if let ModelSelection::Local(path) = start.effective_model_selection(&config)? {
-        model::validate_model_file(&path)?;
+        parakit::models::cache::validate_model_file(&path)?;
     }
 
     if !start.simulate_ptt_audio.is_empty() {
@@ -472,7 +491,12 @@ fn run_daemon(
     let mic_info = capture
         .mic_info()
         .context("audio manager started without reporting a microphone")?;
-    warn_about_bluetooth_mic_if_needed(&log, &mic_info);
+    if mic_info.looks_bluetooth() {
+        log.warn(format!(
+            "selected microphone appears to be Bluetooth ({}); use a wired or local mic if latency or quality is poor",
+            mic_info.name
+        ));
+    }
 
     // Keep control available during model download and loading, including stop.
     ipc_state.set_phase("preparing model");
@@ -492,8 +516,14 @@ fn run_daemon(
         device_summary,
         recipe,
     } = opened?;
-    let model_dtype = model_dtype_label(&model_path);
-    let context_shortcut_enabled = engine.qwen_options().is_some()
+    let dtype = gguf::dtype_label(&model_path);
+    let size = model_path
+        .metadata()
+        .ok()
+        .map(|meta| format!(" ({})", format_file_size(meta.len())))
+        .unwrap_or_default();
+    let model_dtype = format!("{dtype}{size}");
+    let context_shortcut_enabled = engine.supports_prior_context()
         && config
             .qwen
             .context_shortcut_enabled(config.daemon.effective_transcript_history());
@@ -523,14 +553,14 @@ fn run_daemon(
         model_preset: recipe.model_preset.map(|preset| preset.id().to_owned()),
         qwen_language: engine
             .qwen_options()
-            .map(|options| {
-                options
-                    .normalized_language()
-                    .map(|language| language.unwrap_or_else(|| "auto".to_owned()))
-            })
-            .transpose()
-            .map_err(anyhow::Error::msg)?,
+            .map(parakit::models::qwen::QwenOptions::language_label),
         qwen_max_new_tokens: engine.qwen_options().map(|options| options.max_new_tokens),
+        cohere_language: engine
+            .cohere_options()
+            .map(parakit::models::cohere::CohereOptions::language_label),
+        cohere_transcript_mode: engine
+            .cohere_options()
+            .map(|options| options.transcript_mode.as_str()),
         dtype: model_dtype,
         mic_summary: mic_info.summary(),
         backend: engine.backend().to_string(),
@@ -671,25 +701,6 @@ pub(crate) fn finish_hotkey_loop(
     }
 }
 
-/// Convert the CLI's 1-based `copy-last` index into the wire protocol's
-/// 0-based index.
-///
-/// # Returns
-///
-/// `0` (most recent) when `index` is `None`, otherwise `index - 1`.
-///
-/// # Errors
-///
-/// Returns an error when `index` is `Some(0)`: transcript numbering starts
-/// at 1.
-fn wire_history_index(index: Option<usize>) -> Result<usize> {
-    match index {
-        None => Ok(0),
-        Some(0) => anyhow::bail!("transcript index starts at 1; 1 is the most recent"),
-        Some(n) => Ok(n - 1),
-    }
-}
-
 /// Reject `history --limit 0` before it reaches the daemon.
 ///
 /// Without this check, `--limit 0` sails through to `history_snapshot` and
@@ -773,21 +784,6 @@ fn native_log_decision(level: i32, min_level: i32, last_allowed: bool) -> Native
     }
 }
 
-/// Warn when the selected microphone appears to be Bluetooth.
-///
-/// # Arguments
-///
-/// * `log` - Logger used for the warning.
-/// * `mic_info` - Selected microphone metadata.
-fn warn_about_bluetooth_mic_if_needed(log: &Logger, mic_info: &daemon::audio::MicInfo) {
-    if mic_info.looks_bluetooth() {
-        log.warn(format!(
-            "selected microphone appears to be Bluetooth ({}); use a wired or local mic if latency or quality is poor",
-            mic_info.name
-        ));
-    }
-}
-
 /// Resolve the worker settings and matching banner/status logging description.
 ///
 /// # Returns
@@ -845,16 +841,6 @@ fn build_rules_cleaner(args: &RulesArgs, config: &ConfigFile) -> Result<rules::C
     )
 }
 
-fn model_dtype_label(path: &std::path::Path) -> String {
-    let dtype = gguf::dtype_label(path);
-    let size = path
-        .metadata()
-        .ok()
-        .map(|meta| format!(" ({})", format_file_size(meta.len())))
-        .unwrap_or_default();
-    format!("{dtype}{size}")
-}
-
 fn open_cli_engine(
     start: &StartCli,
     config: &ConfigFile,
@@ -864,7 +850,7 @@ fn open_cli_engine(
     ipc_state: Option<&daemon::ipc::SharedState>,
 ) -> Result<OpenedEngine> {
     let cancelled = || ipc_state.is_some_and(|state| state.shutdown.requested());
-    let engine_config = resolve_engine_config(
+    let engine_config = resolve_engine_config_with_validator(
         start,
         config,
         |preset, quantization| {
@@ -881,7 +867,7 @@ fn open_cli_engine(
                 ipc_state.map(|_| &cancelled as &dyn Fn() -> bool),
             )
         },
-        log,
+        |device_mode| validate_device_request(device_mode, log),
     )?;
     let model_path = engine_config.model_path;
     let recipe = EngineRecipe {
@@ -889,15 +875,13 @@ fn open_cli_engine(
         model_preset: engine_config.model_preset,
         threads: engine_config.threads,
         device_mode: engine_config.device_mode,
-        #[cfg(feature = "bundled")]
-        backend: String::new(),
-        qwen: engine_config.qwen,
+        backend: None,
+        inference: engine_config.inference,
         verbose,
     };
     let (engine, device_summary) = recipe.open(log)?;
-    #[cfg(feature = "bundled")]
     let recipe = EngineRecipe {
-        backend: engine.backend().to_owned(),
+        backend: engine.backend_family(),
         ..recipe
     };
     Ok(OpenedEngine {
@@ -921,21 +905,7 @@ struct EngineConfig {
     model_preset: Option<ModelPreset>,
     threads: usize,
     device_mode: DeviceMode,
-    qwen: QwenOptions,
-}
-
-fn resolve_engine_config<F>(
-    start: &StartCli,
-    config: &ConfigFile,
-    fetch_default_model: F,
-    log: &Logger,
-) -> Result<EngineConfig>
-where
-    F: FnOnce(ModelPreset, ModelQuantization) -> Result<PathBuf>,
-{
-    resolve_engine_config_with_validator(start, config, fetch_default_model, |device_mode| {
-        validate_device_request(device_mode, log)
-    })
+    inference: InferenceOptions,
 }
 
 fn resolve_engine_config_with_validator<F, V>(
@@ -949,7 +919,7 @@ where
     V: FnOnce(DeviceMode) -> Result<()>,
 {
     let device_mode = start.effective_device(config);
-    let qwen = start.effective_qwen_options(config)?;
+    let inference = start.effective_inference_options(config)?;
     let selection = start.checked_model_selection(config)?;
     let quantization = start.effective_quantization(config);
     validate_device(device_mode)?;
@@ -961,8 +931,9 @@ where
         ModelSelection::Local(path) => path,
         ModelSelection::Preset(preset) => fetch_default_model(preset, quantization)?,
     };
-    if start.has_qwen_controls() {
-        ensure_qwen_model(&model_path)?;
+    let requested = start.requested_control_families();
+    if !requested.is_empty() {
+        validate_model_controls(&requested, &model_path)?;
     }
     let threads = start
         .effective_threads(config)
@@ -973,28 +944,13 @@ where
         model_preset,
         threads,
         device_mode,
-        qwen,
+        inference,
     })
 }
 
-fn ensure_qwen_model(path: &Path) -> Result<()> {
-    model::validate_model_file(path)?;
-    let path = path.to_str().context("model path is not valid UTF-8")?;
-    let backend = crispasr::Session::detect_backend(path).map_err(anyhow::Error::msg)?;
-    if backend != "qwen3" {
-        anyhow::bail!("Qwen controls require a Qwen3-ASR model (detected {backend})");
-    }
-    Ok(())
-}
-
-fn log_level(cli: &Cli, config: &ConfigFile) -> LogLevel {
-    if cli.quiet {
-        LogLevel::Quiet
-    } else if cli.effective_verbose(config) {
-        LogLevel::Verbose
-    } else {
-        LogLevel::Normal
-    }
+fn validate_model_controls(requested: &[BackendFamily], path: &Path) -> Result<()> {
+    parakit::models::cache::validate_model_file(path)?;
+    parakit::inference::check_model_controls(path, requested)
 }
 
 fn model_file_name(path: &Path) -> String {

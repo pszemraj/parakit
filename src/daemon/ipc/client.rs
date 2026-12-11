@@ -387,6 +387,10 @@ fn print_status_detail(detail: Option<&StatusDetail>) -> Result<()> {
     if let (Some(language), Some(budget)) = (&detail.qwen_language, detail.qwen_max_new_tokens) {
         outln!("  Qwen:       language={language}, max_new_tokens={budget}")?;
     }
+    if let (Some(language), Some(mode)) = (&detail.cohere_language, &detail.cohere_transcript_mode)
+    {
+        outln!("  Cohere:     language={language}, transcript_mode={mode}")?;
+    }
     if let Some(model) = &detail.model_status {
         outln!("  residency:  {}", model.residency.label())?;
         if model.idle_minutes == 0 {

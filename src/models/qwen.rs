@@ -1,5 +1,8 @@
 //! Source-language hints and generation limits for Qwen3-ASR.
 
+/// Default generation budget per native audio chunk, also used by the readiness probe.
+pub const DEFAULT_MAX_NEW_TOKENS: usize = 512;
+
 /// Inference controls applied only to the detected `qwen3` backend.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct QwenOptions {
@@ -13,7 +16,7 @@ impl Default for QwenOptions {
     fn default() -> Self {
         Self {
             language: None,
-            max_new_tokens: 512,
+            max_new_tokens: DEFAULT_MAX_NEW_TOKENS,
         }
     }
 }
@@ -49,6 +52,15 @@ impl QwenOptions {
         self.language
             .as_deref()
             .map_or(Ok(None), normalize_qwen_language)
+    }
+
+    /// # Returns
+    /// The language sent to the native session, or `auto` for detection; shared by status and logs.
+    pub fn language_label(&self) -> String {
+        self.normalized_language()
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "auto".to_owned())
     }
 }
 
@@ -149,6 +161,22 @@ mod tests {
             Ok(Some("Macedonian".to_string()))
         );
         assert_eq!(normalize_qwen_language(" AUTO "), Ok(None));
+    }
+
+    #[test]
+    fn qwen_language_label_is_canonical_name_or_auto() {
+        for (language, label) in [
+            (None, "auto"),
+            (Some("AUTO"), "auto"),
+            (Some("en"), "English"),
+            (Some("yue"), "Cantonese"),
+        ] {
+            let options = QwenOptions {
+                language: language.map(str::to_string),
+                ..QwenOptions::default()
+            };
+            assert_eq!(options.language_label(), label, "{language:?}");
+        }
     }
 
     #[test]

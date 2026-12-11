@@ -76,6 +76,12 @@ pub struct InferenceLogFields {
     /// Per-chunk generation budget; absent for other backends.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub qwen_max_new_tokens: Option<usize>,
+    /// Normalized ISO language code or `auto`; absent for other backends.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cohere_language: Option<String>,
+    /// Cohere transcript style, `clean` or `verbatim`; absent for other backends.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cohere_transcript_mode: Option<&'static str>,
     /// Latched shortcut intent: `plain` or `with_context`, independent of default policy;
     /// absent for other backends.
     #[serde(skip_serializing_if = "Option::is_none")]

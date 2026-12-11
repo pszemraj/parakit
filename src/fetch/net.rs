@@ -23,7 +23,18 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use crate::model::{HF_DEFAULT_ENDPOINT, HF_ENDPOINT_ENV, HF_TOKEN_ENV};
+/// Environment variable overriding the Hugging Face Hub endpoint used by
+/// `parakit fetch` for Hub API calls, repo downloads, preset downloads, and the
+/// official-checkpoint URL. Useful for internal Nexus/Artifactory-style
+/// mirrors on networks where `huggingface.co` is blocked.
+pub const HF_ENDPOINT_ENV: &str = "HF_ENDPOINT";
+/// Default Hugging Face Hub endpoint used when `HF_ENDPOINT` is unset or blank.
+pub const HF_DEFAULT_ENDPOINT: &str = "https://huggingface.co";
+/// Environment variable supplying a bearer token for authenticated Hugging
+/// Face Hub requests (gated repos or authenticated internal mirrors). Only
+/// attached to requests that target the resolved Hub endpoint host, never to
+/// an arbitrary `parakit fetch <url>` host.
+pub const HF_TOKEN_ENV: &str = "HF_TOKEN";
 
 /// Resolve the Hugging Face Hub endpoint once per `fetch` invocation.
 ///
@@ -67,7 +78,7 @@ pub(super) fn resolve_token() -> Option<String> {
 ///
 /// # Arguments
 ///
-/// * `url` - A pinned URL (`HOSTED_Q8_URL` or `OFFICIAL_NEMO_URL`).
+/// * `url` - A pinned URL (such as `OFFICIAL_NEMO_URL`).
 /// * `endpoint` - The resolved Hub endpoint (see [`resolve_endpoint`]).
 ///
 /// # Returns

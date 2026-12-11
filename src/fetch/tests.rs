@@ -6,6 +6,8 @@ use std::net::TcpListener;
 use std::sync::{mpsc, Arc, Barrier};
 use std::time::{Duration, Instant};
 
+mod presets;
+
 fn write_unlaunchable_quantizer(path: &Path) {
     #[cfg(unix)]
     {
@@ -30,7 +32,7 @@ fn optional_conversion_tools_use_only_path() {
             let paths = FetchPaths {
                 nemo: dir.join(NEMO_FILENAME),
                 f16: dir.join(F16_FILENAME),
-                q8: dir.join(Q8_FILENAME),
+                q8: dir.join(OFFICIAL_NEMO_PRESET.filename()),
             };
             for path in [&paths.nemo, &paths.f16, &paths.q8] {
                 std::fs::write(path, b"cached artifact").unwrap();
@@ -75,6 +77,11 @@ fn optional_conversion_tools_use_only_path() {
             let error = result.unwrap_err().to_string();
             assert!(error.contains("convert-parakeet-to-gguf.py was not found on PATH"));
             assert!(error.contains("optional conversion tools"));
+            let error = tool_path("convert-cohere-asr-v2-to-gguf.py")
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("convert-cohere-asr-v2-to-gguf.py was not found on PATH"));
+            assert!(error.contains("docs/dev/README.md#source-rebuild"));
         }
         return;
     }
@@ -122,8 +129,9 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
     if let Ok(case) = std::env::var(CASE) {
         let dir = crate::test_support::fixture_root("parakit-fetch-tests", &case);
         let preset = ModelPreset::ParakeetV3;
+        let hosted_f16 = "parakeet-tdt-0.6b-v3-F16.gguf";
         let (owner, repo) = preset.repo().split_once('/').unwrap();
-        let parent = hub::hub_cache_dir(&dir, owner, repo, preset.revision(), F16_FILENAME);
+        let parent = hub::hub_cache_dir(&dir, owner, repo, preset.revision(), hosted_f16);
         let q6 = parent.join("parakeet-tdt-0.6b-v3-q6_k.gguf");
         if case == "preflight" {
             // Keep the original PATH until after the test process loads its DLLs.
@@ -164,7 +172,7 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
             return;
         }
         std::fs::create_dir_all(&parent).unwrap();
-        let f16 = parent.join(F16_FILENAME);
+        let f16 = parent.join(hosted_f16);
         let private_f16 = artifact_sidecar_path(&f16, ".q6-source");
         let q8 = preset_cache_path(&dir, preset);
         std::fs::write(&q8, b"existing Q8").unwrap();
@@ -219,7 +227,7 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
             q6
         );
         if let Some(server) = server {
-            assert!(server.join().unwrap().contains(F16_FILENAME));
+            assert!(server.join().unwrap().contains(hosted_f16));
         }
         assert_eq!(
             std::fs::read(&q6).unwrap(),
@@ -280,7 +288,7 @@ fn q6_acquisition_preserves_cached_models_and_reports_preparation() {
         ),
         (
             ModelPreset::ParakeetV3,
-            F16_FILENAME,
+            "parakeet-tdt-0.6b-v3-F16.gguf",
             "parakeet-tdt-0.6b-v3-q6_k.gguf",
         ),
         (
@@ -503,112 +511,6 @@ fn quantizer_falls_back_when_spawn_fails() {
     }
 }
 
-#[test]
-fn all_presets_reuse_cached_artifacts_without_network() {
-    let dir = crate::test_support::fixture_root("parakit-fetch-tests", "preset-cache");
-    for preset in [
-        ModelPreset::ParakeetV2,
-        ModelPreset::ParakeetV3,
-        ModelPreset::Qwen3Asr06b,
-        ModelPreset::Qwen3Asr17b,
-        ModelPreset::ParakeetUltra,
-        ModelPreset::ParakeetRedux,
-    ] {
-        let dest = preset_cache_path(&dir, preset);
-        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
-        std::fs::write(&dest, b"cached-model").unwrap();
-        let options = FetchOptions {
-            force: false,
-            quiet: true,
-            verbose: false,
-            source: FetchSource::Preset(preset),
-        };
-        assert_eq!(
-            run_preset(&options, "https://example.invalid", None, preset, &dir).unwrap(),
-            dest
-        );
-        assert_eq!(std::fs::read(&dest).unwrap(), b"cached-model");
-        if preset == ModelPreset::ParakeetV3 {
-            assert_eq!(dest, dir.join(Q8_FILENAME));
-        } else {
-            let (owner, repo) = preset.repo().split_once('/').unwrap();
-            let custom_hub_path =
-                hub::hub_cache_dir(&dir, owner, repo, preset.revision(), preset.filename())
-                    .join(preset.filename());
-            assert_eq!(dest, custom_hub_path);
-        }
-    }
-}
-
-#[test]
-fn preset_force_fetches_exact_artifact_from_mirror_with_token() {
-    let dir = crate::test_support::fixture_root("parakit-fetch-tests", "preset-force");
-    let preset = ModelPreset::Qwen3Asr06b;
-    let dest = preset_cache_path(&dir, preset);
-    std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
-    std::fs::write(&dest, b"cached-model").unwrap();
-    std::fs::write(partial_path(&dest), b"stale-partial").unwrap();
-    let (url, server) = serve_model_once(b"fresh-model");
-    let endpoint = url.strip_suffix("/model.gguf").unwrap();
-    let options = FetchOptions {
-        force: true,
-        quiet: true,
-        verbose: false,
-        source: FetchSource::Preset(preset),
-    };
-    assert_eq!(
-        run_preset(&options, endpoint, Some("preset-token"), preset, &dir).unwrap(),
-        dest
-    );
-    let request = server.join().unwrap();
-    assert!(request.starts_with(&format!(
-        "GET /cstr/qwen3-asr-0.6b-GGUF/resolve/{}/qwen3-asr-0.6b-q8_0.gguf ",
-        preset.revision()
-    )));
-    assert!(request
-        .to_ascii_lowercase()
-        .contains("authorization: bearer preset-token\r\n"));
-    assert!(!request.to_ascii_lowercase().contains("\r\nrange:"));
-    assert_eq!(std::fs::read(dest).unwrap(), b"fresh-model");
-}
-
-#[test]
-fn failed_preset_download_never_publishes_or_replaces_a_model() {
-    let dir = crate::test_support::fixture_root("parakit-fetch-tests", "preset-failure");
-    let preset = ModelPreset::ParakeetRedux;
-    let dest = preset_cache_path(&dir, preset);
-    for cached in [false, true] {
-        if cached {
-            std::fs::write(&dest, b"existing-model").unwrap();
-        }
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let endpoint = format!("http://{}", listener.local_addr().unwrap());
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            read_request_headers(&mut stream);
-            stream
-                .write_all(
-                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                )
-                .unwrap();
-        });
-        let options = FetchOptions {
-            force: cached,
-            quiet: true,
-            verbose: false,
-            source: FetchSource::Preset(preset),
-        };
-        let error = run_preset(&options, &endpoint, None, preset, &dir).unwrap_err();
-        server.join().unwrap();
-        assert!(format!("{error:#}").contains("404"), "{error:#}");
-        if cached {
-            assert_eq!(std::fs::read(&dest).unwrap(), b"existing-model");
-        } else {
-            assert!(!dest.exists());
-        }
-    }
-}
-
 fn read_request_headers(stream: &mut impl Read) -> Vec<u8> {
     let mut request = Vec::new();
     let mut buffer = [0_u8; 1024];
@@ -800,7 +702,7 @@ fn source_rebuild_waits_for_destination_transaction_and_rechecks_cache() {
     let paths = FetchPaths {
         nemo: dir.join(NEMO_FILENAME),
         f16: dir.join(F16_FILENAME),
-        q8: dir.join(Q8_FILENAME),
+        q8: dir.join(OFFICIAL_NEMO_PRESET.filename()),
     };
     let held_lock = acquire_artifact_lock(&paths.q8).unwrap();
     let q8 = paths.q8.clone();

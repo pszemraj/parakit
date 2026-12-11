@@ -12,7 +12,7 @@ Download the [starter config](example.toml) or browse the [available TOML settin
 
 ## File Location
 
-parakit resolves one config path:
+Parakit resolves the config path in this order.
 
 1. `PARAKIT_CONFIG_PATH` when set to a nonempty value, used verbatim on every platform.
 2. Linux and macOS: `$XDG_CONFIG_HOME/parakit/config.toml`, or `$HOME/.config/parakit/config.toml` when `XDG_CONFIG_HOME` is unset or empty.
@@ -27,13 +27,13 @@ An absent file at the default location uses the built-in defaults. An empty `PAR
 | `parakit config path` | Print the selected path without reading the file. |
 | `parakit config init` | Create the parent directories and a template. Pass `--force` to overwrite an existing file. |
 | `parakit config show` | Validate the file and display resolved values. Bare `parakit config` does the same. |
-| `parakit config edit` | Open the file with the [configured editor](#editor), creating the template first if needed. |
+| `parakit config edit` | Open the file with the [configured editor](#editor-selection), creating the template first if needed. |
 
 `config show` prints a summary of file settings merged with built-in defaults. Use `parakit status --verbose` to inspect the [running daemon's settings](running.md#daemon-control). On Linux, the config summary lists the configured [insertion and hotkey backends](linux-desktop.md#insertion-selection-and-recovery). With `daemon.model` set, it reports the preset as inapplicable and precision as `(from model file)`.
 
 Use `parakit config show --quiet` to validate without stdout. The flag also suppresses normal stdout from `config path` and `config init`.
 
-### Editor
+### Editor Selection
 
 `config edit` uses `$VISUAL`, falling back to `$EDITOR` when `VISUAL` is unset, empty, or whitespace-only. The value is split into an executable plus arguments using shell-style quoting, then launched directly with the config path appended. `EDITOR="code -w"` therefore works without invoking a shell. If both variables are blank or unset, the command prints the path to edit by hand and exits with an error.
 
@@ -41,31 +41,32 @@ Use `parakit config show --quiet` to validate without stdout. The flag also supp
 
 See the [config reference](config_reference.toml) for precedence, validation errors, and the CLI overrides for each key. Empty CLI paths (`-m ""` and `--log-dir ""`) fail during argument parsing.
 
-## Preserving Repeated Words
+## Cohere Transcription
 
-Add `repetition_exceptions` to your `[cleaning]` table to retain deliberate repeats such as `tomato tomato`.
+Select a [Cohere model preset](running.md#model-presets) or pass a Cohere GGUF as the local model. Set the language hint and transcript style in `[cohere]`. Parakit applies these settings only to Cohere sessions but validates them whenever it loads the config. See the [config reference](config_reference.toml) for the accepted hints and CLI overrides.
+
+Cohere defaults to native `clean` mode. Set `verbatim` to ask the model to retain spoken fillers and repetitions.
 
 ```toml
-[cleaning]
-repetition_exceptions = ["tomato", "paddle", "chinny chin chin"]
+[cohere]
+transcript_mode = "verbatim"
 ```
 
-See the [config reference](config_reference.toml) for what counts as a literal exception. The [aggressive repeated-word pass](cleaning-rules.md#casual-forms-and-stutters) runs independently.
+Cohere uses the audio and language hint without prior dictations. Parakit disables native word timestamps for dictation. Parakit applies text rules after either mode. [Disable cleaning](cleaning-rules.md#language) to prevent those rules from changing verbatim output. The selected [paste mode](running.md#insertion) controls insertion and newline handling.
+
+With the [bundled backend](build.md#crispasr-and-backends), if any audio chunk reaches its decoding limit before the end-of-sequence token, the whole dictation fails. No partial text is inserted or added to history.
+
+## Preserving Repeated Words
+
+Set [repetition exceptions](cleaning-rules.md#casual-forms-and-stutters) for deliberate repeats.
 
 ## Validation and Recovery
 
-The daemon reads the file once at startup. Use `config show` to check each edit. When changing cleanup rules, also preview a representative dictation and check which rules are active.
+Run `parakit config edit`, then `parakit config show` to check the file. Preview any changes to [cleaning rules](cleaning-rules.md#inspect-and-test).
 
-```bash
-parakit config edit
-parakit config show
-parakit rules test "A representative dictation to clean."
-parakit rules list
-```
+The daemon reads the file at startup. After a successful `config show`, apply edits with [`parakit restart`](running.md#daemon-control). The replacement daemon checks the updated file with the original launch arguments before it takes over. See [setting precedence](config_reference.toml) and [startup diagnostics](running.md#first-run).
 
-Use [`parakit restart`](running.md#daemon-control) to load the edited file in a running daemon. Launch flags still take precedence. See [startup and diagnostics](running.md#first-run) for checks that run when the daemon opens.
-
-`config show`, `doctor`, `rules`, daemon startup, and PTT simulation load the file. You can repair invalid TOML with `config edit` and stop a running daemon with `parakit stop`. The other config and daemon control commands, `fetch`, `cache`, and Linux `ibus` commands run independently of the file contents.
+`config show`, `doctor`, `rules`, and `start` (including PTT simulation) load the file. You can repair an invalid file with `config edit` and stop a running daemon with `parakit stop`. `fetch`, `cache`, Linux `ibus` commands, and control commands other than `restart` work independently of the file contents.
 
 ## Environment Variables
 
@@ -91,11 +92,11 @@ On Unix, the socket directory must belong to you. Parakit sets its mode to 0700.
 
 ### `VISUAL`
 
-First choice for `parakit config edit`. See [editor selection](#editor).
+See [editor selection](#editor-selection).
 
 ### `EDITOR`
 
-Fallback for `parakit config edit`. See [editor selection](#editor).
+See the [editor fallback](#editor-selection).
 
 ### `DISPLAY`
 
@@ -120,13 +121,13 @@ Linux. Only fills in the user name in the permission fix shown for the evdev-pro
 
 ### `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `OMP_WAIT_POLICY`
 
-Windows. Each model open sets these to the effective daemon.threads count, 1, and PASSIVE respectively, unless already present, including an empty string. Linux and macOS leave them unchanged.
+On Windows, opening a model defaults `OMP_NUM_THREADS` to the resolved inference thread count, `OPENBLAS_NUM_THREADS` to `1`, and `OMP_WAIT_POLICY` to `PASSIVE`. Existing values, including empty strings, are preserved. The defaults remain in the process environment for later opens. They are set when the model opens, after the native libraries load, so a runtime that reads its settings at load time or through the C runtime may not see them; setting them in the launch environment is the way to be certain.
 
 ### Native Inference Controls
 
 These controls have no TOML keys or CLI flags. Parakit preserves existing values, including empty strings. See [daemon control](running.md#daemon-control) to change the launch environment.
 
-Every command defaults `CRISPASR_FC_PW_Q8` and `CRISPASR_FC_FUSED_QKV` to `0` at process start. The native library caches these two controls after the first read.
+`parakit` and the `transcribe-file` example default `CRISPASR_FC_PW_Q8` and `CRISPASR_FC_FUSED_QKV` to `0` at process start. The native library caches these two controls after the first read.
 
 #### `CRISPASR_FC_PW_Q8`
 
@@ -140,10 +141,7 @@ The library treats a value starting with 0 as off, and any other value, includin
 
 #### `CRISP_AUDIO_WINDOWED_ATTN`
 
-Native Qwen audio-encoder attention control, defaulted to `1` before initialization.
-Unset: windowed attention using the model's inference windows. Parakeet models do not use this control.
-A value parsed as a nonzero integer enables windowing; 0, an empty value or a nonnumeric value keeps the native dense path for models without windowed-attention metadata. Models with explicit windowed-attention metadata retain that behavior.
-Use an override for [reference comparisons](dev/quality.md#qwen-and-moondream-comparisons).
+Parakit defaults this Qwen audio-encoder control to `1` before initialization. A nonzero integer enables windowed attention. Zero, an empty value, or a nonnumeric value selects the dense path for Qwen models without explicit windowed-attention metadata. Models with that metadata retain their own behavior. See [reference comparison settings](dev/quality.md#qwen-and-moondream-comparisons).
 
 #### `CRISPASR_QWEN3_HOTWORDS_AS_CONTEXT`
 
@@ -166,7 +164,7 @@ The Vulkan backend accepts a comma-separated list of physical-device indices in 
 ### `HF_ENDPOINT`
 
 Base URL that replaces https://huggingface.co for default/preset model downloads, `parakit fetch <repo>`, and `parakit fetch --from-source`. This includes automatic startup downloads.
-A blank value means the default. Trailing slashes are trimmed. It does not apply to `parakit fetch <url>`.
+A blank value means the default. Parakit trims trailing slashes. Direct URL fetches use the URL supplied on the command line.
 
 ### `HF_TOKEN`
 
@@ -182,4 +180,4 @@ Read by the HTTP client library (reqwest's system-proxy support), in upper and l
 
 ### `PATH`
 
-See [source rebuild tools](dev/README.md#source-rebuild), [quantizer lookup](build.md#install-the-q6_k-quantizer), and [editor selection](#editor).
+See [source rebuild tools](dev/README.md#source-rebuild), [quantizer lookup](build.md#install-the-q6_k-quantizer), and [editor selection](#editor-selection).

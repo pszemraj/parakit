@@ -101,7 +101,7 @@ pub fn write_stdout(args: fmt::Arguments<'_>) -> anyhow::Result<()> {
 
 /// `println!` for command output, returning an error instead of panicking.
 ///
-/// Expands to a [`write_stdout`](crate::output::write_stdout) call; propagate
+/// Expands to a [`write_stdout`] call; propagate
 /// its result with `?`.
 #[macro_export]
 macro_rules! outln {

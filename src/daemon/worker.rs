@@ -141,7 +141,10 @@ trait WorkerEngine {
     /// Reports session or inference failures to the worker's completion path.
     fn transcribe(&self, pcm: &[f32], context: Option<&str>) -> Result<(String, ContextUsage)>;
 
-    /// Whether this engine supports prior-dictation context.
+    /// Whether this session can take prior-dictation context.
+    ///
+    /// This is the session capability only. The dictation-count, history, and
+    /// age limits are enforced by the history store returning no context.
     ///
     /// # Returns
     /// True only for Qwen3-ASR sessions.
@@ -164,7 +167,7 @@ impl WorkerEngine for Engine {
     }
 
     fn supports_context(&self) -> bool {
-        self.qwen_options().is_some()
+        self.supports_prior_context()
     }
 
     fn inference_metadata(&self, recipe: &EngineRecipe) -> Option<InferenceLogFields> {
@@ -176,19 +179,21 @@ impl WorkerEngine for Engine {
                 .into_owned(),
             model_preset: recipe.model_preset.map(|preset| preset.id().to_owned()),
             backend: self.backend().to_owned(),
-            quantization: parakit::gguf::dtype_label(&recipe.model_path),
+            quantization: parakit::models::gguf::dtype_label(&recipe.model_path),
             requested_device: recipe.device_mode,
             session_device: self.device_mode(),
             confirmed_device: (self.device_mode() == parakit::inference::DeviceMode::Cpu)
                 .then(|| "cpu".to_owned()),
-            qwen_language: self.qwen_options().map(|options| {
-                options
-                    .normalized_language()
-                    .ok()
-                    .flatten()
-                    .unwrap_or_else(|| "auto".to_owned())
-            }),
+            qwen_language: self
+                .qwen_options()
+                .map(parakit::models::qwen::QwenOptions::language_label),
             qwen_max_new_tokens: self.qwen_options().map(|options| options.max_new_tokens),
+            cohere_language: self
+                .cohere_options()
+                .map(parakit::models::cohere::CohereOptions::language_label),
+            cohere_transcript_mode: self
+                .cohere_options()
+                .map(|options| options.transcript_mode.as_str()),
             context_mode: None,
             context_chars: None,
             context_retried: None,
@@ -213,10 +218,9 @@ fn worker_loop(ctx: WorkerCtx) {
     let reload_state = Arc::clone(&ctx.state);
     let reload_notifier = ctx.notifier.clone();
     let load = move || {
-        let (engine, device) = recipe.reload(&reload_log)?;
-        // Reload changes the device only when `auto` lacks GPU room; its
-        // stderr warning is invisible to a daemon started in the background.
-        if engine.device_mode() != recipe.device_mode {
+        let (engine, device, cpu_fallback) = recipe.reload(&reload_log)?;
+        // The stderr warning is invisible to a daemon started in the background.
+        if cpu_fallback.is_some() {
             reload_notifier.model_reloaded_on_cpu();
         }
         reload_state.update_engine_info(engine.backend(), device);

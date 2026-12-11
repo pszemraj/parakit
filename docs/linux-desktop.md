@@ -16,7 +16,7 @@ sudo "$(command -v parakit)" ibus install
 
 Log out and back in, then add and select **Parakit** in your desktop's input-source settings. Keep your other input sources for ordinary input.
 
-The registration uses the US keyboard layout by default. To choose an XKB layout and variant:
+The registration uses the US keyboard layout by default. To use a German layout without dead keys, specify both XKB values.
 
 ```bash
 sudo "$(command -v parakit)" ibus install --layout de --variant nodeadkeys
@@ -32,7 +32,7 @@ Check the registration before starting the dictation daemon.
 parakit ibus status
 ```
 
-`ibus status` reports the registration file, build support, connection, engine discovery, and active engine. Follow the [insertion check](troubleshooting.md#text-does-not-insert) to verify delivery to a disposable field.
+`ibus status` reports the registration file, build support, connection, engine discovery, and active engine. If doctor reports that it is waiting for the Parakit input source, select it and focus an editable field. Use [test-paste](running.md#daemon-control) to verify delivery to that field.
 
 Upgrade `parakit` and `parakit-ibus` together, then [use `parakit restart` for an in-place upgrade](running.md#daemon-control). If `Ctrl+Space` passes through after a protocol upgrade, log out and back in so IBus loads the new helper. Re-run `ibus install` when migrating from a component that launched `parakit ibus engine` or changing the executable path or layout.
 
@@ -53,7 +53,7 @@ google-chrome --ozone-platform=wayland --enable-wayland-ime --wayland-text-input
 code --ozone-platform=wayland --enable-wayland-ime --wayland-text-input-version=3
 ```
 
-Close existing application instances before changing their launch options. Chromium documents the [Ozone platform selection](https://chromium.googlesource.com/chromium/src/+/main/docs/ozone_overview.md#linux-desktop) and defines the [Wayland IME and text-input version switches](https://github.com/chromium/chromium/blob/main/ui/ozone/public/ozone_switches.cc). Application defaults can differ.
+Close existing application instances before changing their launch options. Application defaults can differ. See Chromium's [Ozone platform selection](https://chromium.googlesource.com/chromium/src/+/main/docs/ozone_overview.md#linux-desktop) and [Wayland input methods](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/ui/ozone/platform/wayland/host/wayland_input_method_context.cc).
 
 ## Insertion Selection And Recovery
 
@@ -85,7 +85,7 @@ If any output mentions `<Control>space`, `<Ctrl>space`, or a left-control toggle
 
 ## Deep Doctor Check
 
-With X11 clipboard insertion, `parakit doctor --deep` briefly focuses a temporary window to verify it observes the paste chord's V press and release. It applies the [clipboard restore policy](running.md#clipboard-staging-and-restore) without reading back the restored contents. Direct typing and IBus perform preflight only.
+With X11 clipboard insertion, `parakit doctor --deep` briefly focuses a temporary window to verify it observes the paste chord's V press and release. It applies the [clipboard restore policy](running.md#clipboard-staging-and-restore) without reading back the restored contents. For direct typing it runs preflight only. For IBus it checks build support, connection, and component registration. A successful native commit shows that the helper submitted the text. Check the target app for actual delivery.
 
 ## Focus Guard
 
@@ -94,6 +94,8 @@ Native IBus blocks an unknown target and any field marked as password, PIN, or p
 IBus can miss Space's release during an input-source switch. If the next shortcut does not start recording, release it fully and press again. Waiting for that release prevents held-key repeats from starting another dictation.
 
 The X11 route checks the active window, with input focus as a fallback when the active window is unavailable. A detected change blocks paste. If the focus query fails, clipboard paste can still proceed. Parakit does not inspect fields with AT-SPI.
+
+X11 uses a fixed clipboard restore delay. Clipboard ownership passing to a manager during the final focus check does not cancel paste if the staged text still matches.
 
 Direct typing waits up to two seconds for held modifiers, then checks modifiers and any recorded focus target before each character. An unreadable modifier state or a failed recheck of that target stops typing, possibly partway through the transcript. Tabs, newlines, and other control characters could navigate fields or submit text, so the check rejects them before typing. Use [daemon history](running.md#daemon-control) to recover the text.
 
@@ -128,7 +130,7 @@ sudo udevadm control --reload-rules
 sudo udevadm trigger /dev/uinput
 ```
 
-Log out completely and log back in, or reboot. Then verify:
+Log out completely and log back in, or reboot. Then verify the group, device access, and hotkey backend.
 
 ```bash
 id -nG | tr ' ' '\n' | grep '^input$'

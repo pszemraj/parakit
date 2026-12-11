@@ -1,6 +1,12 @@
 # Cleaning Rules
 
-parakit cleans ASR transcripts before inserting them.
+Parakit's text rules run after ASR and before insertion, enabled by default for every model.
+
+## Language
+
+Built-in rules assume English. Model language hints and automatic language detection do not disable them. Parakit's current inference path does not receive a reliable detected language from Parakeet, Qwen, or Cohere, so it does not switch rules based on the speech language.
+
+For non-English dictation, pass `--no-cleaning` or set `enabled = false` in `[cleaning]`. That also skips user rules and word replacements. To keep selected formatting, [preview representative text and disable individual passes](#inspect-and-test). For example, `filled-pauses` removes the Portuguese article `um` from `Li um livro.`.
 
 ## Word Replacements
 
@@ -24,25 +30,23 @@ Follow the [config validation and reload workflow](configuration.md#validation-a
 
 ## Profiles
 
-The default `safe` profile applies common formatting and spelling repairs. The `aggressive` profile also removes leading discourse markers and contextual uses of phrases such as `like` and `you know`. Those edits can change emphasis or meaning.
+When Parakit's text rules are enabled, the default `safe` profile applies common formatting and spelling repairs. The `aggressive` profile also removes leading discourse markers and contextual uses of phrases such as `like` and `you know`. Those edits can change emphasis or meaning.
 
 ```bash
 parakit start --cleaning-profile aggressive
 ```
 
-By default, parakit drops a single final period for messaging. It keeps a final `?`, `!`, or ellipsis. Use the following command to retain periods in prose.
+The default rules drop a single final period for messaging. They keep a final `?`, `!`, or ellipsis. Use the following command to retain periods in prose.
 
 ```bash
 parakit start --keep-trailing-period
 ```
 
-For raw model text, use the [cleaning toggle](config_reference.toml).
-
 ## Built-in Rules
 
 ### Function-word Punctuation
 
-Both profiles include `merge-sentence-breaks` and `function-word-commas` for every model. [Disable individual passes](#inspect-and-test).
+Both profiles include `merge-sentence-breaks` and `function-word-commas`. [Disable individual passes](#inspect-and-test).
 
 The passes consult closed grammatical classes only (conjunctions, articles and possessives, pronouns, prepositions, wh-words, auxiliaries), and a mark goes only when those words show that the sentence continues. A boundary that only ordinary vocabulary could settle, such as an adjective split from its noun (`Logical. Pieces`), stays as transcribed. A token in all capitals (`OR`, `IT`, `US`, `WHO`) is an abbreviation rather than a function word, so `We moved to Portland, OR. The new job starts Monday` keeps its period and `Talk to the. IT team` merges.
 
@@ -76,7 +80,7 @@ A comma in the next sentence or on the next line does not close it. A coordinato
 
 ### Filled Pauses
 
-`filled-pauses` runs for every model. It removes the hesitation, and its mark when the words before it cannot end a sentence. `go to um. The main config` becomes `go to the main config`, and `and um. I can help` becomes `and I can help`. A wh-word also joins a following subject pronoun, so `Check what um. It can do` becomes `Check what it can do`. A question mark follows the same rule as in [sentence merging](#function-word-punctuation), so `Do you want the um? Red one` becomes `Do you want the red one?`.
+`filled-pauses` removes the hesitation, and its mark when the words before it cannot end a sentence. `go to um. The main config` becomes `go to the main config`, and `and um. I can help` becomes `and I can help`. A wh-word also joins a following subject pronoun, so `Check what um. It can do` becomes `Check what it can do`. A question mark follows the same rule as in [sentence merging](#function-word-punctuation), so `Do you want the um? Red one` becomes `Do you want the red one?`.
 
 After a complete phrase, a period also goes when an ordinary word resumes it, as in `Please um. Review carefully`. A new sentence that opens the same way merges too, so `That's all um. Thanks for listening` becomes `That's all thanks for listening`. The period stays before a lone word (`It works um. Thanks`), a contraction (`the report, um. Let's go`), a subject after the first word (`We shipped it um. Then we went home`), a determiner after the first word (`the tooling um. Set a goal`), and any function word. Question and exclamation marks stay, as in `Is it ready um? Yes`. A mark that stays takes the filler's place and leaves the text after it as written, so `He said "Are you ready um?"` becomes `He said "Are you ready?"`.
 
@@ -186,7 +190,16 @@ Dangling-connective removal drops final `so`, `but`, `and`, `or`, or `because` c
 
 `stutter-safe-words` collapses adjacent identical words case-insensitively, keeping the first spelling (`where where` becomes `where`). A pronoun restarted as its contraction keeps the suffix (`it it's` becomes `it's`). Punctuation and line breaks preserve repetitions. Numbers, spelling letters other than `I`/`a`, and [built-in exceptions](../src/rules/stutters.rs) remain intact. Exceptions include idioms and intensifiers (`hee`, `bang`, `poo`, `very`) and symbol words such as `plus`, `dash`, and `slash`.
 
-Both profiles preserve `her her` in `I gave her her keys back` and collapse repeated `a` and `is`. The aggressive `stutter-ambiguous-words` pass also collapses `that`, `had`, `do`, `can`, and `no`. Add a [repetition exception](configuration.md#preserving-repeated-words) to retain additional deliberate repeats handled by `stutter-safe-words`.
+Both profiles preserve `her her` in `I gave her her keys back` and collapse repeated `a` and `is`. The aggressive `stutter-ambiguous-words` pass also collapses `that`, `had`, `do`, `can`, and `no`.
+
+Use `repetition_exceptions` to preserve deliberate repeats that `stutter-safe-words` would collapse, such as `tomato tomato`. The aggressive repeated-word pass runs independently.
+
+```toml
+[cleaning]
+repetition_exceptions = ["tomato", "paddle", "chinny chin chin"]
+```
+
+See the [config reference](config_reference.toml) for the accepted word and phrase syntax.
 
 Three passes cover partial starts and pronoun restarts. `stutter-i` collapses repeated `i` to `I`. `contracted-have-restart` handles starts such as `I've I already have`. `repeated-prefix-stutter` removes repeated letters or `sh`/`th`/`ch` starts before a matching word.
 
@@ -201,7 +214,7 @@ parakit rules test "um, the the G P T model is gonna work."
 parakit rules test "So, it's like, you know, hard." --profile aggressive
 ```
 
-Use `--profile` for previews and `--cleaning-profile` on `start`. Both accept the same trailing-period and repeatable disable-rule flags. This command disables two passes for a daemon run.
+Use `--profile` for previews and `--cleaning-profile` on `start`. Both accept the same trailing-period and repeatable disable-rule flags. Disabled names from the CLI are added to those in the config. This command disables two passes for a daemon run.
 
 ```bash
 parakit start \
@@ -209,7 +222,7 @@ parakit start \
   --disable-rule filled-pauses
 ```
 
-Set the same names persistently with [`cleaning.disabled_rules`](config_reference.toml).
+Set the same names persistently with [`cleaning.disabled_rules`](config_reference.toml). If a bounded matcher fails, Parakit keeps the original transcript and records the [cleaning failure](logging.md#transcription-record-fields).
 
 ## Rule Order
 
@@ -232,9 +245,7 @@ See `[[rules.user]]` in the [config reference](config_reference.toml) for regex 
 
 ### Edit Rules Without Rebuilding
 
-[Validate and reload the config](configuration.md#validation-and-recovery) to apply edited rules.
-
-A built-in rule can be replaced by disabling it and adding a differently named regex rule. Behavior such as numeric parsing and sentence capitalization is implemented by [built-in passes](dev/architecture.md#cleaner-rules).
+To replace a built-in rule, disable it and add a differently named regex rule. Then [validate and reload the config](configuration.md#validation-and-recovery).
 
 ## Regression Workflow
 

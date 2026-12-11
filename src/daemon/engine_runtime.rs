@@ -2,9 +2,9 @@
 
 use super::logging::Logger;
 use anyhow::{Context, Result};
-use parakit::inference::{DeviceMode, Engine};
-use parakit::qwen::QwenOptions;
-use parakit::warmup::{self, engine_warmup_seconds};
+use parakit::inference::warmup::{self, engine_warmup_seconds};
+use parakit::inference::{DeviceMode, Engine, InferenceOptions};
+use parakit::models::BackendFamily;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -14,18 +14,35 @@ pub(crate) struct EngineRecipe {
     /// Resolved model path, reused without fetching during recording.
     pub(crate) model_path: PathBuf,
     /// Preset chosen at startup; never inferred from a local filename.
-    pub(crate) model_preset: Option<parakit::model::ModelPreset>,
+    pub(crate) model_preset: Option<parakit::models::ModelPreset>,
     /// Requested CPU thread count.
     pub(crate) threads: usize,
     /// Requested device policy, revalidated on every reload.
     pub(crate) device_mode: DeviceMode,
-    /// Backend identified at startup, used to size GPU reload workspace.
-    #[cfg(feature = "bundled")]
-    pub(crate) backend: String,
-    /// Qwen options resolved at startup and reapplied after idle offload.
-    pub(crate) qwen: QwenOptions,
+    /// Known backend identified at startup, used to size GPU reload workspace.
+    pub(crate) backend: Option<BackendFamily>,
+    /// Inference options resolved at startup and reapplied after idle offload.
+    pub(crate) inference: InferenceOptions,
     /// Whether native informational diagnostics should be emitted.
     pub(crate) verbose: bool,
+}
+
+/// Free and needed GPU memory when a reload fell back to CPU for lack of room.
+///
+/// Builds without the bundled ggml probe never construct it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(
+    not(feature = "bundled"),
+    allow(
+        dead_code,
+        reason = "only the bundled build probes GPU memory and builds a shortfall"
+    )
+)]
+pub(crate) struct GpuShortfall {
+    /// Free memory on the preferred GPU, in MiB.
+    free_mib: u64,
+    /// Weights plus reload workspace, in MiB.
+    needed_mib: u64,
 }
 
 impl EngineRecipe {
@@ -39,29 +56,35 @@ impl EngineRecipe {
     ///
     /// Reports missing devices, model errors, and failed readiness inference.
     pub(crate) fn open(&self, log: &Logger) -> Result<(Engine, String)> {
-        self.open_with_policy(log, LoadPolicy::Startup)
+        let (engine, device, _) = self.open_with_policy(log, LoadPolicy::Startup)?;
+        Ok((engine, device))
     }
 
     /// Reopen the resolved model and verify readiness with a short inference.
     ///
     /// # Returns
     ///
-    /// The ready session and its device summary.
+    /// The ready session, its device summary, and the memory shortfall when `auto` reloaded on CPU because the GPU lacked room.
     ///
     /// # Errors
     ///
     /// Reports missing devices, model errors, and failed readiness inference.
-    pub(crate) fn reload(&self, log: &Logger) -> Result<(Engine, String)> {
+    pub(crate) fn reload(&self, log: &Logger) -> Result<(Engine, String, Option<GpuShortfall>)> {
         self.open_with_policy(log, LoadPolicy::Reload)
     }
 
-    fn open_with_policy(&self, log: &Logger, policy: LoadPolicy) -> Result<(Engine, String)> {
+    fn open_with_policy(
+        &self,
+        log: &Logger,
+        policy: LoadPolicy,
+    ) -> Result<(Engine, String, Option<GpuShortfall>)> {
         // Startup is preflighted before a missing default model can trigger a
         // download. Reload has no resolver boundary, so it validates here.
         let mut device_mode = self.device_mode;
+        let mut shortfall = None;
         if policy.requires_device_preflight() {
             validate_device_request(self.device_mode, log)?;
-            device_mode = self.reload_device_mode(log)?;
+            (device_mode, shortfall) = self.reload_device_mode(log)?;
         }
         let _progress = log.progress(format!(
             "parakit: {} model...",
@@ -75,7 +98,7 @@ impl EngineRecipe {
             &self.model_path,
             self.threads,
             device_mode,
-            &self.qwen,
+            &self.inference,
             self.verbose,
             policy,
         )
@@ -100,111 +123,64 @@ impl EngineRecipe {
             policy.warmup_seconds(engine.device_mode(), has_gpu),
             log,
         )?;
-        Ok((engine, device_summary))
+        Ok((engine, device_summary, shortfall))
     }
 
     /// Choose the reload device from the GPU memory free right now.
     ///
     /// Other programs may fill the GPU while the model is offloaded, and ggml
     /// aborts the process when a session cannot grow its GPU buffers. `auto`
-    /// therefore reloads on CPU until the next offload when the GPU lacks room
+    /// therefore reloads on CPU until the next idle offload when the GPU lacks room
     /// for the weights plus a typical dictation's workspace.
     ///
     /// # Returns
     ///
-    /// The device mode to open this session with.
+    /// The device mode to open this session with, and the shortfall when that mode is CPU only because the GPU lacked room.
     ///
     /// # Errors
     ///
     /// Reports an error when the device policy is `gpu` and the GPU lacks that room.
-    fn reload_device_mode(&self, log: &Logger) -> Result<DeviceMode> {
+    fn reload_device_mode(&self, log: &Logger) -> Result<(DeviceMode, Option<GpuShortfall>)> {
         #[cfg(feature = "bundled")]
         {
             if self.device_mode == DeviceMode::Cpu {
-                return Ok(DeviceMode::Cpu);
+                return Ok((DeviceMode::Cpu, None));
             }
-            let devices = parakit::gpu::devices();
-            let gpu = parakit::gpu::preferred_gpu_device_in(&devices);
+            let devices = parakit::inference::gpu::devices();
+            let gpu = parakit::inference::gpu::preferred_gpu_device_in(&devices);
             let free_bytes = gpu
                 .filter(|device| device.total_bytes > 0)
                 .map(|device| device.free_bytes as u64);
             let model_bytes =
                 std::fs::metadata(&self.model_path).map_or(0, |metadata| metadata.len());
-            let needed_bytes = reload_gpu_required_bytes(
-                &self.backend,
+            let needed_bytes = BackendFamily::reload_gpu_required_bytes(
+                self.backend,
                 model_bytes,
                 gpu.map(|device| device.name.as_str()),
             );
-            let free_mib = free_bytes.unwrap_or_default() / 1_048_576;
-            let needed_mib = needed_bytes / 1_048_576;
+            let shortfall = GpuShortfall {
+                free_mib: free_bytes.unwrap_or_default() / 1_048_576,
+                needed_mib: needed_bytes / 1_048_576,
+            };
             match reload_device_for_free_memory(self.device_mode, free_bytes, needed_bytes) {
                 Some(mode) if mode != self.device_mode => {
-                    log.warn(format!(
-                        "only {free_mib} MiB GPU memory free (about {needed_mib} MiB needed); reloading the model on CPU until the next offload"
-                    ));
-                    Ok(mode)
+                    log.warn(gpu_reload_cpu_fallback_message(shortfall));
+                    Ok((mode, Some(shortfall)))
                 }
-                Some(mode) => Ok(mode),
-                None => anyhow::bail!(gpu_reload_lacks_memory_message(free_mib, needed_mib)),
+                Some(mode) => Ok((mode, None)),
+                None => anyhow::bail!(gpu_reload_lacks_memory_message(
+                    shortfall.free_mib,
+                    shortfall.needed_mib
+                )),
             }
         }
 
         #[cfg(not(feature = "bundled"))]
         {
-            let _ = log;
-            Ok(self.device_mode)
+            let _ = (log, self.backend);
+            Ok((self.device_mode, None))
         }
     }
-}
-
-/// GPU workspace for typical Parakeet dictation, beyond the model file size.
-/// Longer audio can exceed this allowance; see docs/dev/memory.md.
-#[cfg(feature = "bundled")]
-const RELOAD_GPU_WORKSPACE_BYTES: u64 = 1 << 30;
-
-/// Size reload workspace for the backend identified by the startup session.
-///
-/// # Arguments
-///
-/// * `backend` - Native backend name retained from the initial session.
-///
-/// # Returns
-///
-/// Two GiB for Qwen, whose Q8_0 CUDA/Vulkan runs needed more than one GiB
-/// beyond weights, or the existing one-GiB allowance for other backends.
-#[cfg(feature = "bundled")]
-fn reload_gpu_workspace_bytes(backend: &str) -> u64 {
-    if backend == "qwen3" {
-        2 << 30
-    } else {
-        RELOAD_GPU_WORKSPACE_BYTES
-    }
-}
-
-/// Include the model registrations counted by the selected GPU's memory API.
-///
-/// # Arguments
-///
-/// * `backend` - Native speech backend identified at startup.
-/// * `model_bytes` - Size of the selected GGUF file.
-/// * `gpu_name` - Preferred ggml device name, such as Metal's `MTL0`.
-///
-/// # Returns
-///
-/// Model bytes plus workspace. Qwen's main model and shared audio tower each
-/// register a full-file mmap view on Metal, including the filtered tower load.
-/// Count both views in the same accounting domain as Metal's free-memory API.
-#[cfg(feature = "bundled")]
-fn reload_gpu_required_bytes(backend: &str, model_bytes: u64, gpu_name: Option<&str>) -> u64 {
-    let model_views = if backend == "qwen3" && gpu_name.is_some_and(|name| name.starts_with("MTL"))
-    {
-        2
-    } else {
-        1
-    };
-    model_bytes
-        .saturating_mul(model_views)
-        .saturating_add(reload_gpu_workspace_bytes(backend))
 }
 
 /// Decide the reload device from free GPU memory.
@@ -255,23 +231,23 @@ fn open_engine(
     path: &Path,
     threads: usize,
     device_mode: DeviceMode,
-    qwen: &QwenOptions,
+    options: &InferenceOptions,
     verbose: bool,
     policy: LoadPolicy,
 ) -> Result<Engine> {
     if verbose {
-        return Engine::open_with_options(path, threads, device_mode, qwen);
+        return Engine::open_with_options(path, threads, device_mode, options);
     }
     match policy {
         // Non-verbose startup suppresses process-wide stderr, including capture
         // and IPC diagnostics. The returned error points to --verbose for details.
         LoadPolicy::Startup => super::stderr::with_stderr_suppressed(|| {
-            Engine::open_with_options(path, threads, device_mode, qwen)
+            Engine::open_with_options(path, threads, device_mode, options)
         }),
         // Reload runs beside capture, cues, and IPC. Remove only the loader's
         // direct informational prints; native and concurrent errors must survive.
-        LoadPolicy::Reload => super::stderr::with_parakeet_info_suppressed(|| {
-            Engine::open_with_options(path, threads, device_mode, qwen)
+        LoadPolicy::Reload => super::stderr::with_loader_info_suppressed(|| {
+            Engine::open_with_options(path, threads, device_mode, options)
         }),
     }
 }
@@ -316,7 +292,7 @@ pub(crate) fn validate_device_request(device_mode: DeviceMode, log: &Logger) -> 
 /// Reports an unavailable GPU on bundled builds.
 pub(crate) fn check_device_request(device_mode: DeviceMode) -> Result<()> {
     #[cfg(feature = "bundled")]
-    if device_mode == DeviceMode::Gpu && !parakit::gpu::has_gpu_device() {
+    if device_mode == DeviceMode::Gpu && !parakit::inference::gpu::has_gpu_device() {
         let message = no_gpu_device_message();
         #[cfg(target_os = "macos")]
         let message = match crate::daemon::macos::no_gpu_hint() {
@@ -334,10 +310,25 @@ pub(crate) fn check_device_request(device_mode: DeviceMode) -> Result<()> {
 /// Startup only sees the merged value, which `--device` or `daemon.device` may have set, so the message names both instead of guessing.
 const GPU_DEVICE_REQUEST: &str = r#"device "gpu" (from --device or daemon.device)"#;
 
+/// Advice shared by every message about a reload that found too little free GPU memory.
+pub(crate) const GPU_RELOAD_REMEDY: &str =
+    "Free GPU memory, or set model_idle_minutes = 0 to keep the model resident";
+
 #[cfg(any(feature = "bundled", test))]
 fn gpu_reload_lacks_memory_message(free_mib: u64, needed_mib: u64) -> String {
     format!(
-        "only {free_mib} MiB GPU memory free; {GPU_DEVICE_REQUEST} needs about {needed_mib} MiB to reload the model. Free GPU memory, or set model_idle_minutes = 0 to keep the model resident"
+        "only {free_mib} MiB GPU memory free; {GPU_DEVICE_REQUEST} needs about {needed_mib} MiB to reload the model. {GPU_RELOAD_REMEDY}"
+    )
+}
+
+#[cfg(any(feature = "bundled", test))]
+fn gpu_reload_cpu_fallback_message(shortfall: GpuShortfall) -> String {
+    let GpuShortfall {
+        free_mib,
+        needed_mib,
+    } = shortfall;
+    format!(
+        "only {free_mib} MiB GPU memory free (about {needed_mib} MiB needed); reloading the model on CPU until the next idle offload. {GPU_RELOAD_REMEDY}"
     )
 }
 
@@ -362,8 +353,8 @@ fn resolve_runtime_device(device_mode: DeviceMode) -> (String, bool) {
 
     #[cfg(feature = "bundled")]
     {
-        let devices = parakit::gpu::devices();
-        let preferred = parakit::gpu::preferred_gpu_device_in(&devices);
+        let devices = parakit::inference::gpu::devices();
+        let preferred = parakit::inference::gpu::preferred_gpu_device_in(&devices);
         let summary = match preferred {
             Some(device) => format!(
                 "{} (GPU inventory: {}; execution unconfirmed)",
@@ -389,25 +380,12 @@ fn resolve_runtime_device(device_mode: DeviceMode) -> (String, bool) {
 
 fn warm_up_engine(engine: &Engine, sequence: &[usize], log: &Logger) -> Result<()> {
     let started = Instant::now();
-    warmup::run(engine, sequence).context("engine warmup transcription failed")?;
-    let input = if engine.backend() == "qwen3" {
-        "11s speech".to_owned()
-    } else {
-        format!("{} synthetic input", format_warmup_sequence(sequence))
-    };
+    let input = warmup::run(engine, sequence).context("engine warmup transcription failed")?;
     log.verbose(format!(
         "parakit: engine warmup took {:.0}ms ({input})",
         started.elapsed().as_secs_f32() * 1000.0,
     ));
     Ok(())
-}
-
-fn format_warmup_sequence(sequence: &[usize]) -> String {
-    sequence
-        .iter()
-        .map(|seconds| format!("{seconds}s"))
-        .collect::<Vec<_>>()
-        .join(" + ")
 }
 
 #[cfg(test)]
@@ -427,9 +405,8 @@ mod tests {
                 model_preset: None,
                 threads: 1,
                 device_mode: DeviceMode::Cpu,
-                #[cfg(feature = "bundled")]
-                backend: String::new(),
-                qwen: QwenOptions::default(),
+                backend: None,
+                inference: InferenceOptions::default(),
                 verbose,
             };
             let log = Logger::new(super::super::logging::LogLevel::Quiet);
@@ -468,8 +445,13 @@ mod tests {
     fn qwen_reload_requires_room_for_its_larger_workspace() {
         let model_bytes = 960 * 1_048_576;
         let free_bytes = model_bytes + (1 << 30);
-        let qwen_needed = model_bytes + reload_gpu_workspace_bytes("qwen3");
-        let parakeet_needed = model_bytes + reload_gpu_workspace_bytes("parakeet");
+        let qwen_needed =
+            BackendFamily::reload_gpu_required_bytes(Some(BackendFamily::Qwen3), model_bytes, None);
+        let parakeet_needed = BackendFamily::reload_gpu_required_bytes(
+            Some(BackendFamily::Parakeet),
+            model_bytes,
+            None,
+        );
         assert_eq!(
             reload_device_for_free_memory(DeviceMode::Auto, Some(free_bytes), qwen_needed),
             Some(DeviceMode::Cpu)
@@ -493,8 +475,16 @@ mod tests {
     fn metal_qwen_reload_counts_both_registered_model_views() {
         let model_bytes = 2390 * 1_048_576;
         let free_bytes = 5 << 30;
-        let metal_needed = reload_gpu_required_bytes("qwen3", model_bytes, Some("MTL0"));
-        let cuda_needed = reload_gpu_required_bytes("qwen3", model_bytes, Some("CUDA0"));
+        let metal_needed = BackendFamily::reload_gpu_required_bytes(
+            Some(BackendFamily::Qwen3),
+            model_bytes,
+            Some("MTL0"),
+        );
+        let cuda_needed = BackendFamily::reload_gpu_required_bytes(
+            Some(BackendFamily::Qwen3),
+            model_bytes,
+            Some("CUDA0"),
+        );
 
         // Five GiB passed the old guard but is below measured 1.7B Q8 Metal
         // readiness allocation. Auto must fall back; explicit GPU must refuse.
@@ -511,17 +501,17 @@ mod tests {
             Some(DeviceMode::Gpu)
         );
         for name in ["CUDA0", "Vulkan0"] {
-            let needed = reload_gpu_required_bytes("qwen3", model_bytes, Some(name));
+            let needed = BackendFamily::reload_gpu_required_bytes(
+                Some(BackendFamily::Qwen3),
+                model_bytes,
+                Some(name),
+            );
             assert_eq!(needed, cuda_needed);
             assert_eq!(
                 reload_device_for_free_memory(DeviceMode::Gpu, Some(free_bytes), needed),
                 Some(DeviceMode::Gpu)
             );
         }
-        assert_eq!(
-            reload_gpu_required_bytes("parakeet", model_bytes, Some("MTL0")),
-            model_bytes + RELOAD_GPU_WORKSPACE_BYTES
-        );
     }
 
     #[cfg(feature = "bundled")]
@@ -561,6 +551,20 @@ mod tests {
     }
 
     #[test]
+    fn gpu_reload_shortfall_messages_share_one_remedy() {
+        let shortfall = GpuShortfall {
+            free_mib: 512,
+            needed_mib: 2048,
+        };
+        let error = gpu_reload_lacks_memory_message(512, 2048);
+        let warning = gpu_reload_cpu_fallback_message(shortfall);
+        assert!(error.ends_with(GPU_RELOAD_REMEDY), "{error}");
+        assert!(warning.ends_with(GPU_RELOAD_REMEDY), "{warning}");
+        assert!(warning.contains("512 MiB"), "{warning}");
+        assert!(warning.contains("2048 MiB"), "{warning}");
+    }
+
+    #[test]
     fn warmup_policy_uses_gpu_sequence_only_for_a_visible_gpu() {
         for mode in [DeviceMode::Cpu, DeviceMode::Auto, DeviceMode::Gpu] {
             for has_gpu in [false, true] {
@@ -579,11 +583,6 @@ mod tests {
     fn only_reload_performs_device_preflight_at_open() {
         assert!(!LoadPolicy::Startup.requires_device_preflight());
         assert!(LoadPolicy::Reload.requires_device_preflight());
-    }
-
-    #[test]
-    fn warmup_sequence_format_is_stable() {
-        assert_eq!(format_warmup_sequence(&[5, 30]), "5s + 30s");
     }
 
     #[test]

@@ -47,17 +47,17 @@ If the shortcut opens the input-source switcher or Parakit does not respond, che
 
 ## Insertion
 
-Parakit matches the frontmost application's focused Accessibility element. A field change within the same app blocks insertion, while palettes, popovers, sheets, and window ordering matter only when they change the focused element. When the app exposes no focused element, Parakit checks process and bundle identity. See [paste modes](running.md#insertion) and the [clipboard staging policy](running.md#clipboard-staging-and-restore).
+Parakit matches the frontmost application's focused Accessibility element. A field change within the same app blocks insertion, while palettes, popovers, sheets, and window ordering matter only when they change the focused element. When either focus snapshot lacks an accessible element, Parakit checks process and bundle identity. See [paste modes](running.md#insertion) and the [clipboard staging policy](running.md#clipboard-staging-and-restore).
 
 After sending the paste chord, Parakit polls the focused element's `AXValue` every 40 ms for up to 1.8 seconds, with a 250 ms timeout per Accessibility request. A read in progress can extend that wait. When there is no focused element or usable baseline, it waits 1.5 seconds before applying the clipboard policy. See [insertion outcomes](logging.md#insertion-outcomes).
 
-Paste failure and fallback messages appear as Notification Center banners. If they are missing, look in System Settings > Notifications under Parakit or Script Editor. See [paste recovery](troubleshooting.md#macos-paste-could-not-be-confirmed).
+Parakit sends paste failure and fallback notifications through `osascript`. If banners are missing, check System Settings > Notifications for the entry that displayed the notification, often Script Editor. See [paste recovery](troubleshooting.md#macos-paste-could-not-be-confirmed).
 
 ### What Counts As Evidence
 
 Confirmation compares the accessible text before and after paste. If the initial read fails, Parakit tries a baseline after sending the chord, which can miss a fast paste. Matching ignores whitespace so terminal line wraps do not change the comparison.
 
-Transcripts under 12 normalized characters require an exact insertion delta. For longer transcripts, selection geometry can confirm reformatted text when the focused element matches. In `standard` mode, growth plus a new occurrence of the transcript or a 32-character edge can also confirm insertion. Terminal scrollback can reveal older occurrences, so `terminal` mode excludes that evidence.
+For transcripts shorter than 12 non-whitespace characters, confirmation requires an exact insertion delta. At 12 characters and above, selection movement and value length can confirm reformatted text when the focused element matches. In `standard` mode, a longer value plus an increased count of the transcript or a 32-character edge can also confirm insertion. `terminal` mode excludes occurrence counts because scrolling can reveal earlier text.
 
 ## Metal Verification
 

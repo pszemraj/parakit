@@ -4,9 +4,22 @@
 //! keeps the raw ABI use narrow so parakit can choose CPU or GPU at session
 //! open without modifying the submodule.
 
-use crate::ffi_util::c_string_lossy;
-use std::ffi::CString;
-use std::os::raw::{c_float, c_int};
+use crate::models::BackendFamily;
+use std::ffi::{CStr, CString};
+use std::os::raw::{c_char, c_float, c_int};
+
+// These session controls are exported by the pinned C API but have not yet
+// reached its Rust declarations. Keep their ABI aligned with crispasr_session.h.
+extern "C" {
+    fn crispasr_session_set_transcript_mode(
+        session: *mut crispasr_sys::CrispasrSession,
+        mode: *const c_char,
+    ) -> c_int;
+    fn crispasr_session_set_word_timestamps(
+        session: *mut crispasr_sys::CrispasrSession,
+        enabled: c_int,
+    ) -> c_int;
+}
 
 #[repr(C)]
 struct CrispAsrOpenParamsV1 {
@@ -18,6 +31,9 @@ struct CrispAsrOpenParamsV1 {
     n_gpu_layers: c_int,
     reserved: [c_int; 6],
 }
+
+/// Largest CPU thread count parakit accepts. CrispASR's session-open entry points take a C `int`, so config load and `--threads` reject larger values before any model is fetched or opened.
+pub const MAX_THREADS: usize = std::ffi::c_int::MAX as usize;
 
 /// Convert a thread count to the C `int` that every CrispASR session-open entry point takes.
 ///
@@ -70,13 +86,17 @@ impl OwnedSession {
         use_gpu: bool,
     ) -> Result<Self, String> {
         let path = CString::new(model_path).map_err(|err| format!("invalid path: {err}"))?;
+        let report_loader_backend = BackendFamily::from_crispasr_str(backend)
+            .is_some_and(BackendFamily::reports_loader_backend);
         let backend =
             CString::new(backend).map_err(|err| format!("invalid backend name: {err}"))?;
         let params = CrispAsrOpenParamsV1 {
             abi_version: 2,
             n_threads,
             use_gpu: c_int::from(use_gpu),
-            verbosity: 0,
+            // Cohere level 1 reports the actual loader backend; chunk text
+            // requires level 2. Daemon load policies suppress routine output.
+            verbosity: c_int::from(report_loader_backend),
             flash_attn: 1,
             n_gpu_layers: -1,
             reserved: [0; 6],
@@ -129,6 +149,37 @@ impl OwnedSession {
         };
         if rc != 0 {
             return Err(format!("set_source_language failed (rc={rc})"));
+        }
+        Ok(())
+    }
+
+    /// Set Cohere's clean or verbatim transcript style.
+    ///
+    /// # Returns
+    /// Success after the native session accepts the mode.
+    ///
+    /// # Errors
+    /// Returns an error for an interior NUL or a native setter failure.
+    pub(crate) fn set_transcript_mode(&self, mode: &str) -> Result<(), String> {
+        let mode = CString::new(mode).map_err(|err| err.to_string())?;
+        let rc = unsafe { crispasr_session_set_transcript_mode(self.handle, mode.as_ptr()) };
+        if rc != 0 {
+            return Err(format!("set_transcript_mode failed (rc={rc})"));
+        }
+        Ok(())
+    }
+
+    /// Enable or disable native word alignment.
+    ///
+    /// # Returns
+    /// Success after the native session accepts the setting.
+    ///
+    /// # Errors
+    /// Returns an error when the native setter fails.
+    pub(crate) fn set_word_timestamps(&self, enabled: bool) -> Result<(), String> {
+        let rc = unsafe { crispasr_session_set_word_timestamps(self.handle, c_int::from(enabled)) };
+        if rc != 0 {
+            return Err(format!("set_word_timestamps failed (rc={rc})"));
         }
         Ok(())
     }
@@ -237,5 +288,36 @@ impl Drop for OwnedResult {
         unsafe {
             crispasr_sys::crispasr_session_result_free(self.0);
         }
+    }
+}
+
+/// Convert a nullable C string pointer to an owned Rust string.
+///
+/// # Returns
+///
+/// An empty string for null pointers, otherwise a lossy UTF-8 conversion of
+/// the NUL-terminated string.
+pub(crate) fn c_string_lossy(ptr: *const c_char) -> String {
+    if ptr.is_null() {
+        String::new()
+    } else {
+        // SAFETY: CrispASR and ggml return NUL-terminated strings for these
+        // APIs, and null pointers are handled above.
+        unsafe { CStr::from_ptr(ptr) }
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crispasr_thread_count_accepts_the_c_int_range_only() {
+        let max = usize::try_from(i32::MAX).unwrap();
+        assert_eq!(crispasr_thread_count(1), Ok(1));
+        assert_eq!(crispasr_thread_count(max), Ok(i32::MAX));
+        assert!(crispasr_thread_count(max + 1).is_err());
     }
 }

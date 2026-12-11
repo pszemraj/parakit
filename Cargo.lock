@@ -760,14 +760,14 @@ dependencies = [
 
 [[package]]
 name = "crispasr"
-version = "0.8.49"
+version = "0.8.58"
 dependencies = [
  "crispasr-sys",
 ]
 
 [[package]]
 name = "crispasr-sys"
-version = "0.8.49"
+version = "0.8.58"
 
 [[package]]
 name = "crossbeam-channel"
@@ -2253,7 +2253,7 @@ dependencies = [
 
 [[package]]
 name = "parakit"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "anstream",
  "anstyle",
@@ -2295,6 +2295,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "shlex",
+ "tempfile",
  "text2num",
  "toml",
  "windows 0.62.2",

@@ -12,7 +12,7 @@ const NOTIFICATION_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[cfg(target_os = "macos")]
 use super::subprocess::wait_with_timeout;
-use super::{audio::MicInfo, logging::Logger};
+use super::{audio::MicInfo, engine_runtime::GPU_RELOAD_REMEDY, logging::Logger};
 
 /// Thin notification wrapper with stderr logging fallback.
 #[derive(Clone)]
@@ -133,7 +133,9 @@ impl Notifier {
     pub(crate) fn model_reloaded_on_cpu(&self) {
         self.show(
             "Low GPU memory",
-            "Not enough GPU memory was free to reload the model, so it runs on CPU until the next idle offload. Free GPU memory, or set model_idle_minutes = 0 to keep the model on the GPU.",
+            format!(
+                "Not enough GPU memory was free to reload the model, so it runs on CPU until the next idle offload. {GPU_RELOAD_REMEDY}."
+            ),
         );
     }
 
@@ -353,6 +355,15 @@ mod message_tests {
             model_unavailable_body("reload failed"),
             "reload failed. Reload will retry before transcription."
         );
+    }
+
+    #[test]
+    fn low_gpu_memory_notice_gives_the_shared_remedy() {
+        let (notifier, receiver) = Notifier::test_channel(Arc::new(Logger::new(LogLevel::Quiet)));
+        notifier.model_reloaded_on_cpu();
+        let message = receiver.try_recv().unwrap();
+        assert_eq!(message.summary, "Low GPU memory");
+        assert!(message.body.contains(GPU_RELOAD_REMEDY), "{}", message.body);
     }
 
     #[test]

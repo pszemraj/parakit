@@ -620,7 +620,7 @@ impl Cleaner {
     ///
     /// # Returns
     ///
-    /// The ruleset fingerprint computed in [`compute_ruleset_id`] at
+    /// The ruleset fingerprint computed by the private `compute_ruleset_id` at
     /// construction time.
     #[must_use]
     pub fn ruleset_id(&self) -> &str {

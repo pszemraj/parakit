@@ -18,7 +18,7 @@ use crate::daemon::logging::Logger;
 use crate::daemon::notifications::Notifier;
 use crate::daemon::recording::MAX_UTTERANCE_SECONDS;
 
-pub use parakit::constants::TARGET_RATE;
+pub use parakit::inference::TARGET_RATE;
 
 #[path = "capture_device.rs"]
 mod device;

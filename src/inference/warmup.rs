@@ -1,14 +1,46 @@
-//! Shared model readiness and synthetic Parakeet warmup.
+//! Shared model readiness and synthetic warmup.
 
-use crate::constants::TARGET_RATE;
-use crate::inference::Engine;
+use crate::inference::{Engine, TARGET_RATE};
+use crate::models::BackendFamily;
 use anyhow::{Context, Result};
 use std::io::Cursor;
 
 // Human speech from JFK's public-domain inaugural address (20 January 1961).
 // https://www.jfklibrary.org/asset-viewer/archives/jfkwha-001
 // Embed the pinned vendor sample so installed binaries need no audio asset path.
-const QWEN_SPEECH: &[u8] = include_bytes!("../vendor/CrispASR/bindings/go/samples/jfk.wav");
+const QWEN_SPEECH: &[u8] = include_bytes!("../../vendor/CrispASR/bindings/go/samples/jfk.wav");
+
+/// The input a readiness run decoded, as shown in the daemon's warmup log line.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum WarmupInput {
+    /// The embedded speech sample, used when the backend needs a real decode.
+    Speech {
+        /// Length of the sample in whole seconds.
+        seconds: usize,
+    },
+    /// Synthetic audio, one pass per entry.
+    Synthetic {
+        /// Length of each pass in seconds, in run order.
+        seconds: Vec<usize>,
+    },
+}
+
+impl std::fmt::Display for WarmupInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Speech { seconds } => write!(f, "{seconds}s speech"),
+            Self::Synthetic { seconds } => {
+                for (index, pass) in seconds.iter().enumerate() {
+                    if index > 0 {
+                        f.write_str(" + ")?;
+                    }
+                    write!(f, "{pass}s")?;
+                }
+                f.write_str(" synthetic input")
+            }
+        }
+    }
+}
 
 /// Run readiness inference without returning its text.
 ///
@@ -18,22 +50,36 @@ const QWEN_SPEECH: &[u8] = include_bytes!("../vendor/CrispASR/bindings/go/sample
 /// * `synthetic_seconds` - Parakeet warmup shapes; Qwen always uses speech.
 ///
 /// # Returns
-/// Success after the probe completes and the user's options are restored.
+/// The input the probe decoded, after it completes and the user's options are restored.
 ///
 /// # Errors
 ///
 /// Reports an unreadable embedded fixture, inference failure, or failure to
 /// restore Qwen's user options. Qwen temporarily uses automatic language and
 /// 512 tokens, independently of the user's language and generation budget.
-pub fn run(engine: &Engine, synthetic_seconds: &[usize]) -> Result<()> {
-    if engine.backend() == "qwen3" {
-        engine.transcribe_readiness(&qwen_speech_pcm()?)
+pub fn run(engine: &Engine, synthetic_seconds: &[usize]) -> Result<WarmupInput> {
+    if engine
+        .backend_family()
+        .is_some_and(BackendFamily::needs_readiness_probe)
+    {
+        let pcm = qwen_speech_pcm()?;
+        engine.transcribe_readiness(&pcm)?;
+        Ok(WarmupInput::Speech {
+            seconds: whole_seconds(pcm.len()),
+        })
     } else {
         for seconds in synthetic_seconds {
             engine.transcribe(&synthetic_pcm(*seconds))?;
         }
-        Ok(())
+        Ok(WarmupInput::Synthetic {
+            seconds: synthetic_seconds.to_vec(),
+        })
     }
+}
+
+/// Convert a sample count at [`TARGET_RATE`] to whole seconds.
+fn whole_seconds(samples: usize) -> usize {
+    samples / TARGET_RATE as usize
 }
 
 fn qwen_speech_pcm() -> Result<Vec<f32>> {
@@ -128,7 +174,27 @@ mod tests {
         assert_eq!(reader.spec().bits_per_sample, 16);
         let pcm = qwen_speech_pcm().unwrap();
         assert_eq!(pcm.len(), TARGET_RATE as usize * 11);
+        assert_eq!(whole_seconds(pcm.len()), 11);
         assert!(pcm.iter().any(|sample| sample.abs() > 0.1));
+    }
+
+    #[test]
+    fn warmup_input_display_matches_the_daemon_log_text() {
+        assert_eq!(
+            WarmupInput::Speech { seconds: 11 }.to_string(),
+            "11s speech"
+        );
+        assert_eq!(
+            WarmupInput::Synthetic {
+                seconds: vec![1, 5]
+            }
+            .to_string(),
+            "1s + 5s synthetic input"
+        );
+        assert_eq!(
+            WarmupInput::Synthetic { seconds: vec![5] }.to_string(),
+            "5s synthetic input"
+        );
     }
 
     #[test]

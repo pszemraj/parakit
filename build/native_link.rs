@@ -46,27 +46,14 @@ pub(crate) fn emit_external_search_paths(explicit_dir: Option<&Path>) {
     }
 }
 
-/// Link ggml directly when its device registry is used by the bundled build.
-///
-/// # Arguments
-///
-/// * `bundled` - Whether bundled device enumeration is compiled.
-pub(crate) fn emit_direct_ggml_link_if_bundled(bundled: bool) {
-    if bundled {
-        println!("cargo:rustc-link-lib=dylib=ggml");
-    }
-}
-
 /// Configure the raw-PCM runtime without optional file-decoder dependencies.
 ///
 /// # Arguments
 ///
 /// * `cfg` - CrispASR native build configuration.
-/// * `blas_enabled` - Whether Parakit's selected BLAS policy enables BLAS.
-pub(crate) fn configure_pcm_runtime(cfg: &mut cmake::Config, blas_enabled: bool) {
+pub(crate) fn configure_pcm_runtime(cfg: &mut cmake::Config) {
     cfg.define("CRISPASR_OPUS", "OFF")
-        .define("CRISPASR_AMR", "OFF")
-        .define("CRISPASR_MEL_BLAS", if blas_enabled { "ON" } else { "OFF" });
+        .define("CRISPASR_AMR", "OFF");
 }
 
 /// Compile the device adapter against the selected native ggml headers.
