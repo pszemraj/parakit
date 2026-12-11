@@ -1,7 +1,6 @@
-//! Shared model readiness and synthetic Parakeet warmup.
+//! Shared model readiness and synthetic warmup.
 
-use crate::constants::TARGET_RATE;
-use crate::inference::Engine;
+use crate::inference::{Engine, TARGET_RATE};
 use crate::models::BackendFamily;
 use anyhow::{Context, Result};
 use std::io::Cursor;
@@ -9,7 +8,7 @@ use std::io::Cursor;
 // Human speech from JFK's public-domain inaugural address (20 January 1961).
 // https://www.jfklibrary.org/asset-viewer/archives/jfkwha-001
 // Embed the pinned vendor sample so installed binaries need no audio asset path.
-const QWEN_SPEECH: &[u8] = include_bytes!("../vendor/CrispASR/bindings/go/samples/jfk.wav");
+const QWEN_SPEECH: &[u8] = include_bytes!("../../vendor/CrispASR/bindings/go/samples/jfk.wav");
 
 /// Run readiness inference without returning its text.
 ///

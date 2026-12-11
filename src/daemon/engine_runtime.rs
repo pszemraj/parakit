@@ -2,9 +2,9 @@
 
 use super::logging::Logger;
 use anyhow::{Context, Result};
+use parakit::inference::warmup::{self, engine_warmup_seconds};
 use parakit::inference::{DeviceMode, Engine, InferenceOptions};
 use parakit::models::BackendFamily;
-use parakit::warmup::{self, engine_warmup_seconds};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -122,8 +122,8 @@ impl EngineRecipe {
             if self.device_mode == DeviceMode::Cpu {
                 return Ok(DeviceMode::Cpu);
             }
-            let devices = parakit::gpu::devices();
-            let gpu = parakit::gpu::preferred_gpu_device_in(&devices);
+            let devices = parakit::inference::gpu::devices();
+            let gpu = parakit::inference::gpu::preferred_gpu_device_in(&devices);
             let free_bytes = gpu
                 .filter(|device| device.total_bytes > 0)
                 .map(|device| device.free_bytes as u64);
@@ -277,7 +277,7 @@ pub(crate) fn validate_device_request(device_mode: DeviceMode, log: &Logger) -> 
 /// Reports an unavailable GPU on bundled builds.
 pub(crate) fn check_device_request(device_mode: DeviceMode) -> Result<()> {
     #[cfg(feature = "bundled")]
-    if device_mode == DeviceMode::Gpu && !parakit::gpu::has_gpu_device() {
+    if device_mode == DeviceMode::Gpu && !parakit::inference::gpu::has_gpu_device() {
         let message = no_gpu_device_message();
         #[cfg(target_os = "macos")]
         let message = match crate::daemon::macos::no_gpu_hint() {
@@ -323,8 +323,8 @@ fn resolve_runtime_device(device_mode: DeviceMode) -> (String, bool) {
 
     #[cfg(feature = "bundled")]
     {
-        let devices = parakit::gpu::devices();
-        let preferred = parakit::gpu::preferred_gpu_device_in(&devices);
+        let devices = parakit::inference::gpu::devices();
+        let preferred = parakit::inference::gpu::preferred_gpu_device_in(&devices);
         let summary = match preferred {
             Some(device) => format!(
                 "{} (GPU inventory: {}; execution unconfirmed)",

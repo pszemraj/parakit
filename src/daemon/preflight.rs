@@ -248,19 +248,21 @@ fn print_compute_details() -> Result<()> {
     for line in super::macos::architecture_warning_lines() {
         outln!("    {line}")?;
     }
-    let devices = super::stderr::with_stderr_suppressed(parakit::gpu::devices);
+    let devices = super::stderr::with_stderr_suppressed(parakit::inference::gpu::devices);
     if devices.is_empty() {
         outln!("    no ggml devices reported")?;
     } else {
         for device in &devices {
             outln!("    {}", device.diagnostic_line())?;
         }
-        if let Some(device) = parakit::gpu::preferred_gpu_device_in(&devices) {
+        if let Some(device) = parakit::inference::gpu::preferred_gpu_device_in(&devices) {
             outln!("    auto selects: {}", device.diagnostic_line())?;
         }
     }
     if build_info::accelerator_enabled()
-        && !devices.iter().any(parakit::gpu::DeviceInfo::is_gpu_like)
+        && !devices
+            .iter()
+            .any(parakit::inference::gpu::DeviceInfo::is_gpu_like)
     {
         outln!("    warning: accelerator build has no GPU or iGPU visible to ggml")?;
     }

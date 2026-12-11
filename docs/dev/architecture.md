@@ -105,9 +105,12 @@ The fetch dispatcher selects hosted download, local quantization, or checkpoint 
 | `src/models/{qwen,cohere}.rs` | Model-specific options, language normalization, and validation. |
 | `src/models/gguf.rs` | Minimal GGUF dtype reader for startup reporting. |
 | `src/paths.rs` | XDG base-directory and explicit path-override helpers shared by config, cache, and daemon runtime paths. |
-| `src/{build_info,gpu,warmup,ffi_util}.rs`, `build/native/ggml_device_shim.cpp` | Build diagnostics, bundled ggml device listing through the C++ device shim, Qwen speech readiness and synthetic probes for other families, and local FFI helpers. |
-| `src/inference.rs`, `src/crispasr_ext.rs` | [CrispASR](https://github.com/CrispStrobe/CrispASR) session ownership, startup defaults (explicit overrides retained), scoped Qwen context, short-audio padding, and raw-ABI CPU/GPU session opening. See the [Qwen comparison guide](quality.md#qwen-and-moondream-comparisons) for windowed audio attention. |
-| `src/{lib,checksum,constants,test_support}.rs` | Library crate root, digest helpers, shared audio and inference constants, and unit-test fixtures. |
+| `src/build_info.rs` | Build-time CrispASR and ggml diagnostics. |
+| `src/inference/gpu.rs`, `build/native/ggml_device_shim.cpp` | Bundled ggml device listing through the C++ device shim. |
+| `src/inference/warmup.rs` | Qwen speech readiness and synthetic probes for other families. |
+| `src/inference/` | [CrispASR](https://github.com/CrispStrobe/CrispASR) session ownership, startup defaults (explicit overrides retained), scoped Qwen context, short-audio padding, and raw-ABI CPU/GPU session opening, plus the shared `TARGET_RATE` sample-rate constant. `mod.rs` re-exports the public API. See the [Qwen comparison guide](quality.md#qwen-and-moondream-comparisons) for windowed audio attention. |
+| `src/inference/session.rs` | Raw-ABI session opening and the local FFI helpers. |
+| `src/{lib,checksum,test_support}.rs` | Library crate root, digest helpers, and unit-test fixtures. |
 | `src/rules/{engine,defaults,passes,user}.rs` | Transcript cleanup pipeline, profiles, built-in rule table, procedural passes, and user rules from `config.toml`. |
 | `src/rules/{numbers,number_guards,number_labels,number_quantities,number_versions,number_words}.rs` | Shared numeric tokenization and rendering, quantity extents and connected bounds, protected quantities, calendar years, versions, and number-word/unit vocabulary. |
 | `src/rules/stutters.rs` | Adjacent repeated-word collapsing and configured repetition exceptions. |

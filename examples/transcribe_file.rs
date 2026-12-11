@@ -8,12 +8,11 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use parakit::audio_file::prepare_wav_for_model;
 use parakit::fetch;
-use parakit::inference::{default_thread_count, DeviceMode, Engine, InferenceOptions};
+use parakit::inference::{default_thread_count, warmup, DeviceMode, Engine, InferenceOptions};
 use parakit::models::cohere::{CohereOptions, TranscriptMode};
 use parakit::models::gguf;
 use parakit::models::qwen::{normalize_qwen_language, QwenOptions};
 use parakit::models::{resolve_model_selection, BackendFamily, ModelPreset, ModelSelection};
-use parakit::warmup;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -169,7 +168,7 @@ fn main() -> Result<()> {
 
     if cli.warmup {
         #[cfg(feature = "bundled")]
-        let has_gpu = parakit::gpu::has_gpu_device();
+        let has_gpu = parakit::inference::gpu::has_gpu_device();
         #[cfg(not(feature = "bundled"))]
         let has_gpu = false;
         let started = Instant::now();

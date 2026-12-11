@@ -485,7 +485,7 @@ fn loaded_qwen_restores_budget_and_recovers_after_incomplete_decode() {
     // Readiness temporarily raises a budget that cannot transcribe this speech.
     // Exercise it again after failure on the same native session.
     for _ in 0..2 {
-        crate::warmup::run(&engine, &[]).unwrap();
+        crate::inference::warmup::run(&engine, &[]).unwrap();
         let error = engine.transcribe(&pcm).unwrap_err().to_string();
         assert!(
             error.contains("crispasr_session_transcribe failed"),

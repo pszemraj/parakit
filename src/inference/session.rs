@@ -4,9 +4,8 @@
 //! keeps the raw ABI use narrow so parakit can choose CPU or GPU at session
 //! open without modifying the submodule.
 
-use crate::ffi_util::c_string_lossy;
 use crate::models::BackendFamily;
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_float, c_int};
 
 // These session controls are exported by the pinned C API but have not yet
@@ -285,5 +284,23 @@ impl Drop for OwnedResult {
         unsafe {
             crispasr_sys::crispasr_session_result_free(self.0);
         }
+    }
+}
+
+/// Convert a nullable C string pointer to an owned Rust string.
+///
+/// # Returns
+///
+/// An empty string for null pointers, otherwise a lossy UTF-8 conversion of
+/// the NUL-terminated string.
+pub(crate) fn c_string_lossy(ptr: *const c_char) -> String {
+    if ptr.is_null() {
+        String::new()
+    } else {
+        // SAFETY: CrispASR and ggml return NUL-terminated strings for these
+        // APIs, and null pointers are handled above.
+        unsafe { CStr::from_ptr(ptr) }
+            .to_string_lossy()
+            .into_owned()
     }
 }

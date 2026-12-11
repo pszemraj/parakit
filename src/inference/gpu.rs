@@ -1,6 +1,6 @@
 //! Bundled ggml device enumeration.
 
-use crate::ffi_util::c_string_lossy;
+use super::session::c_string_lossy;
 use std::os::raw::{c_char, c_int};
 
 // This layout belongs to Parakit, not ggml. The native shim compiles all

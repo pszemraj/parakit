@@ -897,7 +897,7 @@ fn replacement_reports_startup_errors_through_preflight() {
     };
     for &(config, args, session, expected) in cases {
         #[cfg(feature = "bundled")]
-        if config == GPU_CONFIG && parakit::gpu::has_gpu_device() {
+        if config == GPU_CONFIG && parakit::inference::gpu::has_gpu_device() {
             continue;
         }
         std::fs::write(root.join("config.toml"), config).unwrap();

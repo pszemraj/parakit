@@ -1,15 +1,24 @@
 //! Model inference through one owned CrispASR session.
 
-use crate::constants::TARGET_RATE;
-use crate::crispasr_ext::{crispasr_thread_count, OwnedSession};
+/// Bundled ggml device diagnostics.
+#[cfg(feature = "bundled")]
+pub mod gpu;
+mod session;
+/// Synthetic warmup audio used by daemon and validation tools.
+pub mod warmup;
+
 use crate::models::cache::validate_model_file;
 use crate::models::cohere::CohereOptions;
 use crate::models::qwen::QwenOptions;
 use crate::models::BackendFamily;
 use anyhow::{bail, Context, Result};
 use clap::ValueEnum;
+use session::{crispasr_thread_count, OwnedSession};
 use std::borrow::Cow;
 use std::path::Path;
+
+/// Sample rate every supported ASR model expects.
+pub const TARGET_RATE: u32 = 16_000;
 
 /// Minimum PCM length sent to CrispASR.
 ///

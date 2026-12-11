@@ -6,17 +6,10 @@ pub mod audio_file;
 pub mod build_info;
 /// Digest helpers for explicit verification, cache keys, and fingerprints.
 pub mod checksum;
-/// Shared audio and model constants.
-pub mod constants;
-mod crispasr_ext;
 /// Transcription log writer for raw/cleaned text pairs.
 pub mod data_log;
 /// Hosted model acquisition and original-checkpoint conversion/quantization.
 pub mod fetch;
-mod ffi_util;
-/// Bundled ggml device diagnostics.
-#[cfg(feature = "bundled")]
-pub mod gpu;
 /// CrispASR-backed transcription engine.
 pub mod inference;
 /// Model families, presets, cache paths, and per-model options.
@@ -29,5 +22,3 @@ pub mod paths;
 pub mod rules;
 #[cfg(test)]
 mod test_support;
-/// Synthetic warmup audio used by daemon and validation tools.
-pub mod warmup;

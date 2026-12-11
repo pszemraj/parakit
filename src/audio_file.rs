@@ -1,6 +1,6 @@
 //! WAV ingestion helpers shared by quality tools and daemon validation paths.
 
-use crate::constants::TARGET_RATE;
+use crate::inference::TARGET_RATE;
 use anyhow::{Context, Result};
 use rubato::{
     Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction,
