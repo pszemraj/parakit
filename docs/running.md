@@ -134,7 +134,6 @@ After offload, press PTT as usual. A three-note cue announces the reload, and re
 
 If opening fails at PTT start, parakit plays its two-pulse error cue and retries on release. If the retry fails, it plays the error cue again and reports the discarded dictation. The next PTT attempts another reload.
 
-
 Before a bundled GPU reload, Parakit checks [estimated memory requirements](dev/memory.md#gpu-reload-accounting) against available memory. With `auto`, insufficient memory triggers a warning and a CPU reload that lasts until the next idle offload. The warning, the notification, and the `--device gpu` error all end with the same advice: free GPU memory, or set `model_idle_minutes = 0` to keep the model resident. Linux and macOS also attempt a desktop notification. With `--device gpu`, it reports the free and required amounts and fails the reload.
 
 This check uses a snapshot of available memory. Later allocations can exhaust memory and abort the daemon. Set `model_idle_minutes = 0` to keep the session resident if reload delays are unwelcome or another workload could claim the GPU memory while the model is offloaded.
@@ -181,7 +180,6 @@ Start with `parakit start --model-preset NAME` or set `daemon.model_preset`. To 
 | `parakeet-redux` | [cstr/parakeet-redux-GGUF](https://huggingface.co/cstr/parakeet-redux-GGUF) | `parakeet-redux-q8_0.gguf` |
 | `cohere-transcribe-2-nano` (450M) | [cstr/cohere-transcribe-2.0-nano-GGUF](https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF) | `cohere-transcribe-2-nano-q8_0.gguf` |
 | `cohere-transcribe-2` (2B) | [cstr/cohere-transcribe-2.0-GGUF](https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF) | `cohere-transcribe-2-q8_0.gguf` |
-
 
 Redux is for checkpoint comparison. Its reconstructed weights use the ordinary Parakeet backend without packed ternary acceleration or Moondream's VAD head. Photon's 178 MB footprint, CPU performance, and pause-based segmentation apply to its original implementation. See [CPU comparisons](dev/quality.md#parakeet-cpu-comparison).
 
@@ -230,7 +228,6 @@ parakit fetch --from-source --model-preset parakeet-v3 --keep-f16 --keep-nemo
 parakit fetch --from-source --model-preset qwen3-asr-1.7b --checkpoint-dir /path/to/Qwen3-ASR-1.7B
 ```
 
-
 The first command rebuilds the default Ultra preset. Parakeet v2 has no source-rebuild command. Use its hosted Q8_0 or locally prepared Q6_K. Parakeet v3 rebuilds from the official NVIDIA `.nemo` file, while Ultra, Redux, Qwen and Cohere use [Hugging Face snapshots](dev/README.md#source-rebuild). For those snapshots, supply `--checkpoint-dir PATH` with the original weights, configuration and tokenizer. Parakit leaves the supplied directory intact. `--checkpoint-dir` is unavailable for v3.
 
 Rebuilt Q8_0 models use the same cache path as hosted Q8_0. A cached Q8_0 requires no download or conversion. If only F16 is cached, Parakit quantizes it directly. Use `--force` to ignore both cached artifacts and convert the supplied snapshot or fetch the pinned source again. Conversion publishes the Q8_0 model only after quantization succeeds, so a failed rebuild leaves the previous Q8_0 available.
@@ -242,7 +239,6 @@ Pass `--keep-f16` to keep the converted intermediate. For v3, `--keep-nemo` reta
 ```bash
 parakit fetch --from-source --model-preset cohere-transcribe-2-nano
 ```
-
 
 Use `--model-preset cohere-transcribe-2` for 2B. To rebuild either model from an existing snapshot, add `--checkpoint-dir PATH`, a directory that contains `config.json`, `model.safetensors`, `tokenizer.json`, `processor_config.json`, and `generation_config.json`. See [tool installation](dev/README.md#source-rebuild) and [conversion checks](dev/quality.md#checkpoint-conversion-acceptance).
 
