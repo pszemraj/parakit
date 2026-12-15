@@ -243,9 +243,10 @@ fn print_config_show(quiet: bool) -> Result<()> {
             .map(|p| p.display().to_string())
             .unwrap_or_else(|| "(disabled)".to_string())
     )?;
+    outln!("  hotkey:")?;
+    outln!("    context_fallback: {}", config.hotkey.context_fallback)?;
     #[cfg(target_os = "linux")]
     {
-        outln!("  hotkey:")?;
         outln!(
             "    backend: {}",
             config

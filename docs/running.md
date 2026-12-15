@@ -32,6 +32,12 @@ Inference uses the [configured or computed thread count](config_reference.toml).
 
 A completed transcription in verbose mode reports `release_to_worker`, `infer`, `clean`, `insert`, `worker`, and `total` in milliseconds. `release_to_worker` covers audio finalization and queue wait. `worker` covers reload, inference, cleaning, logging, and insertion. `total` spans capture stop to worker completion, including blocked or copied-only insertion. The last two timings end at worker completion, regardless of when the receiving application displays the text.
 
+## Context Shortcut
+
+Qwen3-ASR can use recent dictations as context when you hold `Ctrl+Left Alt+Space` on Linux and Windows or `Left Control+Left Option+Space` on macOS. See [Qwen prior-dictation context](models/qwen3-asr.md#prior-dictation-context) for the Qwen settings.
+
+For models without context support, the extra shortcut is inactive by default. Set `hotkey.context_fallback = true` in the [config file](config_reference.toml) and restart to use it for ordinary push-to-talk with those models. It runs the same transcription as the original shortcut without sending prior dictations.
+
 ## Device Selection
 
 GPU-capable builds default to `--device auto`. In `auto`, CrispASR asks ggml for the best backend device and falls back to CPU when no GPU backend is available. On hybrid laptops, ggml prefers a discrete GPU over an integrated GPU.

@@ -10,7 +10,9 @@ On Windows 11, open Settings > Privacy & security > Microphone. On Windows 10, o
 
 ## Hotkey
 
-Parakit registers the [push-to-talk shortcut](running.md#first-run) through Win32's `RegisterHotKey`. If the chord is already registered, `parakit doctor` reports `hotkey FAIL`. Run `parakit status` to check whether your own daemon holds it. Doctor releases each shortcut immediately after probing it. Use verbose output to check the [optional Qwen chord](models/qwen3-asr.md#prior-dictation-context).
+Parakit registers the [push-to-talk shortcut](running.md#first-run) through Win32's `RegisterHotKey`. If `Ctrl+Space` is already registered, `parakit doctor` reports `hotkey FAIL`. Run `parakit status` to check whether your own daemon holds it. Doctor releases each shortcut immediately after probing it. Use verbose output to check the [optional Ctrl+Alt+Space chord](models/qwen3-asr.md#prior-dictation-context).
+
+Use Left Alt for the optional chord, whether you use it for Qwen context or have enabled `hotkey.context_fallback` for another model. Registering it also reserves `AltGr+Space`, which starts no recording. To preserve that binding with Qwen, move context to the original shortcut or disable context. With other models, leave `hotkey.context_fallback` off.
 
 If dictation does not start when you hold the chord, check your IME for a conflicting input-mode shortcut.
 

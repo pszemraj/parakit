@@ -70,8 +70,8 @@ Run Parakit from a terminal or tmux server started in the current graphical logi
 On GNOME/Ubuntu, check these settings.
 
 1. Open Settings > Keyboard > Keyboard Shortcuts.
-2. Check Typing or Input Sources for `Ctrl+Space` and, for Qwen context, `Ctrl+Alt+Space`.
-3. Disable or change a conflicting binding, then rerun `parakit doctor --verbose` to inspect both registrations on X11. See [Qwen shortcut availability](models/qwen3-asr.md#prior-dictation-context) for context-only conflicts.
+2. Check Typing or Input Sources for `Ctrl+Space`. If you use Qwen context or `hotkey.context_fallback`, also look for `Ctrl+Alt+Space`.
+3. Disable or change a conflicting binding, then rerun `parakit doctor --verbose` to inspect both registrations on X11. See [the optional shortcut](models/qwen3-asr.md#prior-dictation-context) for conflicts that affect only `Ctrl+Alt+Space`.
 
 You can also inspect the configured bindings from a terminal.
 

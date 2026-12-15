@@ -370,6 +370,10 @@ fn effective_snapshot(config: &ConfigFile) -> BTreeMap<&'static str, String> {
         format!("{:?}", config.cleaning.merged_disabled_rules(&[])),
     );
     put("logging.dir", format!("{:?}", config.logging.dir));
+    put(
+        "hotkey.context_fallback",
+        config.hotkey.context_fallback.to_string(),
+    );
     #[cfg(target_os = "linux")]
     put(
         "hotkey.backend",

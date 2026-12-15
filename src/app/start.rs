@@ -256,10 +256,7 @@ pub(super) fn run_daemon(
         .map(|meta| format!(" ({})", format_file_size(meta.len())))
         .unwrap_or_default();
     let model_dtype = format!("{dtype}{size}");
-    let context_shortcut_enabled = engine.supports_prior_context()
-        && config
-            .qwen
-            .context_shortcut_enabled(config.daemon.effective_transcript_history());
+    let context_shortcut_enabled = config.context_shortcut_enabled(engine.supports_prior_context());
 
     // Resolve startup metadata once for the banner and IPC status.
     let model_name = model_file_name(&model_path);

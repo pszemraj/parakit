@@ -356,7 +356,7 @@ fn hotkey_report(backend: HotkeyBackend, _prompt_accessibility: bool) -> HotkeyR
         match super::hotkey::context_hotkey_probe() {
             Ok(()) => writeln!(
                 &mut details,
-                "  context hotkey: Ctrl+Alt+Space available (Qwen only)"
+                "  context hotkey: Ctrl+Alt+Space available (Qwen context or hotkey.context_fallback)"
             )
             .unwrap(),
             Err(err) => writeln!(
@@ -706,7 +706,7 @@ fn hotkey_report(_backend: HotkeyBackend, _prompt_accessibility: bool) -> Hotkey
     match super::windows_input::context_hotkey_probe() {
         Ok(()) => writeln!(
             &mut details,
-            "  context hotkey: Ctrl+Alt+Space available (Qwen only)"
+            "  context hotkey: Ctrl+Alt+Space available (Qwen context or hotkey.context_fallback)"
         )
         .unwrap(),
         Err(err) => writeln!(

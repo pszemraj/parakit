@@ -153,9 +153,13 @@ disabled_rules = []
 # See: [file creation, privacy, and write failures](logging.md).
 # dir = "/home/user/.parakit/logs"
 
-# ---------- Linux Hotkey ----------
+# ---------- Hotkeys ----------
 
 [hotkey]
+# bool. Let the extra shortcut start ordinary dictation on models without prior context.
+# Qwen keeps its own shortcut and history preferences. [Shortcut keys](running.md#context-shortcut).
+context_fallback = false
+
 # "auto" | "desktop" | "ibus" | "x11-global-hotkey" | "x11-listen" | "evdev-proxy-experimental". Linux PTT capture.
 # Only used when: Linux. Other systems accept and ignore any string.
 # Overridden by: --hotkey-backend.

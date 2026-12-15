@@ -255,10 +255,14 @@ fn worker_settings_preserve_defaults_config_and_cli_precedence() {
         let limit = config.daemon.effective_transcript_history();
         let case = (dictations, history, on_default);
         assert_eq!(config.qwen.context_enabled(limit), expected, "{case:?}");
-        assert_eq!(
-            config.qwen.context_shortcut_enabled(limit),
-            expected_shortcut,
-            "{case:?}"
-        );
+        for fallback in [false, true] {
+            config.hotkey.context_fallback = fallback;
+            assert_eq!(
+                config.context_shortcut_enabled(true),
+                expected_shortcut,
+                "{case:?}"
+            );
+            assert_eq!(config.context_shortcut_enabled(false), fallback, "{case:?}");
+        }
     }
 }

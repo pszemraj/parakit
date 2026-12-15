@@ -27,7 +27,7 @@ const REGISTERED_HOTKEY_PHYSICAL_POLL: Duration = Duration::from_millis(25);
 ///
 /// * `tx` - Coordinator channel used to post logical hotkey transitions.
 /// * `backend` - Linux backend preference.
-/// * `context_enabled` - Enable the additional Qwen context chord.
+/// * `context_enabled` - Enable Ctrl+Left Alt+Space for push-to-talk.
 /// * `log` - Logger used for backend diagnostics.
 ///
 /// # Returns

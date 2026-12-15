@@ -6,6 +6,8 @@ Use [doctor](running.md#first-run) before startup. If your daemon is already run
 
 If push-to-talk does nothing or triggers another desktop action, check the `hotkey` result and the shortcut bindings for [Linux](linux-desktop.md#shortcut-conflicts), [macOS](macos-desktop.md#hotkey), or [Windows](windows-desktop.md#hotkey). If capture fails only in a particular session or launcher, check [X11 session access](linux-desktop.md#x11-sessions) or [macOS permissions](macos-desktop.md#permissions).
 
+With models that lack prior-dictation context, the [extra shortcut](models/qwen3-asr.md#prior-dictation-context) is off by default. Set `hotkey.context_fallback = true` in your config and run `parakit restart` to use it for ordinary dictation.
+
 ## IBus Dictation Stops After An Upgrade
 
 If the helper fails to attach or `Ctrl+Space` passes through after an upgrade, follow the [IBus helper installation and reload steps](linux-desktop.md#ibus-setup).

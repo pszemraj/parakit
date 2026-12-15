@@ -93,6 +93,21 @@ impl WordReplacement {
 }
 
 impl ConfigFile {
+    /// Decide whether to register the extra dictation chord for this session.
+    /// The worker separately checks the live backend before consulting history.
+    ///
+    /// # Returns
+    /// Whether the chord requests context or serves as an ordinary shortcut.
+    pub(crate) fn context_shortcut_enabled(&self, supports_context: bool) -> bool {
+        if supports_context {
+            self.qwen
+                .context_enabled(self.daemon.effective_transcript_history())
+                && !self.qwen.context_on_default_hotkey()
+        } else {
+            self.hotkey.context_fallback
+        }
+    }
+
     /// # Returns
     /// Inference controls from the model configuration sections.
     pub(crate) fn inference_options(&self) -> InferenceOptions {
@@ -236,16 +251,6 @@ impl QwenConfig {
     /// Whether retained history can supply prior-dictation context.
     pub(crate) fn context_enabled(&self, history_limit: usize) -> bool {
         self.context_dictations() != 0 && history_limit != 0
-    }
-
-    /// Decides startup registration of the extra context chord only; the worker
-    /// re-checks the session capability for every capture.
-    ///
-    /// # Returns
-    /// Whether the extra context shortcut adds a mode: context is available and
-    /// the original shortcut does not already request it.
-    pub(crate) fn context_shortcut_enabled(&self, history_limit: usize) -> bool {
-        self.context_enabled(history_limit) && !self.context_on_default_hotkey()
     }
 
     /// # Returns
@@ -393,10 +398,12 @@ pub(crate) struct LoggingConfig {
     pub(crate) dir: Option<PathBuf>,
 }
 
-/// `[hotkey]` section: Linux hotkey backend default.
+/// Shortcut preferences across platforms and Linux hotkey backend selection.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct HotkeyConfig {
+    /// Use the context shortcut for ordinary dictation on models without context.
+    pub(crate) context_fallback: bool,
     /// Linux hotkey backend.
     #[cfg(target_os = "linux")]
     pub(crate) backend: Option<HotkeyBackend>,
@@ -555,6 +562,9 @@ pub(crate) const TEMPLATE: &str = r#"# parakit config.toml
 # dir = "/home/user/.parakit/logs"
 
 [hotkey]
+# Let the context shortcut start ordinary dictation on models without context support.
+# context_fallback = false
+
 # Linux hotkey backend: "auto", "desktop", "ibus", "x11-global-hotkey", "x11-listen", or "evdev-proxy-experimental".
 # Linux only.
 # backend = "auto"
