@@ -4,7 +4,7 @@ mod common;
 #[path = "../build/unix_openblas.rs"]
 mod unix_openblas;
 
-use unix_openblas::find_unix_openblas;
+use unix_openblas::{find_unix_openblas, find_unix_openblas_in};
 
 struct Case {
     name: &'static str,
@@ -96,4 +96,22 @@ fn detects_common_unix_openblas_layouts() {
             None => assert!(found.is_none(), "{} should be rejected", case.name),
         }
     }
+}
+
+#[test]
+fn ordered_search_uses_the_first_complete_layout() {
+    let root_for = |name: &str, files: &[&str]| {
+        common::fixture_root_with_files("unix-openblas-prefix-tests", name, files)
+    };
+    let files = &["include/cblas.h", "lib/libopenblas.so"];
+    let incomplete = root_for("incomplete", &["lib/libopenblas.so"]);
+    let first = root_for("first", files);
+    let second = root_for("second", files);
+
+    let found = find_unix_openblas_in([&incomplete, &first, &second])
+        .expect("find the first usable prefix");
+    assert_eq!(found.root, first);
+    let found = find_unix_openblas_in([&incomplete, &second, &first])
+        .expect("honor a different prefix order");
+    assert_eq!(found.root, second);
 }

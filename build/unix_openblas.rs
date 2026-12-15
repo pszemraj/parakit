@@ -4,8 +4,8 @@
 //! covers explicit prefixes, source installs, Conda, vcpkg, and conventional
 //! system prefixes that do not expose usable pkg-config metadata.
 
-use std::fs;
 use std::path::{Path, PathBuf};
+use std::{env, fs};
 
 /// A usable Unix OpenBLAS installation.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -16,6 +16,24 @@ pub(crate) struct UnixOpenBlas {
     pub(crate) include_dir: PathBuf,
     /// Shared or static OpenBLAS library.
     pub(crate) library: PathBuf,
+}
+
+/// Locate the first usable OpenBLAS layout for the Cargo target architecture.
+///
+/// # Arguments
+///
+/// * `roots` - Candidate prefixes in search order.
+///
+/// # Returns
+///
+/// The first usable installation, or `None` when no prefix has a usable layout.
+pub(crate) fn find_unix_openblas_in(
+    roots: impl IntoIterator<Item = impl AsRef<Path>>,
+) -> Option<UnixOpenBlas> {
+    let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+    roots
+        .into_iter()
+        .find_map(|root| find_unix_openblas(root.as_ref(), &target_arch))
 }
 
 /// Locate a usable Unix OpenBLAS layout under `root`.

@@ -43,7 +43,7 @@ use openblas_roots::{
 
 #[path = "build/unix_openblas.rs"]
 mod unix_openblas;
-use unix_openblas::{find_unix_openblas, UnixOpenBlas};
+use unix_openblas::{find_unix_openblas_in, UnixOpenBlas};
 
 #[path = "build/windows_openblas.rs"]
 mod windows_openblas;
@@ -797,9 +797,8 @@ fn windows_openblas_from_env(explicit_openblas: bool) -> Option<WindowsOpenBlas>
 }
 
 fn unix_openblas_from_configured_roots(explicit_openblas: bool) -> Option<UnixOpenBlas> {
-    let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     if let Some(root) = env_path("PARAKIT_OPENBLAS_ROOT") {
-        if let Some(openblas) = find_unix_openblas(&root, &target_arch) {
+        if let Some(openblas) = find_unix_openblas_in([&root]) {
             return Some(openblas);
         }
         if explicit_openblas && !manual_blas_path_overrides_are_set() {
@@ -814,16 +813,11 @@ fn unix_openblas_from_configured_roots(explicit_openblas: bool) -> Option<UnixOp
         );
     }
 
-    configured_openblas_roots(false)
-        .into_iter()
-        .find_map(|root| find_unix_openblas(&root, &target_arch))
+    find_unix_openblas_in(configured_openblas_roots(false))
 }
 
 fn unix_openblas_from_conventional_roots() -> Option<UnixOpenBlas> {
-    let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
-    conventional_openblas_roots(false)
-        .into_iter()
-        .find_map(|root| find_unix_openblas(&root, &target_arch))
+    find_unix_openblas_in(conventional_openblas_roots(false))
 }
 
 fn manual_blas_path_overrides_are_set() -> bool {
