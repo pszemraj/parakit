@@ -83,6 +83,11 @@ const RESOLVED_CASES: &[(&str, &[&str], &[&str])] = &[
         &[],
         &["cudart64_13.dll", "cublas64_13.dll", "cublasLt64_13.dll"],
     ),
+    (
+        "directory-named-like-a-dll",
+        &["bin/x64/cudart64_42.dll/placeholder"],
+        &["cudart64_13.dll", "cublas64_13.dll", "cublasLt64_13.dll"],
+    ),
 ];
 
 #[test]

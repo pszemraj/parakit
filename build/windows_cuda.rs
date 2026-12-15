@@ -66,14 +66,14 @@ pub(crate) fn derive_cuda_external_dll_names(toolkit_version: &str) -> Vec<Strin
 pub(crate) fn discover_cuda_external_dll_names(cuda_path: &Path) -> Vec<String> {
     let mut names = Vec::new();
     for runtime_dir in cuda_runtime_dirs(cuda_path) {
-        let Ok(entries) = fs::read_dir(runtime_dir) else {
+        let Ok(entries) = fs::read_dir(&runtime_dir) else {
             continue;
         };
         names.extend(
             entries
                 .flatten()
                 .filter_map(|entry| entry.file_name().into_string().ok())
-                .filter(|name| is_cuda_external_dll_name(name)),
+                .filter(|name| is_cuda_external_dll_name(name) && runtime_dir.join(name).is_file()),
         );
     }
     sort_cuda_runtime_dll_names(&mut names);
