@@ -22,7 +22,12 @@ pub(crate) const OPENBLAS_DISCOVERY_ENV_VARS: &[&str] = &[
     "SystemDrive",
 ];
 
-const OPENBLAS_ROOT_ENV_VARS: &[&str] = &["OPENBLAS_ROOT", "OpenBLAS_ROOT", "OPENBLAS_HOME"];
+const OPENBLAS_ROOT_ENV_VARS: &[&str] = &[
+    "OPENBLAS_ROOT",
+    "OpenBLAS_ROOT",
+    "OPENBLAS_HOME",
+    "CONDA_PREFIX",
+];
 
 /// Return OpenBLAS roots named by common environment and package-manager
 /// conventions.
@@ -41,9 +46,6 @@ pub(crate) fn configured_openblas_roots(windows: bool) -> Vec<PathBuf> {
         if let Some(root) = env_path(name) {
             push_openblas_root(&mut roots, root, windows);
         }
-    }
-    if let Some(conda) = env_path("CONDA_PREFIX") {
-        push_openblas_root(&mut roots, conda, windows);
     }
     if let Some(prefixes) = env::var_os("CMAKE_PREFIX_PATH") {
         for prefix in env::split_paths(&prefixes) {

@@ -1,6 +1,6 @@
 //! Windows native artifact staging used by the build script.
 
-use super::{manual_blas_path_overrides_are_set, AcceleratorConfig, BlasConfig, OpenBlasInstall};
+use super::AcceleratorConfig;
 use crate::windows_cuda::{cuda_external_dll_names, cuda_runtime_dirs, is_cuda_external_dll_name};
 use crate::windows_manifest::{Accelerator, CudaManifest, RuntimeManifest, VulkanManifest};
 use crate::windows_openblas::is_known_openblas_runtime_dll;
@@ -16,7 +16,7 @@ const RUNTIME_MANIFEST: &str = "parakit-runtime-manifest.json";
 /// # Arguments
 ///
 /// * `bin_dir` - Destination for runtime DLLs and the manifest.
-/// * `blas` - Resolved BLAS selection and installation details.
+/// * `blas_dlls` - Runtime files from the selected OpenBLAS installation.
 /// * `accelerators` - Enabled accelerator backends and detected versions.
 /// * `cuda_archs` - Effective CUDA architectures from the CMake cache.
 ///
@@ -26,7 +26,7 @@ const RUNTIME_MANIFEST: &str = "parakit-runtime-manifest.json";
 /// be copied or written.
 pub(crate) fn prepare_windows_artifacts(
     bin_dir: &Path,
-    blas: &BlasConfig,
+    blas_dlls: &[PathBuf],
     accelerators: &AcceleratorConfig,
     cuda_archs: Option<&str>,
 ) {
@@ -49,24 +49,12 @@ pub(crate) fn prepare_windows_artifacts(
     let cuda_manifest = cuda_manifest(bin_dir, accelerators, cuda_archs);
     let vulkan_manifest = vulkan_manifest(accelerators);
 
-    copy_optional_windows_blas_runtime(bin_dir, blas);
+    for path in blas_dlls {
+        if let Some(name) = path.file_name() {
+            copy_file_or_panic(path, &bin_dir.join(name), "Windows OpenBLAS runtime DLL");
+        }
+    }
     write_windows_runtime_manifest(bin_dir, accelerators, cuda_manifest, vulkan_manifest);
-}
-
-fn copy_optional_windows_blas_runtime(bin_dir: &Path, blas: &BlasConfig) {
-    let Some(OpenBlasInstall::Windows(openblas)) = &blas.openblas_install else {
-        return;
-    };
-    if manual_blas_path_overrides_are_set() {
-        return;
-    }
-    for path in &openblas.runtime_dlls {
-        let Some(name) = path.file_name() else {
-            continue;
-        };
-        let dest = bin_dir.join(name);
-        copy_file_or_panic(path, &dest, "Windows OpenBLAS runtime DLL");
-    }
 }
 
 fn cuda_manifest(

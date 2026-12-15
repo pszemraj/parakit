@@ -27,6 +27,27 @@ const CASES: &[Case] = &[
         expected: Some(("include/openblas", "lib/libopenblas.a")),
     },
     Case {
+        name: "prefer-specific-header-and-first-library-directory",
+        target_arch: "x86_64",
+        files: &[
+            "include/cblas.h",
+            "include/openblas-openmp/cblas.h",
+            "include/openblas-pthread/cblas.h",
+            "lib/x86_64-linux-gnu/libopenblas.so",
+            "lib64/libopenblas.so",
+        ],
+        expected: Some((
+            "include/openblas-pthread",
+            "lib/x86_64-linux-gnu/libopenblas.so",
+        )),
+    },
+    Case {
+        name: "lib64-only",
+        target_arch: "x86_64",
+        files: &["include/cblas.h", "lib64/libopenblas.so"],
+        expected: Some(("include", "lib64/libopenblas.so")),
+    },
+    Case {
         name: "debian-multiarch",
         target_arch: "x86_64",
         files: &[
