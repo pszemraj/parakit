@@ -104,7 +104,7 @@ The fetch dispatcher selects hosted download, local quantization, or checkpoint 
 | `src/daemon/{stderr,subprocess}.rs` | Native stderr suppression and the reload loader-line filter, and bounded waits for desktop helper commands. |
 | `src/fetch/` | Preset Q8_0 downloads, hosted and locally prepared Q6_K, Hugging Face repo and direct-URL sources, source rebuilds, and explicit `--sha256` checks. |
 | `src/models/{family,preset,cache}.rs` | Backend families and their capabilities, presets with provider revisions, model selection and quantization choices, and the model cache directory. |
-| `src/models/{qwen,cohere}.rs` | Model-specific options, language normalization, and validation. |
+| `src/models/{args,language,cohere}.rs` | Shared daemon and WAV model arguments, language hints, and Cohere transcript styles. |
 | `src/models/gguf.rs` | Minimal GGUF dtype reader for startup reporting. |
 | `src/paths.rs` | XDG base-directory and explicit path-override helpers shared by config, cache, and daemon runtime paths. |
 | `src/build_info.rs` | Build-time CrispASR and ggml diagnostics. |

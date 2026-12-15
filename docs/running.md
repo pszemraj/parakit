@@ -174,7 +174,9 @@ For offline use, fetch the preset on a connected machine and copy the directory 
 
 Start with `parakit start --model-preset NAME` or set `daemon.model_preset`. To prepare a preset for later, run `parakit fetch --model-preset NAME`. `fetch` uses the arguments passed to it and ignores the daemon's model settings. It accepts `--force` for presets. Use `--file` and `--sha256` with [custom sources](#other-gguf-builds).
 
-[Qwen3-ASR](models/qwen3-asr.md) is experimental and supports language hints and prior-dictation context. Cohere accepts language hints and offers [clean or verbatim transcripts](configuration.md#cohere-transcription) in 450M Nano and 2B sizes.
+[Qwen3-ASR](models/qwen3-asr.md) is experimental and supports prior-dictation context. Cohere offers [clean or verbatim transcripts](configuration.md#cohere-transcription) in 450M Nano and 2B sizes.
+
+With Qwen or Cohere, set the source language with `--language` or `daemon.language`. Use `auto` to detect the language. If you set a language hint with a model that lacks this control, parakit warns and continues startup. If upgrading from a previous version, replace `--qwen-language` or `--cohere-language` with `--language` and move `qwen.language` or `cohere.language` to `daemon.language`.
 
 | Preset | Hosted repository | Exact Q8_0 artifact |
 | --- | --- | --- |
@@ -192,7 +194,7 @@ Redux is for checkpoint comparison. Its reconstructed weights use the ordinary P
 For example, to retain fillers while dictating in Japanese with Cohere Nano, select verbatim mode and turn off cleaning.
 
 ```bash
-parakit start --model-preset cohere-transcribe-2-nano --cohere-language ja \
+parakit start --model-preset cohere-transcribe-2-nano --language ja \
   --cohere-transcript-mode verbatim --no-cleaning
 ```
 

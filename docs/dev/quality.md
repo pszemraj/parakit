@@ -159,7 +159,7 @@ The example does not load the daemon's `config.toml`. Select a [hosted preset](.
 ```bash
 cargo run --release --no-default-features --features bundled --example transcribe-file -- \
   --audio clips/example.wav --model-preset qwen3-asr-1.7b \
-  --qwen-language auto --qwen-max-new-tokens 512
+  --language auto --qwen-max-new-tokens 512
 ```
 
 For latency work, use short real clips around 2s, 5s, 15s, and 25s. Longer quality clips help catch transcription drift, but should not drive startup or post-release latency policy. Use `transcribe-file --warmup` to apply the [daemon readiness policy](../running.md#idle-model-offload). For Parakeet or Cohere diagnostics, repeat `--warmup-seconds N` to choose synthetic audio lengths. Qwen always needs the speech-based probe when warming up, so use `--warmup` for Qwen.
@@ -251,7 +251,7 @@ Not acceptable:
 
 If F16 differs materially from the reference, inspect CrispASR's Parakeet preprocessor first. If F16 matches but Q8_0 is worse, suspect the hosted artifact or quantizer path.
 
-Parakeet-v3 auto-detects language. It has no parakit language flag today, so non-English or code-switched dictation should be checked against real clips before relying on it. Accents, noise, proper nouns, and technical vocabulary can change language detection behavior.
+Parakeet v3 detects the language automatically. Parakit warns and ignores a forced language with this model. Check non-English or code-switched dictation against real clips before relying on it. Accents, noise, proper nouns, and technical vocabulary can change language detection behavior.
 
 ### Qwen And Moondream Comparisons
 
@@ -273,12 +273,12 @@ CRISPASR_NGRAM_LOOPFIX_OFF=1 CRISP_AUDIO_WINDOWED_ATTN=0 \
   "$CARGO_TARGET_DIR/debug/examples/transcribe-file" \
   --model path/to/qwen3-asr-1.7b-f16.gguf --device gpu \
   --audio clips/example-16k.wav --warmup --repeat 2 \
-  --qwen-language auto --qwen-max-new-tokens 512
+  --language auto --qwen-max-new-tokens 512
 CRISPASR_NGRAM_LOOPFIX_OFF=1 CRISP_AUDIO_WINDOWED_ATTN=1 \
   "$CARGO_TARGET_DIR/debug/examples/transcribe-file" \
   --model path/to/qwen3-asr-1.7b-f16.gguf --device gpu \
   --audio clips/example-16k.wav --warmup --repeat 2 \
-  --qwen-language auto --qwen-max-new-tokens 512
+  --language auto --qwen-max-new-tokens 512
 ```
 
 Use the same build and backend in both arms. Prepare one mono 16-kHz PCM input and give each implementation the same sample ranges. Native long-input chunks use energy-dependent boundaries below the 30-second limit; transcribing the whole recording in Python changes the decoder context. Record actual native chunk ranges when diagnosing a difference, then feed those exact slices to the reference. Include clips around the audio encoder's 8-second window boundary as well as the long-input chunk boundary.

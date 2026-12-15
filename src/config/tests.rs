@@ -3,27 +3,27 @@
 use super::*;
 
 #[test]
-fn cohere_options_validate_on_load() {
+fn shared_language_and_cohere_mode_resolve_on_load() {
     let path = write_fixture(
         "cohere",
-        "[cohere]\nlanguage = ' JA '\ntranscript_mode = 'verbatim'\n",
+        "[daemon]\nlanguage = ' Japanese '\n[cohere]\ntranscript_mode = 'verbatim'\n",
     );
     let config = load_from_path(&path).unwrap();
-    let options = config.inference_options().cohere;
+    let options = config.inference_options();
+    assert_eq!(options.language.code(), "ja");
+    assert_eq!(options.cohere_transcript_mode, TranscriptMode::Verbatim);
     assert_eq!(
-        options.normalized_language().unwrap().as_deref(),
-        Some("ja")
+        config.cohere.transcript_mode,
+        Some(TranscriptMode::Verbatim)
     );
-    assert_eq!(options.transcript_mode, TranscriptMode::Verbatim);
 
     for (text, expected) in [
-        (
-            "[cohere]\nlanguage = 'en-US'\n",
-            "unsupported Cohere language",
-        ),
+        ("[daemon]\nlanguage = 'en-US'\n", "unknown language"),
+        ("[daemon]\nlanguage = ''\n", "unknown language"),
+        ("[daemon]\nlanguage = 4\n", "invalid type"),
         ("[cohere]\ntranscript_mode = 'raw'\n", "transcript_mode"),
     ] {
-        let path = write_fixture("bad-cohere", text);
+        let path = write_fixture("bad-inference-option", text);
         let error = format!("{:#}", load_from_path(&path).unwrap_err());
         assert!(error.contains(expected), "{error}");
         assert!(error.contains(&path.display().to_string()), "{error}");
@@ -32,25 +32,40 @@ fn cohere_options_validate_on_load() {
 
 #[test]
 fn model_alternatives_and_qwen_controls_are_validated_on_load() {
-    let path = write_fixture("qwen", "[daemon]\nmodel_preset = 'qwen3-asr-0.6b'\n[qwen]\nlanguage = 'yue'\nmax_new_tokens = 4096\n[cleaning]\nenabled = false\n");
+    let path = write_fixture("qwen", "[daemon]\nmodel_preset = 'qwen3-asr-0.6b'\nlanguage = 'yue'\n[qwen]\nmax_new_tokens = 4096\n[cleaning]\nenabled = false\n");
     let config = load_from_path(&path).unwrap();
     assert_eq!(config.daemon.model_preset, Some(ModelPreset::Qwen3Asr06b));
-    assert_eq!(
-        config.qwen.options().normalized_language().unwrap(),
-        Some("Cantonese".to_owned())
-    );
+    let options = config.inference_options();
+    assert_eq!(options.language.code(), "yue");
+    assert_eq!(options.qwen_max_new_tokens, 4096);
     assert!(!config.cleaning.enabled());
     for text in [
         "[daemon]\nmodel = 'a'\nmodel_preset = 'parakeet-v3'\n",
         "[daemon]\nmodel_preset = 'unknown'\n",
         "[daemon]\nmodel = 'a'\nquantize = 'q6_k'\n",
         "[daemon]\nquantize = 'q4_k'\n",
-        "[qwen]\nlanguage = 'unsupported'\n",
         "[qwen]\nmax_new_tokens = 0\n",
         "[qwen]\nmax_new_tokens = 4097\n",
     ] {
         let path = write_fixture("bad-qwen", text);
         assert!(load_from_path(&path).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn migrated_language_keys_report_where_to_move_them() {
+    for section in ["qwen", "cohere"] {
+        let path = write_fixture(
+            section,
+            &format!("[daemon]\nlanguage = 'auto'\n[{section}]\nlanguage = 'en'\n"),
+        );
+        let error = format!("{:#}", load_from_path(&path).unwrap_err());
+        assert!(
+            error.contains("move the language setting to [daemon] (daemon.language)"),
+            "{error}"
+        );
+        assert!(error.contains("unknown field `language`"), "{error}");
+        assert!(error.contains(&path.display().to_string()), "{error}");
     }
 }
 
@@ -130,6 +145,19 @@ fn config_defaults_from_missing_empty_or_template_file() {
 
         assert!(config.daemon.model.is_none(), "{label}: daemon.model");
         assert!(config.daemon.device.is_none(), "{label}: daemon.device");
+        assert_eq!(
+            config.inference_options(),
+            InferenceOptions::default(),
+            "{label}"
+        );
+        assert_eq!(
+            config.qwen.max_new_tokens, None,
+            "{label}: qwen.max_new_tokens"
+        );
+        assert_eq!(
+            config.cohere.transcript_mode, None,
+            "{label}: cohere.transcript_mode"
+        );
         assert!(config.rules.user.is_empty(), "{label}: rules.user");
         assert!(
             config.cleaning.disabled_rules.is_empty(),

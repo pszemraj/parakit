@@ -31,7 +31,7 @@ An absent file at the default location uses the built-in defaults. An empty `PAR
 
 `config show` prints a summary of file settings merged with built-in defaults. Use `parakit status --verbose` to inspect the [running daemon's settings](running.md#daemon-control). On Linux, the config summary lists the configured [insertion and hotkey backends](linux-desktop.md#insertion-selection-and-recovery). With `daemon.model` set, it reports the preset as inapplicable and precision as `(from model file)`.
 
-Use `parakit config show --quiet` to validate without stdout. The flag also suppresses normal stdout from `config path` and `config init`.
+`config show` warns when explicitly configured settings do not apply to the selected model. Use `parakit config show --quiet` to validate without stdout and keep warnings on stderr. The flag also suppresses normal stdout from `config path` and `config init`.
 
 ### Editor Selection
 
@@ -41,9 +41,22 @@ Use `parakit config show --quiet` to validate without stdout. The flag also supp
 
 See the [config reference](config_reference.toml) for precedence, validation errors, and the CLI overrides for each key. Empty CLI paths (`-m ""` and `--log-dir ""`) fail during argument parsing.
 
+## Source Language
+
+Set `language` under `[daemon]` to a supported code or its English name. Use `--language` on startup to override that setting for one launch. `auto` is the default and can override a saved hint.
+
+```toml
+[daemon]
+language = "en"
+```
+
+Qwen and Cohere accept language hints. See the [config reference](config_reference.toml) for each model family's languages. If a recognized hint is unavailable for the selected model, Parakit warns and starts with that model's default language behavior. An unknown language fails validation.
+
+If you previously set `language` under `[qwen]` or `[cohere]`, move it to `[daemon]`. Choose one shared value if you had both settings. Use `auto` if your old Cohere hint was an empty string. Replace `--qwen-language` and `--cohere-language` in launch commands with `--language`.
+
 ## Cohere Transcription
 
-Select a [Cohere model preset](running.md#model-presets) or pass a Cohere GGUF as the local model. Set the language hint and transcript style in `[cohere]`. Parakit applies these settings only to Cohere sessions but validates them whenever it loads the config. See the [config reference](config_reference.toml) for the accepted hints and CLI overrides.
+Select a [Cohere model preset](running.md#model-presets) or pass a Cohere GGUF as the local model. Set `transcript_mode` in `[cohere]` and see [source language](#source-language) to set a language hint. Parakit validates the mode whenever it loads the config and applies it to Cohere sessions.
 
 Cohere defaults to native `clean` mode. Set `verbatim` to ask the model to retain spoken fillers and repetitions.
 

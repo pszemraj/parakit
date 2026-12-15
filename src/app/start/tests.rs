@@ -132,9 +132,9 @@ fn startup_precision_selection_preserves_cli_config_and_local_path_precedence() 
 }
 
 #[test]
-fn explicit_qwen_controls_reject_parakeet_before_download() {
+fn unsupported_language_does_not_block_parakeet_acquisition() {
     for use_cli_preset in [true, false] {
-        let mut args = vec!["parakit", "start", "--qwen-language", "en"];
+        let mut args = vec!["parakit", "start", "--language", "en"];
         let mut config = ConfigFile::default();
         if use_cli_preset {
             args.extend(["--model-preset", "parakeet-redux"]);
@@ -144,21 +144,18 @@ fn explicit_qwen_controls_reject_parakeet_before_download() {
         let Some(Commands::Start(start)) = Cli::parse_from(args).command else {
             unreachable!();
         };
-        let error = resolve_engine_config_with_validator(
+        let resolved = resolve_engine_config_with_validator(
             &start,
             &config,
-            |_, _| panic!("invalid controls must not download"),
+            |preset, _| {
+                assert_eq!(preset, ModelPreset::ParakeetRedux);
+                Ok("redux.gguf".into())
+            },
             |_| Ok(()),
         )
-        .unwrap_err()
-        .to_string();
-        assert!(error.contains("Qwen controls require"));
-        assert_eq!(
-            ensure_model_prerequisites(&start, &config)
-                .unwrap_err()
-                .to_string(),
-            error
-        );
+        .unwrap();
+        assert_eq!(resolved.inference.language.code(), "en");
+        ensure_model_prerequisites(&start, &config).unwrap();
     }
 }
 

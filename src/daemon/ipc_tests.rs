@@ -551,10 +551,7 @@ fn sample_daemon_info() -> DaemonInfo {
         pid: 4242,
         model_name: "parakeet-tdt-0.6b-v3-Q8_0.gguf".to_string(),
         model_preset: None,
-        qwen_language: None,
-        qwen_max_new_tokens: None,
-        cohere_language: None,
-        cohere_transcript_mode: None,
+        controls: Default::default(),
         dtype: "Q8_0 (745 MB)".to_string(),
         mic_summary: "Test Mic, 48000 Hz mono input -> 16000 Hz mono model, F32".to_string(),
         backend: "CPU".to_string(),
@@ -645,10 +642,7 @@ fn status_detail_serde_round_trips() {
         mic: "Test Mic".to_string(),
         model: "model.gguf".to_string(),
         model_preset: None,
-        qwen_language: None,
-        qwen_max_new_tokens: None,
-        cohere_language: None,
-        cohere_transcript_mode: None,
+        controls: Default::default(),
         dtype: "Q8_0".to_string(),
         device: "cpu".to_string(),
         backend: "CPU".to_string(),
@@ -817,8 +811,8 @@ fn qwen_status_retains_selection_and_options_when_device_changes() {
     let state = SharedState::new();
     let mut info = sample_daemon_info();
     info.model_preset = Some("qwen3-asr-1.7b".into());
-    info.qwen_language = Some("Filipino".into());
-    info.qwen_max_new_tokens = Some(4096);
+    info.controls.qwen_language = Some("Filipino".into());
+    info.controls.qwen_max_new_tokens = Some(4096);
     state.set_info(info);
     state.update_engine_info("qwen3", "cpu".into());
     let IpcResponse::Status {
@@ -829,8 +823,8 @@ fn qwen_status_retains_selection_and_options_when_device_changes() {
         panic!("missing status");
     };
     assert_eq!(detail.model_preset.as_deref(), Some("qwen3-asr-1.7b"));
-    assert_eq!(detail.qwen_language.as_deref(), Some("Filipino"));
-    assert_eq!(detail.qwen_max_new_tokens, Some(4096));
+    assert_eq!(detail.controls.qwen_language.as_deref(), Some("Filipino"));
+    assert_eq!(detail.controls.qwen_max_new_tokens, Some(4096));
     assert_eq!(detail.device, "cpu");
     let mut json = serde_json::to_value(&detail).unwrap();
     for key in ["model_preset", "qwen_language", "qwen_max_new_tokens"] {
@@ -838,10 +832,10 @@ fn qwen_status_retains_selection_and_options_when_device_changes() {
     }
     let older: StatusDetail = serde_json::from_value(json).unwrap();
     assert_eq!(older.model_preset, None);
-    assert_eq!(older.qwen_language, None);
-    assert_eq!(older.qwen_max_new_tokens, None);
-    assert_eq!(older.cohere_language, None);
-    assert_eq!(older.cohere_transcript_mode, None);
+    assert_eq!(older.controls.qwen_language, None);
+    assert_eq!(older.controls.qwen_max_new_tokens, None);
+    assert_eq!(older.controls.cohere_language, None);
+    assert_eq!(older.controls.cohere_transcript_mode, None);
     let json = serde_json::to_value(&detail).unwrap();
     assert!(json.get("cohere_language").is_none());
     assert!(json.get("cohere_transcript_mode").is_none());
@@ -851,8 +845,8 @@ fn qwen_status_retains_selection_and_options_when_device_changes() {
 fn cohere_status_carries_language_and_mode_and_tolerates_older_peers() {
     let state = SharedState::new();
     let mut info = sample_daemon_info();
-    info.cohere_language = Some("auto".into());
-    info.cohere_transcript_mode = Some("verbatim");
+    info.controls.cohere_language = Some("auto".into());
+    info.controls.cohere_transcript_mode = Some("verbatim".into());
     state.set_info(info);
     let IpcResponse::Status {
         detail: Some(detail),
@@ -861,15 +855,18 @@ fn cohere_status_carries_language_and_mode_and_tolerates_older_peers() {
     else {
         panic!("missing status");
     };
-    assert_eq!(detail.cohere_language.as_deref(), Some("auto"));
-    assert_eq!(detail.cohere_transcript_mode.as_deref(), Some("verbatim"));
-    assert_eq!(detail.qwen_language, None);
+    assert_eq!(detail.controls.cohere_language.as_deref(), Some("auto"));
+    assert_eq!(
+        detail.controls.cohere_transcript_mode.as_deref(),
+        Some("verbatim")
+    );
+    assert_eq!(detail.controls.qwen_language, None);
     let mut json = serde_json::to_value(&detail).unwrap();
     assert_eq!(json["cohere_transcript_mode"], "verbatim");
     for key in ["cohere_language", "cohere_transcript_mode"] {
         json.as_object_mut().unwrap().remove(key);
     }
     let older: StatusDetail = serde_json::from_value(json).unwrap();
-    assert_eq!(older.cohere_language, None);
-    assert_eq!(older.cohere_transcript_mode, None);
+    assert_eq!(older.controls.cohere_language, None);
+    assert_eq!(older.controls.cohere_transcript_mode, None);
 }

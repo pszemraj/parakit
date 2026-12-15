@@ -174,11 +174,6 @@ fn post_cleaning_defaults_on_and_cohere_verbatim_is_independent() {
             "livro".into(),
             config::WordReplacement::Text("romance".into()),
         );
-        let cases = if preset.is_some_and(|preset| preset.backend() != BackendFamily::CohereV2) {
-            &cases[..1]
-        } else {
-            cases
-        };
         for &(configured, flags, native_mode, enabled) in cases {
             config.cleaning.enabled = configured;
             let cli = Cli::parse_from(
@@ -192,9 +187,7 @@ fn post_cleaning_defaults_on_and_cohere_verbatim_is_independent() {
             assert_eq!(
                 start
                     .effective_inference_options(&config)
-                    .unwrap()
-                    .cohere
-                    .transcript_mode,
+                    .cohere_transcript_mode,
                 native_mode,
                 "{preset:?}, {flags:?}"
             );

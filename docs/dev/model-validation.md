@@ -65,7 +65,7 @@ for preset in "${PRESETS[@]}"; do
       record "$device-file" "$HELPER" "${OPTIONS[@]}" --warmup --repeat 2 "${AUDIO[@]}"
       record "$device-worker" "$BIN" start --verbose "${OPTIONS[@]}" --no-cleaning --no-sounds --model-idle-minutes 0 "${WORKER_AUDIO[@]}" --log-dir "$RUN/$device-jsonl"
       if [[ $preset == qwen3-asr-* ]]; then
-        OPTIONS+=(--qwen-language en --qwen-max-new-tokens 4096)
+        OPTIONS+=(--language en --qwen-max-new-tokens 4096)
         record "$device-sequence" "$HELPER" "${OPTIONS[@]}" --warmup --audio "$FIXTURES/short.wav" --audio "$FIXTURES/repeated-speech-270s.wav" --audio "$FIXTURES/short.wav"
         record "$device-reload" "$BIN" start --verbose "${OPTIONS[@]}" --no-cleaning --no-sounds --model-idle-minutes 1 --simulate-ptt-repeat 2 --simulate-ptt-idle-seconds 63 --simulate-ptt-audio "$FIXTURES/short.wav" --log-dir "$RUN/$device-reload-jsonl"
       fi
@@ -138,7 +138,7 @@ foreach ($Backend in $Backends) {
             if ($Preset -like "qwen3-asr-*") {
                 $Case = Join-Path $Run "context-$Preset-$Quant"
                 New-Item -ItemType Directory -Force $Case | Out-Null
-                $Options += @("--qwen-language", "en", "--qwen-max-new-tokens", "4096")
+                $Options += @("--language", "en", "--qwen-max-new-tokens", "4096")
                 & $Helper @Options --warmup --audio (Join-Path $Fixtures "short.wav") --audio (Join-Path $Fixtures "repeated-speech-270s.wav") --audio (Join-Path $Fixtures "short.wav") *> (Join-Path $Case "sequence.txt"); $LASTEXITCODE | Out-File (Join-Path $Case "sequence.exit")
                 & $Bin start --verbose @Options --no-cleaning --no-sounds --model-idle-minutes 1 --simulate-ptt-repeat 2 --simulate-ptt-idle-seconds 63 --simulate-ptt-audio (Join-Path $Fixtures "short.wav") --log-dir (Join-Path $Case "reload-jsonl") *> (Join-Path $Case "reload.txt"); $LASTEXITCODE | Out-File (Join-Path $Case "reload.exit")
             }
@@ -167,7 +167,7 @@ Keep the isolated `CARGO_HOME` short too: Cargo nests Git checkouts and submodul
 
 Use the language, token, and chunking controls described in the [Qwen3-ASR guide](../models/qwen3-asr.md). Keep Qwen attention overrides unset for acceptance; the default and diagnostic alternatives are described in the [Qwen comparison procedure](quality.md#qwen-and-moondream-comparisons).
 
-The short/270-second/short sequence and reload commands use forced English and a 4096-token budget. Verify that the reopened engine reapplies those options, then repeat reload without the Qwen flags to check the default automatic language and 512-token budget. The long fixture repeats public JFK speech for memory and chunk-boundary stress. Compare its clipped ending with the waveform and reference. Check short-input parity separately.
+The short/270-second/short sequence and reload commands use forced English and a 4096-token budget. Verify that the reopened engine reapplies those options, then repeat reload with language and token budget unset to check the default automatic language and 512-token budget. The long fixture repeats public JFK speech for memory and chunk-boundary stress. Compare its clipped ending with the waveform and reference. Check short-input parity separately.
 
 Also record default auto/512, forced German on `fleurs-de_de-0.wav`, and forced English on `fleurs-en_us-422.wav` (containing the spoken word "language"). Use a budget of 1 for a separate failure-path check: readiness should complete, while actual transcription fails without a successful JSONL row or history entry.
 
@@ -181,18 +181,21 @@ Use `silence.wav` and `noise-only.wav` as synthetic controls for unwanted insert
 
 ## Cohere controls and reload
 
-- Run both Cohere presets with a speech fixture containing audible fillers or repetitions. Run the [native modes](../configuration.md#cohere-transcription) on the same clip with Parakit cleaning disabled. Compare raw text against the recording. Repeat with an explicit language hint and with automatic detection.
+- Run both Cohere presets with an English speech fixture containing audible fillers or repetitions. Run the [native modes](../configuration.md#cohere-transcription) on the same clip with Parakit cleaning disabled. Compare raw text against the recording. Repeat with `--language en` and with automatic detection.
 - Replay a clip after idle offload. Check that the worker reopens the intended model and retains the configured language and mode. In non-verbose mode, check stderr for errors and warnings while confirming that routine Cohere loader lines from [the reload filter](architecture.md#state-machine) stay quiet.
 - On a bundled CPU-only build, replay the same clip with `--device auto` and `--device cpu` at a small nondefault thread count such as `--threads 2`. Confirm CPU selection in the verbose Cohere loader output and compare the transcripts. If measuring native thread use, inspect the compute threads during inference. The thread count in the startup banner reports the request.
 - Use [checkpoint conversion acceptance](quality.md#checkpoint-conversion-acceptance) for Cohere source rebuilds, interruption recovery, and cache reuse.
 
 ## Physical desktop checks
 
-Use isolated configuration for the tested preset, precision, device, and Qwen options; leave installed settings intact. Check both Qwen sizes, both precisions, one Cohere preset, and one Parakeet preset on each available native device path. Follow the general [desktop smoke checks](quality.md#runtime-smoke-checks) as well.
+Use isolated configuration for the tested preset, precision, device, and Qwen options. Check both Qwen sizes, Cohere Transcribe 2 Nano, and Parakeet Ultra with both precisions on each available native device path. Follow the general [desktop smoke checks](quality.md#runtime-smoke-checks) as well.
 
 1. Dictate a sentence with a negation, number, and the word language. Confirm one insertion, inspect the transcript, and repeat with normal cleaning enabled.
 2. Launch the isolated daemon without CLI overrides. Use `parakit restart`, then verify the new PID, saved selection, and Qwen options with `parakit status --verbose`.
 3. Record quiet speech, breathless speech, and nonspeech with real fan, keyboard, breathing, or microphone handling sounds. Record the environment and listen to disagreements. Do not add or assume a new VAD or rejection rule from these checks.
+4. With Cohere Nano, verify the [extra shortcut](../models/qwen3-asr.md#prior-dictation-context) starts no capture by default. Set `hotkey.context_fallback = true` and restart. Verify one ordinary dictation per press and release cycle with either shortcut, and repeat with transcript history disabled.
+5. With Qwen 1.7B, enable transcript history and use the default Qwen context settings with fallback enabled. Dictate once with the original shortcut. Hold the extra shortcut for a follow-up longer than one second and check for nonzero `context_chars` in verbose output.
+6. With Parakeet Ultra, verify `--language en` warns while startup and dictation succeed.
 
 Check status, history, logs, and inserted text after each run. Mark each item pass, fail, or pending with evidence. Listen to the actual recordings to adjudicate recognition; follow the [reference comparison procedure](quality.md#recommended-ab-procedure) when outputs disagree. VRAM-pressure tests and physical stop-to-insert p50/p95 measurements are separate runs.
 

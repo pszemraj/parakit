@@ -288,13 +288,11 @@ fn effective_snapshot(config: &ConfigFile) -> BTreeMap<&'static str, String> {
             .as_str()
             .to_owned(),
     );
-    put(
-        "qwen.language",
-        format!("{:?}", config.qwen.options().normalized_language().unwrap()),
-    );
+    let inference = config.inference_options();
+    put("daemon.language", inference.language.code().to_owned());
     put(
         "qwen.max_new_tokens",
-        config.qwen.options().max_new_tokens.to_string(),
+        inference.qwen_max_new_tokens.to_string(),
     );
     put(
         "qwen.context_on_default_hotkey",
@@ -308,14 +306,9 @@ fn effective_snapshot(config: &ConfigFile) -> BTreeMap<&'static str, String> {
         "qwen.context_max_age_minutes",
         config.qwen.context_max_age_minutes().to_string(),
     );
-    let cohere = config.cohere.options();
-    put(
-        "cohere.language",
-        format!("{:?}", cohere.normalized_language().unwrap()),
-    );
     put(
         "cohere.transcript_mode",
-        cohere.transcript_mode.as_str().to_owned(),
+        inference.cohere_transcript_mode.as_str().to_owned(),
     );
     put(
         "daemon.device",

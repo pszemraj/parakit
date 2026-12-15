@@ -61,7 +61,7 @@ pub(crate) fn run(launch: LaunchMode) -> Result<()> {
         let (cli, config) = checked?;
         (cli, Some(config))
     } else {
-        match Cli::try_parse() {
+        match Cli::try_parse().map_err(parakit::models::ModelArgs::explain_error) {
             Ok(cli) => (cli, None),
             Err(err) if err.kind() == clap::error::ErrorKind::DisplayVersion => {
                 let short = Cli::command().render_version();
@@ -189,10 +189,20 @@ fn run_doctor(cli: &Cli, doctor_cli: &DoctorCli) -> Result<()> {
     std::process::exit(1);
 }
 
+fn inspect_model_backend(path: &Path) -> Result<String> {
+    daemon::stderr::with_stderr_suppressed(|| parakit::inference::detect_model_backend(path))
+}
+
 fn ensure_model_prerequisites(start: &StartCli, config: &ConfigFile) -> Result<()> {
     match start.checked_model_selection(config)? {
         ModelSelection::Local(path) => {
-            validate_model_controls(&start.requested_control_families(), &path)?
+            // A replacement must still catch unreadable metadata before the
+            // running daemon gives up its lock. Unsupported hints are harmless.
+            if start.model_args.has_inference_overrides() {
+                inspect_model_backend(&path)?;
+            } else {
+                parakit::models::cache::validate_model_file(&path)?;
+            }
         }
         ModelSelection::Preset(preset) => {
             let models_dir = parakit::models::cache::models_dir()?;
@@ -403,11 +413,6 @@ fn build_rules_cleaner(args: &RulesArgs, config: &ConfigFile) -> Result<rules::C
         &args.cleaning_overrides.effective_disabled_rules(config),
         &config.effective_user_rules()?,
     )
-}
-
-fn validate_model_controls(requested: &[BackendFamily], path: &Path) -> Result<()> {
-    parakit::models::cache::validate_model_file(path)?;
-    parakit::inference::check_model_controls(path, requested)
 }
 
 fn model_file_name(path: &Path) -> String {

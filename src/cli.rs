@@ -2,9 +2,8 @@
 
 use clap::{Args, Parser, Subcommand};
 use parakit::inference::{DeviceMode, InferenceOptions};
-use parakit::models::cohere::{normalize_cohere_language, TranscriptMode};
 use parakit::models::{
-    resolve_model_selection, BackendFamily, ModelPreset, ModelQuantization, ModelSelection,
+    resolve_model_selection, ModelArgs, ModelPreset, ModelQuantization, ModelSelection,
 };
 use parakit::rules::CleaningProfile;
 use std::num::NonZeroUsize;
@@ -151,51 +150,13 @@ impl DesktopOptions {
 /// Arguments for starting the push-to-talk daemon.
 #[derive(Args, Debug, Default, PartialEq)]
 pub(crate) struct StartCli {
-    /// Path to a GGUF model file. Overrides the cached Q8_0 model.
-    #[arg(
-        short = 'm',
-        long,
-        value_name = "PATH",
-        conflicts_with = "model_preset"
-    )]
-    pub(crate) model: Option<PathBuf>,
-
-    /// Select a model preset. Defaults to cohere-transcribe-2-nano; Qwen is experimental and Redux is for testing only.
-    #[arg(long, value_enum)]
-    pub(crate) model_preset: Option<ModelPreset>,
-
-    /// Preset precision: q8_0 (default) or q6_k. Cohere downloads Q6_K directly; other presets use crispasr-quantize.
-    #[arg(long, value_enum, conflicts_with = "model")]
-    pub(crate) quantize: Option<ModelQuantization>,
-
-    /// Qwen source language code or name; auto detects the language (default).
-    #[arg(long, value_name = "LANGUAGE", value_parser = parse_qwen_language)]
-    pub(crate) qwen_language: Option<String>,
-
-    /// Qwen generation budget per native chunk (1 to 4096; default 512).
-    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=4096))]
-    pub(crate) qwen_max_new_tokens: Option<u32>,
-
-    /// Cohere source language code, or auto to detect the language (default).
-    #[arg(long, value_name = "LANGUAGE", value_parser = parse_cohere_language)]
-    pub(crate) cohere_language: Option<String>,
-
-    /// Cohere's native transcript style (default: clean), independent of Parakit's cleaning rules.
-    #[arg(long, value_enum)]
-    pub(crate) cohere_transcript_mode: Option<TranscriptMode>,
-
-    /// CPU inference threads. Defaults to half the logical CPUs, at least 2 (1 on a single-CPU machine).
-    #[arg(long, value_name = "N", value_parser = parse_thread_count)]
-    pub(crate) threads: Option<NonZeroUsize>,
+    /// Shared model selection and inference options.
+    #[command(flatten)]
+    pub(crate) model_args: ModelArgs,
 
     /// Unload the model after N idle minutes (default 10). Zero keeps it loaded.
     #[arg(long, value_name = "N")]
     pub(crate) model_idle_minutes: Option<u64>,
-
-    /// Runtime compute device. `auto` uses the best GPU when available and CPU otherwise.
-    /// Defaults to `config.toml`'s `daemon.device`, then `auto`.
-    #[arg(long, value_enum)]
-    pub(crate) device: Option<DeviceMode>,
 
     /// Desktop transport and hotkey options.
     #[command(flatten)]
@@ -282,7 +243,10 @@ impl StartCli {
     /// # Returns
     /// CLI precision, configured precision, or Q8_0.
     pub(crate) fn effective_quantization(&self, config: &ConfigFile) -> ModelQuantization {
-        self.quantize.or(config.daemon.quantize).unwrap_or_default()
+        self.model_args
+            .quantize
+            .or(config.daemon.quantize)
+            .unwrap_or_default()
     }
 
     /// Effective idle timeout in whole minutes; CLI overrides config and default.
@@ -306,8 +270,8 @@ impl StartCli {
         config: &ConfigFile,
     ) -> anyhow::Result<ModelSelection> {
         resolve_model_selection(
-            self.model.as_deref(),
-            self.model_preset,
+            self.model_args.model.as_deref(),
+            self.model_args.model_preset,
             config.daemon.model.as_deref(),
             config.daemon.model_preset,
         )
@@ -321,69 +285,25 @@ impl StartCli {
     ///
     /// # Errors
     ///
-    /// Reports conflicting model options or a preset incompatible with explicit backend controls.
+    /// Reports conflicting model paths, presets or precision options.
     pub(crate) fn checked_model_selection(
         &self,
         config: &ConfigFile,
     ) -> anyhow::Result<ModelSelection> {
         let selection = self.effective_model_selection(config)?;
-        if matches!(selection, ModelSelection::Local(_)) && self.quantize.is_some() {
+        if matches!(selection, ModelSelection::Local(_)) && self.model_args.quantize.is_some() {
             anyhow::bail!(
                 "--quantize selects a preset's precision; use --model-preset to override daemon.model"
             );
         }
-        if let ModelSelection::Preset(preset) = &selection {
-            BackendFamily::check_controls(
-                &self.requested_control_families(),
-                Some(preset.backend()),
-                None,
-            )?;
-        }
         Ok(selection)
     }
 
-    /// Resolve and validate inference controls before model acquisition.
-    ///
     /// # Returns
-    /// The effective inference options.
-    ///
-    /// # Errors
-    /// Returns an error for an unsupported language or token budget.
-    pub(crate) fn effective_inference_options(
-        &self,
-        config: &ConfigFile,
-    ) -> anyhow::Result<InferenceOptions> {
-        let mut options = config.inference_options();
-        if let Some(language) = &self.qwen_language {
-            options.qwen.language = Some(language.clone());
-        }
-        if let Some(max_new_tokens) = self.qwen_max_new_tokens {
-            options.qwen.max_new_tokens = max_new_tokens as usize;
-        }
-        if let Some(language) = &self.cohere_language {
-            options.cohere.language = Some(language.clone());
-        }
-        if let Some(mode) = self.cohere_transcript_mode {
-            options.cohere.transcript_mode = mode;
-        }
-        options.qwen.validate().map_err(anyhow::Error::msg)?;
-        options.cohere.validate().map_err(anyhow::Error::msg)?;
-        Ok(options)
-    }
-
-    /// List the backend families whose model-specific flags were explicitly supplied.
-    ///
-    /// # Returns
-    /// Qwen before Cohere, matching the order mismatches are reported in.
-    pub(crate) fn requested_control_families(&self) -> Vec<BackendFamily> {
-        let mut requested = Vec::new();
-        if self.qwen_language.is_some() || self.qwen_max_new_tokens.is_some() {
-            requested.push(BackendFamily::Qwen3);
-        }
-        if self.cohere_language.is_some() || self.cohere_transcript_mode.is_some() {
-            requested.push(BackendFamily::CohereV2);
-        }
-        requested
+    /// Inference controls with explicit command-line values taking precedence.
+    pub(crate) fn effective_inference_options(&self, config: &ConfigFile) -> InferenceOptions {
+        self.model_args
+            .inference_options(config.inference_options())
     }
 
     /// Return the selected compute device: CLI `--device`, then config
@@ -393,7 +313,8 @@ impl StartCli {
     ///
     /// The effective device mode.
     pub(crate) fn effective_device(&self, config: &ConfigFile) -> DeviceMode {
-        self.device
+        self.model_args
+            .device
             .unwrap_or_else(|| config.daemon.effective_device())
     }
 
@@ -404,7 +325,7 @@ impl StartCli {
     ///
     /// The effective thread count override, if any.
     pub(crate) fn effective_threads(&self, config: &ConfigFile) -> Option<NonZeroUsize> {
-        self.threads.or(config.daemon.threads)
+        self.model_args.threads.or(config.daemon.threads)
     }
 
     /// Return the selected transcription log directory: CLI `--log-dir`,
@@ -608,23 +529,6 @@ pub(crate) struct FetchCli {
     pub(crate) keep_f16: bool,
 }
 
-/// Normalize a Qwen CLI language to its canonical model name.
-///
-/// # Errors
-/// Returns a message for an unsupported language.
-fn parse_qwen_language(value: &str) -> Result<String, String> {
-    parakit::models::qwen::normalize_qwen_language(value)
-        .map(|language| language.unwrap_or_else(|| "auto".to_owned()))
-}
-
-/// Normalize a Cohere CLI language to an ISO code or `auto`.
-///
-/// # Errors
-/// Returns the supported language codes for an invalid value.
-fn parse_cohere_language(value: &str) -> Result<String, String> {
-    normalize_cohere_language(value).map(|language| language.unwrap_or_else(|| "auto".to_owned()))
-}
-
 /// Validate a `--sha256` CLI value: exactly 64 hexadecimal characters.
 ///
 /// # Returns
@@ -643,30 +547,6 @@ fn parse_sha256_arg(value: &str) -> Result<String, String> {
             value.len()
         ))
     }
-}
-
-/// Parse `--threads` with the same bounds config load applies to `daemon.threads`.
-///
-/// # Arguments
-///
-/// * `value` - Raw flag value.
-///
-/// # Returns
-///
-/// The thread count.
-///
-/// # Errors
-///
-/// Returns a message when `value` is not a positive integer or exceeds [`parakit::inference::MAX_THREADS`].
-fn parse_thread_count(value: &str) -> Result<NonZeroUsize, String> {
-    let threads: NonZeroUsize = value.parse().map_err(|err| format!("{err}"))?;
-    if threads.get() > parakit::inference::MAX_THREADS {
-        return Err(format!(
-            "must be at most {}",
-            parakit::inference::MAX_THREADS
-        ));
-    }
-    Ok(threads)
 }
 
 /// Arguments for runtime prerequisite checks.

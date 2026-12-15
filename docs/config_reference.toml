@@ -35,6 +35,15 @@
 # Cohere downloads q6_k directly. Other presets need a quantizer and may download a large F16 model. [Preparation](running.md#model-presets).
 # quantize = "q6_k"
 
+# string. Source language hint or "auto" for automatic detection. Codes and English names ignore case and surrounding whitespace.
+# Qwen supports every code below. Cohere supports ar, de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi, zh.
+# Codes ar-fr: ar/Arabic, cs/Czech, da/Danish, de/German, el/Greek, en/English, es/Spanish, fa/Persian, fi/Finnish, fil/Filipino, fr/French.
+# Codes hi-pt: hi/Hindi, hu/Hungarian, id/Indonesian, it/Italian, ja/Japanese, ko/Korean, mk/Macedonian, ms/Malay, nl/Dutch, pl/Polish, pt/Portuguese.
+# Codes ro-zh: ro/Romanian, ru/Russian, sv/Swedish, th/Thai, tr/Turkish, vi/Vietnamese, yue/Cantonese, zh/Chinese.
+# Empty strings and unknown hints such as en-US fail load. A recognized hint that the selected model cannot use warns and is ignored.
+# Overridden by: --language. [Migration and examples](configuration.md#source-language).
+language = "auto"
+
 # "auto" | "cpu" | "gpu". Compute policy, reapplied on every model open.
 # See: [selection and unavailable GPUs](running.md#device-selection).
 device = "auto"
@@ -75,18 +84,11 @@ verbose = false
 transcript_history = 10
 
 # ---------- Qwen ----------
-# Validated for every model but used only by Qwen3-ASR. Explicit Qwen CLI flags require a Qwen model.
-# --qwen-language and --qwen-max-new-tokens override the first two settings. Context controls have no CLI flags.
+# Validated for every model. These controls apply to Qwen3-ASR.
+# --qwen-max-new-tokens overrides the budget. With another model, supplying the flag warns and the budget is ignored. Context controls have no CLI flags.
 # See: [context selection and fallback](models/qwen3-asr.md#prior-dictation-context).
 
 [qwen]
-# string. Source language, or auto for detection. Codes and English names ignore case and surrounding whitespace.
-# Codes ar-fr: ar/Arabic, cs/Czech, da/Danish, de/German, el/Greek, en/English, es/Spanish, fa/Persian, fi/Finnish, fil/Filipino, fr/French.
-# Codes hi-pt: hi/Hindi, hu/Hungarian, id/Indonesian, it/Italian, ja/Japanese, ko/Korean, mk/Macedonian, ms/Malay, nl/Dutch, pl/Polish, pt/Portuguese.
-# Codes ro-zh: ro/Romanian, ru/Russian, sv/Swedish, th/Thai, tr/Turkish, vi/Vietnamese, yue/Cantonese, zh/Chinese.
-# Empty or unsupported hints, including regional codes such as en-US, fail load.
-language = "auto"
-
 # integer, 1 to 4096 generated tokens per native chunk, including EOS.
 # See: [budget exhaustion and long audio](models/qwen3-asr.md#long-audio-and-inference).
 max_new_tokens = 512
@@ -101,14 +103,10 @@ context_dictations = 3
 context_max_age_minutes = 10
 
 # ---------- Cohere ----------
-# Validated for every model but used only by Cohere Transcribe 2. Explicit Cohere CLI flags require a Cohere model.
-# --cohere-language and --cohere-transcript-mode override the respective keys.
+# Validated for every model. This control applies to Cohere Transcribe 2.
+# --cohere-transcript-mode overrides the style. With another model, supplying the flag warns and the style is ignored.
 
 [cohere]
-# string. Source language code (ar, de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi, zh) or automatic detection (auto or empty).
-# Ignores case and surrounding whitespace.
-language = "auto"
-
 # "clean" | "verbatim". Native transcript style. See [Cohere transcription](configuration.md#cohere-transcription).
 transcript_mode = "clean"
 

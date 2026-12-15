@@ -4,7 +4,7 @@
 use super::checked_focus_source;
 use super::{
     configure_native_logging, ensure_model_prerequisites, format_file_size, model_file_name,
-    simulation::run_ptt_audio_simulation, validate_model_controls,
+    simulation::run_ptt_audio_simulation,
 };
 use crate::cli::{Cli, Commands, StartCli};
 use crate::config::{self, ConfigFile};
@@ -41,7 +41,9 @@ use std::time::Duration;
 /// # Errors
 /// Reports invalid arguments, configuration, or unavailable startup prerequisites.
 pub(super) fn check_restart() -> Result<(Cli, ConfigFile)> {
-    let cli = Cli::try_parse().context("parse replacement daemon arguments")?;
+    let cli = Cli::try_parse()
+        .map_err(parakit::models::ModelArgs::explain_error)
+        .context("parse replacement daemon arguments")?;
     let default_start = StartCli::default();
     let start = match &cli.command {
         Some(Commands::Start(start)) if start.simulate_ptt_audio.is_empty() => start,
@@ -281,16 +283,7 @@ pub(super) fn run_daemon(
         pid: std::process::id(),
         model_name,
         model_preset: recipe.model_preset.map(|preset| preset.id().to_owned()),
-        qwen_language: engine
-            .qwen_options()
-            .map(parakit::models::qwen::QwenOptions::language_label),
-        qwen_max_new_tokens: engine.qwen_options().map(|options| options.max_new_tokens),
-        cohere_language: engine
-            .cohere_options()
-            .map(parakit::models::cohere::CohereOptions::language_label),
-        cohere_transcript_mode: engine
-            .cohere_options()
-            .map(|options| options.transcript_mode.as_str()),
+        controls: engine.controls(),
         dtype: model_dtype,
         mic_summary: mic_info.summary(),
         backend: engine.backend().to_string(),
@@ -540,6 +533,11 @@ pub(super) fn open_cli_engine(
         verbose,
     };
     let (engine, device_summary) = recipe.open(log)?;
+    start
+        .model_args
+        .warn_ignored(&recipe.inference, engine.backend(), |message| {
+            log.warn(message)
+        });
     let recipe = EngineRecipe {
         backend: engine.backend_family(),
         ..recipe
@@ -582,7 +580,7 @@ where
     V: FnOnce(DeviceMode) -> Result<()>,
 {
     let device_mode = start.effective_device(config);
-    let inference = start.effective_inference_options(config)?;
+    let inference = start.effective_inference_options(config);
     let selection = start.checked_model_selection(config)?;
     let quantization = start.effective_quantization(config);
     validate_device(device_mode)?;
@@ -594,10 +592,6 @@ where
         ModelSelection::Local(path) => path,
         ModelSelection::Preset(preset) => fetch_default_model(preset, quantization)?,
     };
-    let requested = start.requested_control_families();
-    if !requested.is_empty() {
-        validate_model_controls(&requested, &model_path)?;
-    }
     let threads = start
         .effective_threads(config)
         .map(NonZeroUsize::get)

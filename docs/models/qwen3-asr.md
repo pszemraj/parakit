@@ -14,7 +14,7 @@ See [model presets](../running.md#model-presets) for the 0.6B variant, advance d
 
 The example disables English transcript cleanup for multilingual speech. See [model selection](../running.md#model-presets) and [cleaning language assumptions](../cleaning-rules.md#language) to save your preferences.
 
-`--qwen-language en` selects English as the source language for a Qwen preset or a local Qwen GGUF. Use `--qwen-language auto` to override a saved language for one launch. See `[qwen]` in the [configuration reference](../config_reference.toml) for accepted languages and the per-chunk generation budget.
+`--language en` selects English as the source language for a Qwen preset or a local Qwen GGUF. Use `--language auto` to override a saved `daemon.language` for one launch. See the [configuration reference](../config_reference.toml) for accepted languages and the per-chunk generation budget.
 
 ## Prior Dictation Context
 
@@ -44,7 +44,9 @@ In an evaluation of the 1.7B model, same-conversation context left the word erro
 
 Use `--verbose` or the [inference fields](../logging.md#transcription-record-fields) to see the shortcut intent, how many context characters were sent, and whether inference retried without context.
 
-The extra shortcut is inactive for other models. If another application owns the optional shortcut, parakit warns and keeps the original shortcut usable. Follow the [context troubleshooting steps](../troubleshooting.md#qwen-context-has-no-effect) if the shortcut has no effect.
+For models without prior-dictation context, the extra shortcut is off by default. Set `hotkey.context_fallback = true` in the config file and restart the daemon to use it for ordinary dictation.
+
+If another application owns the optional shortcut on a registered hotkey backend, Parakit warns and keeps the original shortcut usable. Follow the [context troubleshooting steps](../troubleshooting.md#qwen-context-has-no-effect) if the shortcut has no effect.
 
 ## Long Audio And Inference
 

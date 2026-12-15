@@ -384,11 +384,16 @@ fn print_status_detail(detail: Option<&StatusDetail>) -> Result<()> {
     if let Some(preset) = &detail.model_preset {
         outln!("  preset:     {preset}")?;
     }
-    if let (Some(language), Some(budget)) = (&detail.qwen_language, detail.qwen_max_new_tokens) {
+    if let (Some(language), Some(budget)) = (
+        &detail.controls.qwen_language,
+        detail.controls.qwen_max_new_tokens,
+    ) {
         outln!("  Qwen:       language={language}, max_new_tokens={budget}")?;
     }
-    if let (Some(language), Some(mode)) = (&detail.cohere_language, &detail.cohere_transcript_mode)
-    {
+    if let (Some(language), Some(mode)) = (
+        &detail.controls.cohere_language,
+        &detail.controls.cohere_transcript_mode,
+    ) {
         outln!("  Cohere:     language={language}, transcript_mode={mode}")?;
     }
     if let Some(model) = &detail.model_status {

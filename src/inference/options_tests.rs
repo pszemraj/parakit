@@ -41,30 +41,34 @@ impl InferenceOptionSession for FakeOptionSession {
 #[test]
 fn cohere_session_controls_disable_alignment_and_select_language_and_mode() {
     for (language, mode, expected_language) in [
-        (None, crate::models::cohere::TranscriptMode::Clean, ""),
-        (
-            Some(" AUTO "),
-            crate::models::cohere::TranscriptMode::Verbatim,
-            "",
-        ),
-        (
-            Some(" FR "),
-            crate::models::cohere::TranscriptMode::Verbatim,
-            "fr",
-        ),
+        ("auto", TranscriptMode::Clean, ""),
+        (" AUTO ", TranscriptMode::Verbatim, ""),
+        (" FR ", TranscriptMode::Verbatim, "fr"),
+        ("French", TranscriptMode::Clean, "fr"),
+        ("ru", TranscriptMode::Clean, ""),
     ] {
         let session = FakeOptionSession::default();
         let options = InferenceOptions {
-            cohere: CohereOptions {
-                language: language.map(str::to_owned),
-                transcript_mode: mode,
-            },
-            ..InferenceOptions::default()
+            language: language.parse().unwrap(),
+            cohere_transcript_mode: mode,
+            ..Default::default()
         };
-        options
-            .validate_for_backend(Some(BackendFamily::CohereV2))
-            .unwrap();
-        configure_inference(&session, Some(BackendFamily::CohereV2), &options).unwrap();
+        let family = Some(BackendFamily::CohereV2);
+        configure_inference(&session, family, &options).unwrap();
+        let controls = options.controls_for(family);
+        assert_eq!(
+            controls.cohere_language.as_deref(),
+            Some(if expected_language.is_empty() {
+                "auto"
+            } else {
+                expected_language
+            })
+        );
+        assert_eq!(
+            controls.cohere_transcript_mode.as_deref(),
+            Some(mode.as_str())
+        );
+        assert!(controls.qwen_language.is_none());
         assert_eq!(
             *session.log.borrow(),
             [
@@ -78,36 +82,39 @@ fn cohere_session_controls_disable_alignment_and_select_language_and_mode() {
 
 #[test]
 fn controls_are_dispatched_only_to_their_own_family() {
-    let mut options = InferenceOptions::default();
-    options.qwen.language = Some("unsupported".into());
-    assert!(options
-        .validate_for_backend(Some(BackendFamily::Qwen3))
-        .is_err());
-    assert!(options
-        .validate_for_backend(Some(BackendFamily::CohereV2))
-        .is_ok());
-    let session = FakeOptionSession::default();
-    configure_inference(&session, Some(BackendFamily::CohereV2), &options).unwrap();
-    options.cohere.language = Some("ru".into());
-    options.qwen = QwenOptions::default();
-    assert!(options
-        .validate_for_backend(Some(BackendFamily::CohereV2))
-        .is_err());
+    let options = user_qwen_options();
     let session = FakeOptionSession::default();
     configure_inference(&session, Some(BackendFamily::Qwen3), &options).unwrap();
-    assert_eq!(*session.log.borrow(), ["language:", "budget:512"]);
+    assert_eq!(*session.log.borrow(), ["language:English", "budget:1"]);
+    let controls = options.controls_for(Some(BackendFamily::Qwen3));
+    assert_eq!(controls.qwen_language.as_deref(), Some("English"));
+    assert_eq!(controls.qwen_max_new_tokens, Some(1));
+    assert!(controls.cohere_language.is_none());
     for family in [Some(BackendFamily::Parakeet), None] {
-        assert!(options.validate_for_backend(family).is_ok());
         let session = FakeOptionSession::default();
         configure_inference(&session, family, &options).unwrap();
         assert!(session.log.borrow().is_empty());
+        assert_eq!(options.controls_for(family), InferenceControls::default());
     }
 }
 
-fn user_qwen_options() -> QwenOptions {
-    QwenOptions {
-        language: Some("en".into()),
-        max_new_tokens: 1,
+#[test]
+fn token_budget_bounds() {
+    assert_eq!(InferenceOptions::default().qwen_max_new_tokens, 512);
+    for budget in [0, 1, 512, 4096, 4097, usize::MAX] {
+        let options = InferenceOptions {
+            qwen_max_new_tokens: budget,
+            ..Default::default()
+        };
+        assert_eq!(options.validate().is_ok(), (1..=4096).contains(&budget));
+    }
+}
+
+fn user_qwen_options() -> InferenceOptions {
+    InferenceOptions {
+        language: "en".parse().unwrap(),
+        qwen_max_new_tokens: 1,
+        ..Default::default()
     }
 }
 

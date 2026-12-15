@@ -29,6 +29,49 @@ fn isolated_parakit_with_empty_config(name: &str) -> Command {
 }
 
 #[test]
+fn start_help_groups_model_specific_controls_in_long_help() {
+    for flag in ["-h", "--help"] {
+        let output = isolated_parakit_with_empty_config("start-help")
+            .args(["start", flag])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{flag}: {output:?}");
+        assert!(output.stderr.is_empty(), "{flag}: {output:?}");
+        let help = String::from_utf8_lossy(&output.stdout);
+        assert!(help.contains("--language <LANGUAGE>"), "{flag}: {help}");
+        assert!(!help.contains("--qwen-language"), "{flag}: {help}");
+        assert!(!help.contains("--cohere-language"), "{flag}: {help}");
+        let model_specific = help
+            .split_once("Model-specific options:")
+            .map(|(_, section)| section);
+        if flag == "--help" {
+            let section = model_specific.expect("long help should group model-specific options");
+            assert!(section.contains("--qwen-max-new-tokens"), "{section}");
+            assert!(section.contains("--cohere-transcript-mode"), "{section}");
+        } else {
+            assert!(model_specific.is_none(), "{help}");
+            assert!(!help.contains("--qwen-max-new-tokens"), "{help}");
+            assert!(!help.contains("--cohere-transcript-mode"), "{help}");
+        }
+    }
+}
+
+#[test]
+fn removed_language_flags_point_to_the_shared_flag() {
+    for flag in ["--qwen-language", "--cohere-language"] {
+        let output = isolated_parakit_with_empty_config("removed-language-flags")
+            .args(["start", flag, "en"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{flag}: {output:?}");
+        assert!(output.stdout.is_empty(), "{flag}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(flag), "{stderr}");
+        assert!(stderr.contains("--language"), "{stderr}");
+    }
+}
+
+#[test]
 fn version_output_identifies_the_cli_binary_without_loading_config() {
     let root = common::fixture_root_with_files("cli-contracts", "cli-version", &["config.toml"]);
     let config = root.join("config.toml");
@@ -771,19 +814,7 @@ fn replacement_reports_startup_errors_through_preflight() {
         common::fixture_root_with_files("cli-contracts", "restart-preflight", &["config.toml"])
             .canonicalize()
             .unwrap();
-    // Metadata alone is enough to identify a local Parakeet model.
-    let mut gguf = b"GGUF".to_vec();
-    gguf.extend(3u32.to_le_bytes()); // Version
-    gguf.extend(0u64.to_le_bytes()); // Tensors
-    gguf.extend(1u64.to_le_bytes()); // Metadata entries
-    gguf.extend(20u64.to_le_bytes());
-    gguf.extend(b"general.architecture");
-    gguf.extend(8u32.to_le_bytes()); // String type
-    gguf.extend(12u64.to_le_bytes());
-    gguf.extend(b"parakeet-tdt");
-    gguf.resize(gguf.len().next_multiple_of(32), 0);
-    std::fs::write(root.join("parakeet.gguf"), gguf).unwrap();
-
+    std::fs::write(root.join("invalid.gguf"), b"invalid").unwrap();
     const Q6_CONFIG: &str = "[daemon]\nmodel_preset = 'parakeet-ultra'\nquantize = 'q6_k'\n";
     let missing_quantizer = format!(
         "crispasr-quantize{} was not found as an executable beside Parakit or on PATH",
@@ -797,21 +828,26 @@ fn replacement_reports_startup_errors_through_preflight() {
         ("[daemon", &[], "x11", "failed to parse config file"),
         (
             "[daemon]\n",
-            &["--model", "missing relative model.gguf"],
+            &[
+                "--language",
+                " English ",
+                "--model",
+                "missing relative model.gguf",
+            ],
             "x11",
             "model path is not a file",
         ),
         (
-            "[daemon]\nmodel = 'parakeet.gguf'\n",
-            &["--qwen-language", "en"],
+            "[daemon]\nmodel = 'invalid.gguf'\n",
+            &["--language", "en"],
             "x11",
-            "Qwen controls require a Qwen3-ASR model (detected parakeet)",
+            "failed to detect backend",
         ),
         (
-            "[daemon]\nmodel = 'parakeet.gguf'\n",
-            &["--cohere-transcript-mode", "verbatim"],
+            "[daemon]\n",
+            &["--language", "en-US"],
             "x11",
-            "Cohere controls require a Cohere Transcribe 2 model (detected parakeet)",
+            "unknown language",
         ),
         (
             "[daemon]\n",

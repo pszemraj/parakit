@@ -1,12 +1,12 @@
 //! The engine that owns one CrispASR session and transcribes through it.
 
 use super::context::{transcribe_scoped, ContextUsage};
-use super::options::{configure_inference, with_readiness_options, InferenceOptions};
+use super::options::{
+    configure_inference, with_readiness_options, InferenceControls, InferenceOptions,
+};
 use super::runtime::DeviceMode;
 use super::session::{c_string_lossy, crispasr_thread_count, OwnedSession};
 use crate::models::cache::validate_model_file;
-use crate::models::cohere::CohereOptions;
-use crate::models::qwen::QwenOptions;
 use crate::models::BackendFamily;
 use anyhow::{bail, Context, Result};
 use std::path::Path;
@@ -23,8 +23,7 @@ pub struct Engine {
     backend_family: Option<BackendFamily>,
     threads: usize,
     device_mode: DeviceMode,
-    qwen: Option<QwenOptions>,
-    cohere: Option<CohereOptions>,
+    options: InferenceOptions,
 }
 
 impl Engine {
@@ -105,15 +104,9 @@ impl Engine {
         #[cfg(target_os = "windows")]
         apply_windows_cpu_runtime_env_defaults(threads);
 
-        let detected_backend = crispasr::Session::detect_backend(path_str)
-            .map_err(|e| anyhow::anyhow!("crispasr backend detection failed: {e}"))
-            .with_context(|| format!("failed to detect backend for model {}", path_str))?;
-        let backend = validate_detected_backend(detected_backend)
-            .with_context(|| format!("failed to detect backend for model {}", path_str))?;
+        let backend = detect_backend(path_str)?;
         let backend_family = BackendFamily::from_crispasr_str(&backend);
-        options
-            .validate_for_backend(backend_family)
-            .map_err(anyhow::Error::msg)?;
+        options.validate()?;
         let session = OwnedSession::open_with_params(
             path_str,
             &backend,
@@ -124,19 +117,13 @@ impl Engine {
         configure_inference(&session, backend_family, options)?;
         let backend = session.backend();
         let backend_family = BackendFamily::from_crispasr_str(&backend);
-        let (qwen, cohere) = match backend_family {
-            Some(BackendFamily::Qwen3) => (Some(options.qwen.clone()), None),
-            Some(BackendFamily::CohereV2) => (None, Some(options.cohere.clone())),
-            Some(BackendFamily::Parakeet) | None => (None, None),
-        };
         Ok(Self {
             session,
             backend,
             backend_family,
             threads,
             device_mode,
-            qwen,
-            cohere,
+            options: *options,
         })
     }
 
@@ -151,8 +138,13 @@ impl Engine {
     /// # Errors
     /// Reports inference, configuration, or option-restoration errors.
     pub(crate) fn transcribe_readiness(&self, pcm: &[f32]) -> Result<()> {
-        let options = self.qwen.as_ref().context("readiness requires Qwen")?;
-        with_readiness_options(&self.session, options, || self.transcribe(pcm).map(|_| ()))
+        anyhow::ensure!(
+            self.backend_family == Some(BackendFamily::Qwen3),
+            "readiness requires Qwen"
+        );
+        with_readiness_options(&self.session, &self.options, || {
+            self.transcribe(pcm).map(|_| ())
+        })
     }
 
     /// Return the CrispASR backend used for this model.
@@ -183,20 +175,10 @@ impl Engine {
             .is_some_and(BackendFamily::supports_prior_context)
     }
 
-    /// Return the resolved Qwen controls, absent for other backends.
-    ///
     /// # Returns
-    /// The user options restored after every readiness probe.
-    pub fn qwen_options(&self) -> Option<&QwenOptions> {
-        self.qwen.as_ref()
-    }
-
-    /// Return the resolved Cohere controls, absent for other backends.
-    ///
-    /// # Returns
-    /// The language hint and transcript mode sent to the native session.
-    pub fn cohere_options(&self) -> Option<&CohereOptions> {
-        self.cohere.as_ref()
+    /// Reportable inference controls for the loaded session.
+    pub fn controls(&self) -> InferenceControls {
+        self.options.controls_for(self.backend_family)
     }
 
     /// Read the version reported by the linked native C API.
@@ -279,32 +261,23 @@ impl Engine {
     }
 }
 
-/// Check that explicitly requested model-specific controls apply to a GGUF model.
-///
-/// Detects the model's backend from its metadata without opening a session, and only when
-/// `requested` is non-empty. It does not check that the file exists; callers validate that first.
-///
-/// # Arguments
-/// * `path` - GGUF model file.
-/// * `requested` - Families whose controls were explicitly supplied, in reporting order.
+/// Inspect the GGUF backend for configuration diagnostics without opening a session.
 ///
 /// # Returns
-/// Success when every requested family's controls apply to the detected backend.
+/// The backend identifier from the GGUF metadata.
 ///
 /// # Errors
-/// Fails if the path is not UTF-8, backend detection fails, or a requested family's controls
-/// belong to a different backend (the message names the detected backend).
-pub fn check_model_controls(path: &Path, requested: &[BackendFamily]) -> Result<()> {
-    if requested.is_empty() {
-        return Ok(());
-    }
-    let path = path.to_str().context("model path is not valid UTF-8")?;
-    let backend = crispasr::Session::detect_backend(path).map_err(anyhow::Error::msg)?;
-    BackendFamily::check_controls(
-        requested,
-        BackendFamily::from_crispasr_str(&backend),
-        Some(&backend),
-    )
+/// Reports a missing file, an invalid path or a metadata detection failure.
+pub fn detect_model_backend(path: &Path) -> Result<String> {
+    validate_model_file(path)?;
+    detect_backend(path.to_str().context("model path is not valid UTF-8")?)
+}
+
+fn detect_backend(path: &str) -> Result<String> {
+    crispasr::Session::detect_backend(path)
+        .map_err(|e| anyhow::anyhow!("crispasr backend detection failed: {e}"))
+        .and_then(validate_detected_backend)
+        .with_context(|| format!("failed to detect backend for model {path}"))
 }
 
 /// Match the native runtime's environment table and integer flag semantics.

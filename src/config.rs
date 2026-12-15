@@ -17,9 +17,8 @@
 
 use anyhow::{bail, Context, Result};
 use parakit::inference::{DeviceMode, InferenceOptions};
-use parakit::models::cohere::{CohereOptions, TranscriptMode};
-use parakit::models::qwen::QwenOptions;
-use parakit::models::{ModelPreset, ModelQuantization};
+use parakit::models::cohere::TranscriptMode;
+use parakit::models::{Language, ModelPreset, ModelQuantization};
 use parakit::rules::{CleaningProfile, UserRule};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -109,11 +108,15 @@ impl ConfigFile {
     }
 
     /// # Returns
-    /// Inference controls from the model configuration sections.
+    /// The shared language and effective backend-specific inference controls.
     pub(crate) fn inference_options(&self) -> InferenceOptions {
         InferenceOptions {
-            qwen: self.qwen.options(),
-            cohere: self.cohere.options(),
+            language: self.daemon.language,
+            qwen_max_new_tokens: self
+                .qwen
+                .max_new_tokens
+                .unwrap_or(InferenceOptions::default().qwen_max_new_tokens),
+            cohere_transcript_mode: self.cohere.transcript_mode.unwrap_or_default(),
         }
     }
 
@@ -155,6 +158,8 @@ pub(crate) struct DaemonConfig {
     pub(crate) model_preset: Option<ModelPreset>,
     /// Preset precision; startup acquires Q8_0 or generates cached Q6_K.
     pub(crate) quantize: Option<ModelQuantization>,
+    /// Source language hint, defaulting to automatic detection.
+    pub(crate) language: Language,
     /// Runtime compute device.
     pub(crate) device: Option<DeviceMode>,
     /// CPU inference threads.
@@ -186,29 +191,14 @@ pub(crate) struct DaemonConfig {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct CohereConfig {
-    /// Supported source language code, or automatic detection.
-    pub(crate) language: Option<String>,
     /// Native transcript style.
-    pub(crate) transcript_mode: TranscriptMode,
-}
-
-impl CohereConfig {
-    /// # Returns
-    /// The configured Cohere controls, including effective defaults.
-    pub(crate) fn options(&self) -> CohereOptions {
-        CohereOptions {
-            language: self.language.clone(),
-            transcript_mode: self.transcript_mode,
-        }
-    }
+    pub(crate) transcript_mode: Option<TranscriptMode>,
 }
 
 /// `[qwen]` settings apply only to Qwen3-ASR sessions.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct QwenConfig {
-    /// Source language code/name; unset or `auto` detects the language.
-    pub(crate) language: Option<String>,
     /// Generated-token budget per native chunk, 1 through 4096.
     pub(crate) max_new_tokens: Option<usize>,
     /// Use recent dictations for the original push-to-talk shortcut.
@@ -220,21 +210,6 @@ pub(crate) struct QwenConfig {
 }
 
 impl QwenConfig {
-    /// Resolve configured controls over the shared Qwen defaults.
-    ///
-    /// # Returns
-    /// The configured Qwen options, including effective defaults.
-    pub(crate) fn options(&self) -> QwenOptions {
-        let mut options = QwenOptions::default();
-        if let Some(language) = &self.language {
-            options.language = Some(language.clone());
-        }
-        if let Some(max_new_tokens) = self.max_new_tokens {
-            options.max_new_tokens = max_new_tokens;
-        }
-        options
-    }
-
     /// # Returns
     /// Whether the original shortcut requests context; disabled by default.
     pub(crate) fn context_on_default_hotkey(&self) -> bool {
@@ -454,6 +429,10 @@ pub(crate) const TEMPLATE: &str = r#"# parakit config.toml
 # Conflicts with model.
 # quantize = "q6_k"
 
+# Source language code or English name, or "auto" for automatic detection.
+# CLI --language overrides it. If the selected model cannot use the hint, Parakit warns and continues.
+# language = "auto"
+
 # Runtime compute device: "auto", "cpu", or "gpu".
 # device = "auto"
 
@@ -493,10 +472,6 @@ pub(crate) const TEMPLATE: &str = r#"# parakit config.toml
 # transcript_history = 10
 
 [qwen]
-# Source language code or English name; auto detects the supported language.
-# Applies only to Qwen3-ASR. CLI --qwen-language overrides it.
-# language = "auto"
-
 # Maximum generated tokens per native chunk, 1 through 4096.
 # Applies only to Qwen3-ASR. CLI --qwen-max-new-tokens overrides it.
 # max_new_tokens = 512
@@ -511,10 +486,6 @@ pub(crate) const TEMPLATE: &str = r#"# parakit config.toml
 # context_max_age_minutes = 10
 
 [cohere]
-# Source language: ar, de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi, zh, or auto.
-# Applies only to Cohere Transcribe 2. CLI --cohere-language overrides it.
-# language = "auto"
-
 # Native transcript style: clean or verbatim. CLI --cohere-transcript-mode overrides it.
 # transcript_mode = "clean"
 
@@ -683,6 +654,15 @@ pub(crate) fn load_from_path(path: &Path) -> Result<ConfigFile> {
     };
 
     let config: ConfigFile = toml::from_str(&raw)
+        .map_err(|error: toml::de::Error| {
+            let misplaced_language = error.message().starts_with("unknown field `language`");
+            let error = anyhow::Error::new(error);
+            if misplaced_language {
+                error.context("move the language setting to [daemon] (daemon.language)")
+            } else {
+                error
+            }
+        })
         .with_context(|| format!("failed to parse config file {}", path.display()))?;
 
     if config
@@ -711,10 +691,8 @@ pub(crate) fn load_from_path(path: &Path) -> Result<ConfigFile> {
         );
     }
     config
-        .qwen
-        .options()
+        .inference_options()
         .validate()
-        .map_err(anyhow::Error::msg)
         .with_context(|| format!("invalid config in {}", path.display()))?;
     let context_age = config.qwen.context_max_age_minutes();
     if context_age == 0 || context_age.checked_mul(60).is_none() {
@@ -723,13 +701,6 @@ pub(crate) fn load_from_path(path: &Path) -> Result<ConfigFile> {
             path.display()
         );
     }
-    config
-        .cohere
-        .options()
-        .validate()
-        .map_err(anyhow::Error::msg)
-        .with_context(|| format!("invalid config in {}", path.display()))?;
-
     // Checked here so the daemon never fetches or opens a model it would then refuse.
     if config
         .daemon

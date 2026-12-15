@@ -254,18 +254,9 @@ pub(crate) struct StatusDetail {
     /// Explicit preset selection, absent for a local model path.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) model_preset: Option<String>,
-    /// Effective canonical Qwen language, including `auto`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) qwen_language: Option<String>,
-    /// Effective per-chunk Qwen generation budget.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) qwen_max_new_tokens: Option<usize>,
-    /// Effective Cohere language code, including `auto`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) cohere_language: Option<String>,
-    /// Effective Cohere transcript style, `clean` or `verbatim`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) cohere_transcript_mode: Option<String>,
+    /// Native settings applied to the active backend.
+    #[serde(flatten)]
+    pub(crate) controls: parakit::inference::InferenceControls,
     /// Model dtype/size label.
     pub(crate) dtype: String,
     /// Resolved runtime compute device summary.
@@ -304,14 +295,8 @@ pub(crate) struct DaemonInfo {
     pub(crate) model_name: String,
     /// Explicit preset selection, absent for a local model path.
     pub(crate) model_preset: Option<String>,
-    /// Effective canonical Qwen language, including `auto`.
-    pub(crate) qwen_language: Option<String>,
-    /// Effective per-chunk Qwen generation budget.
-    pub(crate) qwen_max_new_tokens: Option<usize>,
-    /// Effective Cohere language code, including `auto`.
-    pub(crate) cohere_language: Option<String>,
-    /// Effective Cohere transcript style, `clean` or `verbatim`.
-    pub(crate) cohere_transcript_mode: Option<&'static str>,
+    /// Native settings applied to the active backend.
+    pub(crate) controls: parakit::inference::InferenceControls,
     /// Model dtype/size label.
     pub(crate) dtype: String,
     /// Selected microphone summary.
@@ -582,10 +567,7 @@ impl SharedState {
                 mic: info.mic_summary.clone(),
                 model: info.model_name.clone(),
                 model_preset: info.model_preset.clone(),
-                qwen_language: info.qwen_language.clone(),
-                qwen_max_new_tokens: info.qwen_max_new_tokens,
-                cohere_language: info.cohere_language.clone(),
-                cohere_transcript_mode: info.cohere_transcript_mode.map(str::to_owned),
+                controls: info.controls.clone(),
                 dtype: info.dtype.clone(),
                 device: info.device.clone(),
                 backend: info.backend.clone(),

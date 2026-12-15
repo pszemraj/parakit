@@ -24,10 +24,8 @@ fn loaded_qwen_restores_budget_and_recovers_after_incomplete_decode() {
     .unwrap()
     .samples;
     let options = InferenceOptions {
-        qwen: QwenOptions {
-            language: Some("en".into()),
-            max_new_tokens: 1,
-        },
+        language: "en".parse().unwrap(),
+        qwen_max_new_tokens: 1,
         ..InferenceOptions::default()
     };
     let engine = Engine::open_with_options(model, 8, DeviceMode::Cpu, &options).unwrap();

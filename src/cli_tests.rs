@@ -2,6 +2,7 @@
 
 use super::*;
 use clap::ValueEnum;
+use parakit::models::{cohere::TranscriptMode, BackendFamily};
 
 fn start_from(args: &[&str]) -> StartCli {
     let mut full = vec!["start"];
@@ -45,7 +46,7 @@ fn startup_options_are_recognized_as_settings_for_a_new_instance() {
         &["--paste-mode", "direct"],
         &["--threads", "2"],
         &["--no-sounds"],
-        &["--qwen-language", "en"],
+        &["--language", "en"],
         &["--cohere-transcript-mode", "verbatim"],
         &["--keep-trailing-period"],
         &["--quantize", "q6_k"],
@@ -65,7 +66,7 @@ fn startup_options_are_recognized_as_settings_for_a_new_instance() {
 fn preset_selection_overrides_the_other_config_selection_kind() {
     let mut config = ConfigFile::default();
     config.daemon.model = Some(PathBuf::from("configured.gguf"));
-    let start = start_from(&["--model-preset", "qwen3-asr-1.7b", "--qwen-language", "fil"]);
+    let start = start_from(&["--model-preset", "qwen3-asr-1.7b", "--language", "fil"]);
     assert_eq!(
         start.effective_model_selection(&config).unwrap(),
         ModelSelection::Preset(ModelPreset::Qwen3Asr17b)
@@ -73,11 +74,9 @@ fn preset_selection_overrides_the_other_config_selection_kind() {
     assert_eq!(
         start
             .effective_inference_options(&config)
-            .unwrap()
-            .qwen
-            .normalized_language()
-            .unwrap(),
-        Some("Filipino".to_owned())
+            .language
+            .hint_for(Some(BackendFamily::Qwen3)),
+        Some("Filipino")
     );
     config.daemon.model = None;
     config.daemon.model_preset = Some(ModelPreset::ParakeetRedux);
@@ -90,40 +89,43 @@ fn preset_selection_overrides_the_other_config_selection_kind() {
 }
 
 #[test]
-fn qwen_controls_prefer_cli_and_validate_before_acquisition() {
+fn model_controls_prefer_cli_and_validate_before_acquisition() {
     let mut config = ConfigFile::default();
     assert_eq!(
-        start_from(&[])
-            .effective_inference_options(&config)
-            .unwrap(),
+        start_from(&[]).effective_inference_options(&config),
         InferenceOptions::default()
     );
-    config.qwen.language = Some("de".to_owned());
+    config.daemon.language = "de".parse().unwrap();
     config.qwen.max_new_tokens = Some(1024);
+    config.cohere.transcript_mode = Some(TranscriptMode::Verbatim);
+    let configured = start_from(&[]).effective_inference_options(&config);
+    assert_eq!(configured.language.code(), "de");
+    assert_eq!(configured.qwen_max_new_tokens, 1024);
+    assert_eq!(configured.cohere_transcript_mode, TranscriptMode::Verbatim);
+    let start = start_from(&[
+        "--language",
+        "yue",
+        "--qwen-max-new-tokens",
+        "4096",
+        "--cohere-transcript-mode",
+        "clean",
+    ]);
+    let options = start.effective_inference_options(&config);
     assert_eq!(
-        start_from(&[])
-            .effective_inference_options(&config)
-            .unwrap()
-            .qwen
-            .max_new_tokens,
-        1024
+        options.language.hint_for(Some(BackendFamily::Qwen3)),
+        Some("Cantonese")
     );
-    let start = start_from(&["--qwen-language", "yue", "--qwen-max-new-tokens", "4096"]);
-    let options = start.effective_inference_options(&config).unwrap().qwen;
-    assert_eq!(
-        options.normalized_language().unwrap(),
-        Some("Cantonese".to_owned())
-    );
-    assert_eq!(options.max_new_tokens, 4096);
-    let options = start_from(&["--qwen-language", "auto"])
-        .effective_inference_options(&config)
-        .unwrap()
-        .qwen;
-    assert_eq!(options.normalized_language().unwrap(), None);
-    assert_eq!(options.max_new_tokens, 1024);
+    assert_eq!(options.qwen_max_new_tokens, 4096);
+    assert_eq!(options.cohere_transcript_mode, TranscriptMode::Clean);
+    let options = start_from(&["--language", " AUTO "]).effective_inference_options(&config);
+    assert_eq!(options.language.code(), "auto");
+    assert_eq!(options.qwen_max_new_tokens, 1024);
     for args in [
+        vec!["start", "--language", "en-US"],
+        vec!["start", "--language", ""],
+        vec!["start", "--cohere-transcript-mode", "raw"],
         vec!["start", "--model", "a", "--model-preset", "parakeet-v3"],
-        vec!["start", "--qwen-language", "unsupported"],
+        vec!["start", "--language", "unsupported"],
         vec!["start", "--qwen-max-new-tokens", "0"],
         vec!["start", "--qwen-max-new-tokens", "4097"],
         vec!["fetch", "--model-preset", "parakeet-ultra", "owner/repo"],
@@ -144,42 +146,42 @@ fn qwen_controls_prefer_cli_and_validate_before_acquisition() {
 }
 
 #[test]
-fn cohere_controls_follow_cli_precedence_and_require_a_cohere_model() {
+fn only_inapplicable_explicit_flags_and_forced_language_warn_at_startup() {
     let mut config = ConfigFile::default();
-    config.daemon.model_preset = Some(ModelPreset::CohereTranscribe2Nano);
-    config.cohere.language = Some("de".to_owned());
-    config.cohere.transcript_mode = TranscriptMode::Verbatim;
-
-    let start = start_from(&[]);
-    let configured = start.effective_inference_options(&config).unwrap().cohere;
-    assert_eq!(
-        configured.normalized_language().unwrap().as_deref(),
-        Some("de")
-    );
-    assert_eq!(configured.transcript_mode, TranscriptMode::Verbatim);
-
-    let start = start_from(&[
-        "--cohere-language",
-        " AUTO ",
+    config.daemon.language = "Russian".parse().unwrap();
+    config.qwen.max_new_tokens = Some(1024);
+    config.cohere.transcript_mode = Some(TranscriptMode::Verbatim);
+    let warnings = |flags: &[&str], backend| {
+        let start = start_from(flags);
+        let options = start.effective_inference_options(&config);
+        let mut warnings = Vec::new();
+        start
+            .model_args
+            .warn_ignored(&options, backend, |message| warnings.push(message));
+        warnings
+    };
+    assert!(warnings(&[], "qwen3").is_empty());
+    for backend in ["cohere_v2", "parakeet", "unknown"] {
+        let messages = warnings(&[], backend);
+        assert_eq!(messages.len(), 1);
+        assert!(messages[0].contains("daemon.language ru"));
+        assert!(warnings(&["--language", "auto"], backend).is_empty());
+    }
+    let flags = [
+        "--language",
+        "English",
+        "--qwen-max-new-tokens",
+        "512",
         "--cohere-transcript-mode",
         "clean",
-    ]);
-    assert_eq!(
-        start.checked_model_selection(&config).unwrap(),
-        ModelSelection::Preset(ModelPreset::CohereTranscribe2Nano)
-    );
-    let effective = start.effective_inference_options(&config).unwrap().cohere;
-    assert_eq!(effective.normalized_language().unwrap(), None);
-    assert_eq!(effective.transcript_mode, TranscriptMode::Clean);
-    config.daemon.model_preset = Some(ModelPreset::ParakeetUltra);
-    assert!(start.checked_model_selection(&config).is_err());
-
-    for (flag, value) in [
-        ("--cohere-language", "en-US"),
-        ("--cohere-transcript-mode", "raw"),
-    ] {
-        assert!(Cli::try_parse_from(["parakit", "start", flag, value]).is_err());
-    }
+    ];
+    let messages = warnings(&flags, "parakeet");
+    assert_eq!(messages.len(), 3);
+    assert!(messages[0].contains("--language en"));
+    assert!(messages[1].contains("--qwen-max-new-tokens"));
+    assert!(messages[2].contains("--cohere-transcript-mode"));
+    assert_eq!(warnings(&flags, "qwen3").len(), 1);
+    assert_eq!(warnings(&flags, "cohere_v2").len(), 1);
 }
 
 #[test]
@@ -219,7 +221,7 @@ fn every_preset_accepts_explicit_source_rebuilding() {
 fn bare_start_parses_to_default_start_cli() {
     match Cli::parse_from(["parakit", "start"]).command {
         Some(Commands::Start(start)) => {
-            assert_eq!(start.model, None);
+            assert_eq!(start.model_args.model, None);
             assert!(!start.no_cleaning);
             assert!(start.cleaning_overrides.disable_rule.is_empty());
         }

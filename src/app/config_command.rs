@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::cli::{ConfigCli, ConfigCommand};
+use crate::daemon::logging::{LogLevel, Logger};
 use std::io::Write as _;
 
 /// Run a `config` subcommand, defaulting to `show` when none is given.
@@ -74,6 +75,65 @@ fn init_config_file(force: bool, quiet: bool) -> Result<()> {
     Ok(())
 }
 
+/// Check explicit model preferences without fetching weights or opening a session.
+fn warn_inactive_settings(config: &ConfigFile) {
+    let log = Logger::new(LogLevel::Quiet);
+    let backend = match &config.daemon.model {
+        Some(path) => match inspect_model_backend(path) {
+            Ok(backend) => backend,
+            Err(error) => {
+                log.warn(format!(
+                    "could not check model backend for {}: {error:#}",
+                    path.display()
+                ));
+                return;
+            }
+        },
+        None => config
+            .daemon
+            .model_preset
+            .unwrap_or_default()
+            .backend()
+            .to_string(),
+    };
+    let family = BackendFamily::from_crispasr_str(&backend);
+    let mut inactive = Vec::new();
+    if config.daemon.language.ignored_by(family) {
+        inactive.push("daemon.language");
+    }
+    let qwen = &config.qwen;
+    if family != Some(BackendFamily::Qwen3) {
+        for (key, present) in [
+            ("qwen.max_new_tokens", qwen.max_new_tokens.is_some()),
+            (
+                "qwen.context_on_default_hotkey",
+                qwen.context_on_default_hotkey.is_some(),
+            ),
+            ("qwen.context_dictations", qwen.context_dictations.is_some()),
+            (
+                "qwen.context_max_age_minutes",
+                qwen.context_max_age_minutes.is_some(),
+            ),
+        ] {
+            if present {
+                inactive.push(key);
+            }
+        }
+    }
+    if family != Some(BackendFamily::CohereV2) && config.cohere.transcript_mode.is_some() {
+        inactive.push("cohere.transcript_mode");
+    }
+    if family.is_some_and(BackendFamily::supports_prior_context) && config.hotkey.context_fallback {
+        inactive.push("hotkey.context_fallback");
+    }
+    if !inactive.is_empty() {
+        log.warn(format!(
+            "inactive settings for {backend}: {}",
+            inactive.join(", ")
+        ));
+    }
+}
+
 /// Print the resolved config path and effective merged values.
 ///
 /// # Errors
@@ -83,7 +143,7 @@ fn init_config_file(force: bool, quiet: bool) -> Result<()> {
 fn print_config_show(quiet: bool) -> Result<()> {
     let path = config::config_path()?;
     let config = config::load()?;
-    // Quiet suppresses the report, not path resolution or config validation.
+    warn_inactive_settings(&config);
     if quiet {
         return Ok(());
     }
@@ -92,6 +152,7 @@ fn print_config_show(quiet: bool) -> Result<()> {
     outln!("  path: {}", path.display())?;
     outln!("  exists: {}", path.is_file())?;
     outln!("  daemon:")?;
+    outln!("    language: {}", config.daemon.language.code())?;
     outln!(
         "    model: {}",
         config
@@ -180,16 +241,9 @@ fn print_config_show(quiet: bool) -> Result<()> {
                 config.daemon.effective_transcript_history()
             ))
     )?;
-    let qwen = config.qwen.options();
+    let options = config.inference_options();
     outln!("  qwen:")?;
-    outln!(
-        "    language: {}",
-        qwen.normalized_language()
-            .map_err(anyhow::Error::msg)?
-            .as_deref()
-            .unwrap_or("auto")
-    )?;
-    outln!("    max_new_tokens: {}", qwen.max_new_tokens)?;
+    outln!("    max_new_tokens: {}", options.qwen_max_new_tokens)?;
     outln!(
         "    context_on_default_hotkey: {}",
         config.qwen.context_on_default_hotkey()
@@ -202,17 +256,11 @@ fn print_config_show(quiet: bool) -> Result<()> {
         "    context_max_age_minutes: {}",
         config.qwen.context_max_age_minutes()
     )?;
-    let cohere = config.cohere.options();
     outln!("  cohere:")?;
     outln!(
-        "    language: {}",
-        cohere
-            .normalized_language()
-            .map_err(anyhow::Error::msg)?
-            .as_deref()
-            .unwrap_or("auto")
+        "    transcript_mode: {}",
+        options.cohere_transcript_mode.as_str()
     )?;
-    outln!("    transcript_mode: {}", cohere.transcript_mode.as_str())?;
     outln!("  cleaning:")?;
     outln!("    enabled: {}", config.cleaning.enabled())?;
     outln!("    profile: {}", config.cleaning.effective_profile())?;
