@@ -25,41 +25,33 @@ use super::clipboard_restore::{ClipboardRestorePlan, PlatformClipboardRestoreGat
 #[cfg(target_os = "linux")]
 use super::FocusVerification;
 
-#[path = "clipboard_guard.rs"]
 mod clipboard_guard;
 
-#[path = "clipboard_store.rs"]
 mod clipboard_store;
 #[cfg(target_os = "linux")]
 use clipboard_store::clipboard_content_unavailable;
 pub(crate) use clipboard_store::{ClipboardSnapshot, ClipboardStore, SystemClipboard};
 
-#[path = "focus_snapshot.rs"]
 mod focus_snapshot;
 #[cfg(target_os = "linux")]
 use focus_snapshot::linux_current_input_focus;
 pub(crate) use focus_snapshot::{FocusSnapshot, FocusSource};
 
-#[path = "paste_transaction.rs"]
 mod paste_transaction;
 use paste_transaction::{paste_with_clipboard_swap_guarded, stage_text_without_paste};
 
 #[cfg(target_os = "linux")]
-#[path = "inject_smoke.rs"]
 mod inject_smoke;
 
 #[cfg(target_os = "windows")]
-#[path = "windows_paste_smoke.rs"]
 mod windows_paste_smoke;
 
 #[cfg(target_os = "linux")]
-#[path = "direct.rs"]
 mod direct;
 #[cfg(target_os = "linux")]
 pub(crate) use direct::DirectTypingFailure;
 
 #[cfg(target_os = "linux")]
-#[path = "x11_paste.rs"]
 mod x11_paste;
 #[cfg(target_os = "linux")]
 use super::x11::wait_for_modifier_release;
@@ -855,5 +847,4 @@ fn clipboard_restore_delay() -> Duration {
 }
 
 #[cfg(test)]
-#[path = "inject_tests.rs"]
 mod inject_tests;

@@ -1,9 +1,24 @@
 //! WAV validation through the production worker, including idle reloads.
 
-use super::*;
+use super::start::{build_cli_cleaner, open_cli_engine, OpenedEngine};
+use crate::cli::{Cli, StartCli};
+use crate::config::ConfigFile;
+use crate::daemon;
+use crate::daemon::logging::{LogLevel, Logger};
 use crate::daemon::model_lifecycle::{idle_timeout, Residency};
+use crate::daemon::notifications::Notifier;
+use crate::daemon::sounds::Sounds;
+use crate::daemon::worker::{
+    spawn_worker, WorkerCtx, WorkerEvent, WorkerSettings, WORKER_QUEUE_CAPACITY,
+};
+use anyhow::{Context, Result};
+use crossbeam_channel::bounded;
 use parakit::audio_file::prepare_wav_for_model;
+use std::num::NonZeroUsize;
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::thread;
+use std::time::{Duration, Instant};
 
 /// Run one or more acknowledged WAV dictations without microphone or insertion.
 ///

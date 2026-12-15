@@ -20,7 +20,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
 #[cfg(any(unix, target_os = "windows"))]
-use super::preflight;
+use super::instance;
 #[cfg(any(unix, target_os = "windows"))]
 use super::{
     inject::{FocusSource, PasteMode},

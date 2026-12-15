@@ -75,7 +75,7 @@ The fetch dispatcher selects hosted download, local quantization, or checkpoint 
 
 | Path | Responsibility |
 | --- | --- |
-| `src/{main,cli,app}.rs` | Binary entrypoint, CLI definitions and precedence merge, command dispatch, daemon setup, and batch PTT simulation helper. |
+| `src/{main,cli,app}.rs` | Binary entrypoint, CLI definitions and precedence merge, and command dispatch. |
 | `src/output.rs` | Command output on stdout that ends quietly when its reader closes the pipe. |
 | `src/config.rs` | `config.toml` path resolution, parsing, validation, and template. |
 | `src/daemon/desktop/hotkey.rs`, `src/daemon/desktop/hotkey/{linux,macos}.rs` | Hotkey backends and hotkey state helpers. |
@@ -87,6 +87,7 @@ The fetch dispatcher selects hosted download, local quantization, or checkpoint 
 | `src/daemon/worker/insertion.rs` | Paste sanitizer, focus guard, clipboard fallback, and insertion reporting. |
 | `src/daemon/{model_lifecycle,engine_runtime}.rs` | Activity admission, session residency, and the shared open/warmup recipe. |
 | `src/daemon/worker_shutdown.rs` | Worker lifetime and bounded IPC shutdown handshake. |
+| `src/app/start.rs` | Daemon startup, replacement preflight and worker setup. |
 | `src/app/simulation.rs` | Acknowledged WAV dictations and configured idle/reload validation. |
 | `src/app/config_command.rs` | `parakit config` subcommands: show, path, init, and edit. |
 | `src/app/cache_command.rs` | `parakit cache` listing and directory commands. |
@@ -95,9 +96,10 @@ The fetch dispatcher selects hosted download, local quantization, or checkpoint 
 | `src/daemon/desktop/linux_insertion.rs` | Linux insertion-backend selection and recording target capture independent of clipboard paste mode. |
 | `src/daemon/ipc.rs`, `src/daemon/ipc/{client,restart,unix_socket,windows_pipe}.rs` | Local control protocol, transcript ring buffer, restart coordination, control client, and platform transports. |
 | `src/daemon/ipc/{history,history_picker}.rs` | Prior-context selection, full-text lookup/copy by daemon-session and entry reference, and the terminal picker. |
-| `src/daemon/desktop/windows_{clipboard_history,focus,input,paste_smoke,security}.rs` | Windows clipboard-history acknowledgement, foreground checks, `SendInput` helpers, deep paste smoke test, and privilege diagnostics. |
+| `src/daemon/desktop/windows_{clipboard_history,focus,input,security}.rs` | Windows clipboard-history acknowledgement, foreground checks, `SendInput` helpers, and privilege diagnostics. |
+| `src/daemon/instance.rs` | Singleton lock, runtime directory and control socket path. |
 | `src/daemon/{preflight,preflight_ibus}.rs`, `src/daemon/desktop/{session,wsl}.rs` | Startup checks and desktop session discovery. |
-| `src/daemon/audio/{alsa.rs,alsa_silence.c}`, `src/daemon/desktop/{x11,inject_smoke}.rs`, `src/daemon/macos/` | ALSA diagnostics, X11 helpers, and macOS permission, focus, input, and deep diagnostics. |
+| `src/daemon/audio/{alsa.rs,alsa_silence.c}`, `src/daemon/desktop/x11.rs`, `src/daemon/macos/` | ALSA diagnostics, X11 helpers, and macOS permission, focus, input, and deep diagnostics. |
 | `src/daemon/{logging,notifications,sounds}.rs` | Runtime logging, desktop notifications, and generated audio cues. |
 | `src/daemon/{stderr,subprocess}.rs` | Native stderr suppression and the reload loader-line filter, and bounded waits for desktop helper commands. |
 | `src/fetch/` | Preset Q8_0 downloads, hosted and locally prepared Q6_K, Hugging Face repo and direct-URL sources, source rebuilds, and explicit `--sha256` checks. |
@@ -117,7 +119,7 @@ The fetch dispatcher selects hosted download, local quantization, or checkpoint 
 | `src/rules/{numbers,number_guards,number_labels,number_quantities,number_versions,number_words}.rs` | Shared numeric tokenization and rendering, quantity extents and connected bounds, protected quantities, calendar years, versions, and number-word/unit vocabulary. |
 | `src/rules/stutters.rs` | Adjacent repeated-word collapsing and configured repetition exceptions. |
 | `src/rules/phrase_breaks.rs` | Filled pauses and function-word punctuation repair. |
-| `src/daemon/desktop/{inject,focus_snapshot,clipboard_store,paste_transaction,clipboard_guard,x11_paste,direct,clipboard_restore}.rs` | Insertion contract and injector, focus snapshots, clipboard backend and snapshots, the guarded paste transaction and change detection, X11/XTest paste chord, guarded direct insertion, and restore timing. |
+| `src/daemon/desktop/{inject,clipboard_restore}.rs`, `src/daemon/desktop/inject/` | Insertion contract and injector, focus snapshots, clipboard backend and snapshots, the guarded paste transaction and change detection, X11/XTest paste chord, guarded direct insertion, restore timing, and desktop insertion probes. |
 | `src/data_log.rs` | JSONL transcription and insertion-outcome logging. |
 | `src/audio_file.rs` | WAV decoding and mono mixing; shared Rubato target-rate resampler used by file input and live capture on every platform. See [microphone behavior](../running.md#microphone). |
 | `examples/transcribe_file.rs` | Raw file-based inference smoke and quality checks. |
@@ -135,6 +137,6 @@ Any failed required startup or preflight step stops the process. This includes c
 
 The daemon reports runtime failures and continues when possible. See [insertion outcomes](../logging.md#insertion-outcomes) for delivery and uncertainty.
 
-`ClipboardSnapshot` in [`clipboard_store.rs`](../../src/daemon/desktop/clipboard_store.rs) owns capture, restoration, and exact payload comparison. Production restoration consumes the saved value and checks ownership through `StagedClipboard`. Diagnostic restoration borrows the snapshot for cleanup retries. [macOS deep diagnostics](../macos-desktop.md#doctor---deep)
+`ClipboardSnapshot` in [`clipboard_store.rs`](../../src/daemon/desktop/inject/clipboard_store.rs) owns capture, restoration, and exact payload comparison. Production restoration consumes the saved value and checks ownership through `StagedClipboard`. Diagnostic restoration borrows the snapshot for cleanup retries. [macOS deep diagnostics](../macos-desktop.md#doctor---deep)
 
 `PasteReport` describes transaction results and acknowledgement telemetry. `InsertReport` adds worker policy, direct-typing progress, and degraded-outcome diagnostics. Staging uses one `From<StageOutcome>` conversion into paste telemetry; the worker retains separate notifications, history, and alert decisions. The serialized fields and outcome meanings are in [logging](../logging.md#insertion-record-fields).

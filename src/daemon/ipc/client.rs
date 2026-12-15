@@ -230,7 +230,7 @@ fn wait_for_daemon_stop(mut deadline: Instant, stop_pending: bool) -> Result<()>
         // An absent endpoint can mean startup, not just teardown. Deliver the
         // pending stop within a bounded discovery window, then allow the
         // daemon its full existing worker/insertion shutdown budget.
-        while preflight::singleton_lock_held()? && Instant::now() < deadline {
+        while instance::singleton_lock_held()? && Instant::now() < deadline {
             match send_command(&IpcCommand::Stop) {
                 Ok(IpcResponse::Ok { .. }) => {
                     deadline = Instant::now()
@@ -247,7 +247,7 @@ fn wait_for_daemon_stop(mut deadline: Instant, stop_pending: bool) -> Result<()>
             thread::sleep(STOP_LOCK_POLL);
         }
     }
-    wait_for_daemon_stop_with_probe(deadline, preflight::singleton_lock_held)
+    wait_for_daemon_stop_with_probe(deadline, instance::singleton_lock_held)
 }
 
 #[cfg(any(unix, target_os = "windows"))]
@@ -311,7 +311,7 @@ fn daemon_not_running_disposition(
 #[cfg(any(unix, target_os = "windows"))]
 fn handle_daemon_not_running(command: &IpcCommand, quiet: bool, deadline: Instant) -> Result<()> {
     let singleton_held = if matches!(command, IpcCommand::Status | IpcCommand::Stop) {
-        preflight::singleton_lock_held().context("probe existing daemon singleton lock")?
+        instance::singleton_lock_held().context("probe existing daemon singleton lock")?
     } else {
         false
     };

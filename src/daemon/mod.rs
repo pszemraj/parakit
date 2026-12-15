@@ -8,6 +8,8 @@ pub(crate) mod desktop;
 pub(crate) mod engine_runtime;
 /// Shared user-facing hotkey diagnostics.
 pub(crate) mod hotkey_help;
+/// Owns the per-user daemon lock and runtime paths.
+pub(crate) mod instance;
 /// Coordinates single-instance daemon IPC.
 pub(crate) mod ipc;
 /// Writes transcript logs and runtime event records.
