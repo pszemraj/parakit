@@ -55,6 +55,8 @@ mod windows_artifacts;
 mod windows_cuda;
 #[path = "build/windows_manifest.rs"]
 mod windows_manifest;
+#[path = "build/windows_runtime.rs"]
+mod windows_runtime;
 
 fn main() {
     println!("cargo:rerun-if-env-changed=CRISPASR_LIB_DIR");
@@ -82,6 +84,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build/windows_openblas.rs");
     println!("cargo:rerun-if-changed=build/windows_manifest.rs");
     println!("cargo:rerun-if-changed=build/windows_cuda.rs");
+    println!("cargo:rerun-if-changed=build/windows_runtime.rs");
     println!("cargo:rerun-if-changed=build/windows_artifacts.rs");
 
     let bundled = cargo_feature("bundled");

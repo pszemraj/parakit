@@ -1,6 +1,9 @@
 //! Integration coverage for Windows CUDA runtime DLL layout detection.
 
 mod common;
+#[path = "../build/windows_runtime.rs"]
+mod windows_runtime;
+use windows_runtime::remove_runtime_dlls;
 #[path = "../build/windows_cuda.rs"]
 mod windows_cuda;
 
@@ -8,7 +11,7 @@ use std::fs;
 
 use windows_cuda::{
     cuda_external_dll_names, cuda_runtime_dirs, derive_cuda_external_dll_names,
-    discover_cuda_external_dll_names, is_cuda_external_dll_name, remove_cuda_external_dlls,
+    discover_cuda_external_dll_names, is_cuda_external_dll_name,
 };
 
 #[test]
@@ -146,7 +149,8 @@ fn removes_only_staged_cuda_external_runtime_dlls() {
         ],
     );
 
-    remove_cuda_external_dlls(&bin).expect("stale CUDA runtime DLLs should be removed");
+    remove_runtime_dlls(&bin, is_cuda_external_dll_name)
+        .expect("stale CUDA runtime DLLs should be removed");
 
     assert!(!bin.join("cudart64_12.dll").exists());
     assert!(!bin.join("cublas64_12.dll").exists());

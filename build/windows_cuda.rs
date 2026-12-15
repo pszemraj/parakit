@@ -3,8 +3,8 @@
 //! The helper is kept outside `build.rs` so version and directory probing can
 //! be tested without running the full native build script.
 
+use super::windows_runtime::dll_names;
 use std::cmp::Ordering;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 const CUDA_RUNTIME_DLL_PREFIXES: &[&str] = &["cudart64_", "cublas64_", "cublaslt64_"];
@@ -64,19 +64,11 @@ pub(crate) fn derive_cuda_external_dll_names(toolkit_version: &str) -> Vec<Strin
 ///
 /// Stable, de-duplicated DLL file names discovered from the toolkit root.
 pub(crate) fn discover_cuda_external_dll_names(cuda_path: &Path) -> Vec<String> {
-    let mut names = Vec::new();
-    for runtime_dir in cuda_runtime_dirs(cuda_path) {
-        let Ok(entries) = fs::read_dir(&runtime_dir) else {
-            continue;
-        };
-        names.extend(
-            entries
-                .flatten()
-                .filter_map(|entry| entry.file_name().into_string().ok())
-                .filter(|name| is_cuda_external_dll_name(name) && runtime_dir.join(name).is_file()),
-        );
-    }
-    sort_cuda_runtime_dll_names(&mut names);
+    let mut names: Vec<_> = cuda_runtime_dirs(cuda_path)
+        .into_iter()
+        .flat_map(|dir| dll_names(&dir, is_cuda_external_dll_name))
+        .collect();
+    names.sort_by(|a, b| compare_cuda_runtime_dll_names(a, b));
     names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
     names
 }
@@ -107,33 +99,6 @@ pub(crate) fn is_cuda_external_dll_name(file_name: &str) -> bool {
         && CUDA_RUNTIME_DLL_PREFIXES
             .iter()
             .any(|prefix| lower.starts_with(prefix))
-}
-
-/// Remove external CUDA runtime DLLs from a reused bundle staging directory.
-///
-/// # Returns
-///
-/// `Ok(())` after all matching DLLs have been removed.
-///
-/// # Errors
-///
-/// Returns an error when the directory cannot be read or a matching DLL cannot
-/// be removed.
-pub(crate) fn remove_cuda_external_dlls(dir: &Path) -> std::io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
-        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-            continue;
-        };
-        if path.is_file() && is_cuda_external_dll_name(name) {
-            fs::remove_file(path)?;
-        }
-    }
-    Ok(())
-}
-
-fn sort_cuda_runtime_dll_names(names: &mut [String]) {
-    names.sort_by(|a, b| compare_cuda_runtime_dll_names(a, b));
 }
 
 fn compare_cuda_runtime_dll_names(a: &str, b: &str) -> Ordering {

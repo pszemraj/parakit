@@ -20,3 +20,4 @@
 !/build/windows_cuda.rs
 !/build/windows_manifest.rs
 !/build/windows_artifacts.rs
+!/build/windows_runtime.rs
