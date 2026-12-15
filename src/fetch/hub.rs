@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 use super::{net, FetchOptions, FetchSource};
+use crate::models::ModelPreset;
 
 /// A parsed Hugging Face repo specification: `owner/repo` or
 /// `owner/repo@revision`.
@@ -90,7 +91,7 @@ fn invalid_source_error(input: &str) -> anyhow::Error {
 ///
 /// # Returns
 ///
-/// [`FetchSource::HostedQ8`] when `source` is absent, otherwise
+/// [`FetchSource::Preset`] for the default preset when `source` is absent, otherwise
 /// [`FetchSource::HubRepo`] or [`FetchSource::Url`] depending on how
 /// `source` classifies.
 ///
@@ -104,7 +105,7 @@ pub fn source_from_cli(
     sha256: Option<String>,
 ) -> Result<FetchSource> {
     let Some(source) = source else {
-        return Ok(FetchSource::HostedQ8);
+        return Ok(FetchSource::Preset(ModelPreset::default()));
     };
 
     match classify_source(&source)? {
@@ -583,9 +584,12 @@ mod tests {
     }
 
     #[test]
-    fn source_from_cli_defaults_to_hosted_q8() {
+    fn source_from_cli_defaults_to_the_application_preset() {
         let source = source_from_cli(None, None, None).unwrap();
-        assert_eq!(source, FetchSource::HostedQ8);
+        assert_eq!(
+            source,
+            FetchSource::Preset(ModelPreset::CohereTranscribe2Nano)
+        );
     }
 
     #[test]

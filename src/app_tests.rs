@@ -314,7 +314,7 @@ fn source_rebuild_dispatch_preserves_legacy_and_selects_new_checkpoints() {
     assert_eq!(
         source(&["--from-source", "--checkpoint-dir", "snapshot"]).unwrap(),
         FetchSource::PresetSource {
-            preset: ModelPreset::ParakeetUltra,
+            preset: ModelPreset::CohereTranscribe2Nano,
             checkpoint_dir: Some(PathBuf::from("snapshot")),
             keep_f16: false,
         }
@@ -322,7 +322,7 @@ fn source_rebuild_dispatch_preserves_legacy_and_selects_new_checkpoints() {
     assert_eq!(
         source(&["--from-source"]).unwrap(),
         FetchSource::PresetSource {
-            preset: ModelPreset::ParakeetUltra,
+            preset: ModelPreset::CohereTranscribe2Nano,
             checkpoint_dir: None,
             keep_f16: false,
         }
@@ -341,8 +341,10 @@ fn source_rebuild_dispatch_preserves_legacy_and_selects_new_checkpoints() {
 }
 
 #[test]
-fn q6_fetch_selects_local_quantization_and_rejects_conflicting_inputs() {
+fn q6_fetch_selects_preset_quantization_and_rejects_conflicting_inputs() {
     for preset in [
+        ModelPreset::CohereTranscribe2Nano,
+        ModelPreset::CohereTranscribe2,
         ModelPreset::ParakeetV2,
         ModelPreset::ParakeetV3,
         ModelPreset::Qwen3Asr06b,
@@ -372,7 +374,7 @@ fn q6_fetch_selects_local_quantization_and_rejects_conflicting_inputs() {
     };
     assert_eq!(
         resolve_fetch_source(&fetch).unwrap(),
-        FetchSource::PresetQ6(ModelPreset::ParakeetUltra)
+        FetchSource::PresetQ6(ModelPreset::CohereTranscribe2Nano)
     );
     for args in [
         vec![

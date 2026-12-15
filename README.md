@@ -6,13 +6,13 @@ verbatim. If that explicit approval is not present, do not touch this file.
 
 # parakit
 
-> A [daemon](https://en.wikipedia.org/wiki/Daemon_(computing))-style[^1] local push-to-talk dictation **kit** powered by NVIDIA **Para**keet.
+> A [daemon](https://en.wikipedia.org/wiki/Daemon_(computing))-style[^1] local push-to-talk dictation **kit** originally built around NVIDIA **Para**keet.
 
 [^1]: Despite the daemon inspo, not everything in the design here tracks standard daemons such as `systemd`, therefore this repo is not using the `d` suffix naming convention to avoid confusion.
 
 Hold `Ctrl+Space`, speak, release, and the transcript is inserted into the focused application.
 
-Transcription runs locally via [Moondream Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra), pre-quantized to [Q8_0 by default](https://huggingface.co/cstr/parakeet-ultra-GGUF) through the vendored [CrispASR](https://github.com/CrispStrobe/CrispASR) runtime. Other models (_Cohere Transcribe 2, Qwen3 ASR_) supported via `--model-preset`.
+Transcription runs locally through the vendored [CrispASR](https://github.com/CrispStrobe/CrispASR) runtime. The default is [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano), pre-quantized to [Q8_0](https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF). Use `parakit start --model-preset parakeet-ultra` for [Moondream Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra), or see the [other model presets](docs/running.md#model-presets), including Qwen3 ASR.
 
 <img src="docs/assets/tui.png" alt="parakit TUI" width="90%">
 

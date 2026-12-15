@@ -146,7 +146,7 @@ For allocations that persist after offload, see [memory accounting](dev/memory.m
 
 ## Model Cache
 
-With no model selection, parakit uses the Parakeet Ultra Q8_0 preset. Startup acquires missing models automatically. Use `fetch` to download without starting the daemon. It prints the cached filename and a startup command. Use `--verbose` to see the full cache path.
+With no model selection, parakit uses Cohere Transcribe 2 Nano Q8_0. To keep using the former default, run `parakit start --model-preset parakeet-ultra` or set `daemon.model_preset = "parakeet-ultra"`. Startup acquires missing models automatically. Use `fetch` to download without starting the daemon. It prints the cached filename and a startup command. Use `--verbose` to see the full cache path.
 
 ```bash
 parakit fetch
@@ -156,7 +156,7 @@ parakit cache dir
 parakit start -m /path/to/model.gguf
 ```
 
-`parakit cache` is shorthand for `parakit cache list`. The list shows each model's path, GGUF type, and size, and labels the default Ultra Q8_0 artifact. `parakit cache dir` prints the cache root.
+`parakit cache` is shorthand for `parakit cache list`. The list shows each model's path, GGUF type, and size, and labels the default Nano Q8_0 artifact. `parakit cache dir` prints the cache root.
 
 Set `PARAKIT_MODELS_DIR` to override the root for `fetch`, `cache`, and preset startup. Set it to a nonempty, literal path. Relative paths resolve against the working directory. With the override unset, Linux and macOS use `$XDG_CACHE_HOME/parakit/models/` or `~/.cache/parakit/models/`, and Windows uses `%LOCALAPPDATA%\parakit\Cache\models\`.
 
@@ -176,9 +176,9 @@ Start with `parakit start --model-preset NAME` or set `daemon.model_preset`. To 
 | `parakeet-v3` | [pszemraj/parakeet-tdt-0.6b-v3-gguf](https://huggingface.co/pszemraj/parakeet-tdt-0.6b-v3-gguf) | `parakeet-tdt-0.6b-v3-Q8_0.gguf` |
 | `qwen3-asr-0.6b` | [cstr/qwen3-asr-0.6b-GGUF](https://huggingface.co/cstr/qwen3-asr-0.6b-GGUF) | `qwen3-asr-0.6b-q8_0.gguf` |
 | `qwen3-asr-1.7b` | [cstr/qwen3-asr-1.7b-GGUF](https://huggingface.co/cstr/qwen3-asr-1.7b-GGUF) | `qwen3-asr-1.7b-q8_0.gguf` |
-| `parakeet-ultra` (default) | [cstr/parakeet-ultra-GGUF](https://huggingface.co/cstr/parakeet-ultra-GGUF) | `parakeet-ultra-q8_0.gguf` |
+| `parakeet-ultra` | [cstr/parakeet-ultra-GGUF](https://huggingface.co/cstr/parakeet-ultra-GGUF) | `parakeet-ultra-q8_0.gguf` |
 | `parakeet-redux` | [cstr/parakeet-redux-GGUF](https://huggingface.co/cstr/parakeet-redux-GGUF) | `parakeet-redux-q8_0.gguf` |
-| `cohere-transcribe-2-nano` (450M) | [cstr/cohere-transcribe-2.0-nano-GGUF](https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF) | `cohere-transcribe-2-nano-q8_0.gguf` |
+| `cohere-transcribe-2-nano` (450M, default) | [cstr/cohere-transcribe-2.0-nano-GGUF](https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF) | `cohere-transcribe-2-nano-q8_0.gguf` |
 | `cohere-transcribe-2` (2B) | [cstr/cohere-transcribe-2.0-GGUF](https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF) | `cohere-transcribe-2-q8_0.gguf` |
 
 Redux is for checkpoint comparison. Its reconstructed weights use the ordinary Parakeet backend without packed ternary acceleration or Moondream's VAD head. Photon's 178 MB footprint, CPU performance, and pause-based segmentation apply to its original implementation. See [CPU comparisons](dev/quality.md#parakeet-cpu-comparison).
@@ -228,7 +228,7 @@ parakit fetch --from-source --model-preset parakeet-v3 --keep-f16 --keep-nemo
 parakit fetch --from-source --model-preset qwen3-asr-1.7b --checkpoint-dir /path/to/Qwen3-ASR-1.7B
 ```
 
-The first command rebuilds the default Ultra preset. Parakeet v2 has no source-rebuild command. Use its hosted Q8_0 or locally prepared Q6_K. Parakeet v3 rebuilds from the official NVIDIA `.nemo` file, while Ultra, Redux, Qwen and Cohere use [Hugging Face snapshots](dev/README.md#source-rebuild). For those snapshots, supply `--checkpoint-dir PATH` with the original weights, configuration and tokenizer. Parakit leaves the supplied directory intact. `--checkpoint-dir` is unavailable for v3.
+The first command rebuilds Cohere Transcribe 2 Nano. Parakeet v2 has no source-rebuild command. Use its hosted Q8_0 or locally prepared Q6_K. Parakeet v3 rebuilds from the official NVIDIA `.nemo` file, while Ultra, Redux, Qwen and Cohere use [Hugging Face snapshots](dev/README.md#source-rebuild). For those snapshots, supply `--checkpoint-dir PATH` with the original weights, configuration and tokenizer. Parakit leaves the supplied directory intact. `--checkpoint-dir` is unavailable for v3.
 
 Rebuilt Q8_0 models use the same cache path as hosted Q8_0. A cached Q8_0 requires no download or conversion. If only F16 is cached, Parakit quantizes it directly. Use `--force` to ignore both cached artifacts and convert the supplied snapshot or fetch the pinned source again. Conversion publishes the Q8_0 model only after quantization succeeds, so a failed rebuild leaves the previous Q8_0 available.
 

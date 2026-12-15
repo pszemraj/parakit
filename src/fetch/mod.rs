@@ -56,8 +56,6 @@ pub struct FetchOptions {
 /// Model acquisition source for `parakit fetch`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FetchSource {
-    /// Download the application default preset's hosted Q8_0 GGUF.
-    HostedQ8,
     /// Download the exact hosted Q8_0 artifact for a named model preset.
     Preset(ModelPreset),
     /// Download hosted Q6_K when available, or quantize the preset's F16 GGUF locally.
@@ -201,10 +199,10 @@ pub fn ensure_preset_model_with_quantization_guard<G>(
 /// # Returns
 ///
 /// The path to the model the requested [`FetchSource`] produced: the
-/// preset cache path for [`FetchSource::Preset`], [`FetchSource::PresetSource`], and
-/// [`FetchSource::HostedQ8`], original v3 Q8_0 path for [`FetchSource::OfficialNemo`], or the `hub/…`/`url/…` cache path for
-/// [`FetchSource::HubRepo`]/[`FetchSource::Url`]. [`FetchSource::PresetQ6`] returns
-/// the hosted Q6_K artifact or the locally quantized Q6_K path.
+/// preset cache path for [`FetchSource::Preset`] and [`FetchSource::PresetSource`],
+/// original v3 Q8_0 path for [`FetchSource::OfficialNemo`], or the `hub/…`/`url/…`
+/// cache path for [`FetchSource::HubRepo`]/[`FetchSource::Url`].
+/// [`FetchSource::PresetQ6`] returns the hosted or locally quantized Q6_K path.
 ///
 /// # Errors
 ///
@@ -224,14 +222,6 @@ fn acquire<G>(
     let endpoint = net::resolve_endpoint();
     let token = net::resolve_token();
     match &options.source {
-        FetchSource::HostedQ8 => run_preset(
-            options,
-            &endpoint,
-            token.as_deref(),
-            ModelPreset::default(),
-            ModelPreset::default().filename(),
-            &models_dir()?,
-        ),
         FetchSource::Preset(preset) => run_preset(
             options,
             &endpoint,

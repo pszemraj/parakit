@@ -171,9 +171,8 @@ fn cohere_controls_follow_cli_precedence_and_require_a_cohere_model() {
     let effective = start.effective_inference_options(&config).unwrap().cohere;
     assert_eq!(effective.normalized_language().unwrap(), None);
     assert_eq!(effective.transcript_mode, TranscriptMode::Clean);
-    assert!(start
-        .checked_model_selection(&ConfigFile::default())
-        .is_err());
+    config.daemon.model_preset = Some(ModelPreset::ParakeetUltra);
+    assert!(start.checked_model_selection(&config).is_err());
 
     for (flag, value) in [
         ("--cohere-language", "en-US"),
@@ -394,7 +393,7 @@ fn effective_model_and_threads_and_log_dir_prefer_cli_then_config() {
     let start = start_from(&[]);
     assert_eq!(
         start.effective_model_selection(&config).unwrap(),
-        ModelSelection::Preset(ModelPreset::ParakeetUltra)
+        ModelSelection::Preset(ModelPreset::CohereTranscribe2Nano)
     );
     assert_eq!(start.effective_threads(&config), None);
     assert_eq!(start.effective_log_dir(&config), None);

@@ -26,7 +26,7 @@
 # model = "/path/to/model.gguf"
 
 # "parakeet-v2"|"parakeet-v3"|"qwen3-asr-0.6b"|"qwen3-asr-1.7b"|"parakeet-ultra"|"parakeet-redux"|"cohere-transcribe-2-nano"|"cohere-transcribe-2" (optional).
-# Unset: parakeet-ultra. Selects the daemon's named model. `fetch` ignores this key.
+# Unset: cohere-transcribe-2-nano. Selects the daemon's named model. `fetch` ignores this key.
 # Experimental: Qwen presets. Redux is for testing only. [Acquisition and revisions](running.md#model-presets).
 # model_preset = "qwen3-asr-1.7b"
 

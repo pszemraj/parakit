@@ -29,7 +29,7 @@ struct Cli {
     #[arg(short = 'm', long, conflicts_with = "model_preset")]
     model: Option<PathBuf>,
 
-    /// Named model preset; defaults to parakeet-ultra. Qwen is experimental and Redux is for testing only.
+    /// Named model preset; defaults to cohere-transcribe-2-nano. Qwen is experimental and Redux is for testing only.
     #[arg(long, value_enum)]
     model_preset: Option<ModelPreset>,
 

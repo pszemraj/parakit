@@ -77,15 +77,18 @@ fn replacement_attempts_a_desktop_notification_only_after_preflight_passes() {
 
 #[test]
 fn cached_fetch_confirms_success_and_prints_an_exact_start_command_offline() {
+    use parakit::fetch::preset_cache_path;
+    use parakit::models::ModelPreset;
+
     let root = common::fixture_root_with_files(
         "first-run",
         "cached-fetch",
         &["models/parakeet-tdt-0.6b-v3-Q8_0.gguf"],
     );
-    let ultra = parakit::fetch::preset_cache_path(
-        &root.join("models"),
-        parakit::models::ModelPreset::ParakeetUltra,
-    );
+    let models = root.join("models");
+    let nano = preset_cache_path(&models, ModelPreset::CohereTranscribe2Nano);
+    let ultra = preset_cache_path(&models, ModelPreset::ParakeetUltra);
+    common::touch(&nano);
     common::touch(&ultra);
     for _ in 0..2 {
         let output = fresh_parakit(&root).arg("fetch").output().unwrap();
@@ -93,8 +96,10 @@ fn cached_fetch_confirms_success_and_prints_an_exact_start_command_offline() {
         assert!(output.stderr.is_empty(), "{output:?}");
         let text = String::from_utf8(output.stdout).unwrap();
         assert_eq!(text.lines().count(), 2, "{text}");
-        assert!(text.contains("model ready: parakeet-ultra-q8_0.gguf"));
-        assert!(text.contains("parakit start --model-preset parakeet-ultra --quantize q8_0"));
+        assert!(text.contains("model ready: cohere-transcribe-2-nano-q8_0.gguf"));
+        assert!(
+            text.contains("parakit start --model-preset cohere-transcribe-2-nano --quantize q8_0")
+        );
         assert!(!text.contains("downloading") && !text.contains("config.toml"));
     }
     let quiet = fresh_parakit(&root)
@@ -111,13 +116,12 @@ fn cached_fetch_confirms_success_and_prints_an_exact_start_command_offline() {
         "{rebuilt:?}"
     );
     assert!(String::from_utf8_lossy(&rebuilt.stdout)
-        .contains("parakit start --model-preset parakeet-ultra --quantize q8_0"));
+        .contains("parakit start --model-preset cohere-transcribe-2-nano --quantize q8_0"));
     #[cfg(windows)]
     {
         use parakit::fetch::{F16_FILENAME, NEMO_FILENAME};
         use std::os::windows::fs::OpenOptionsExt;
 
-        let models = root.join("models");
         let v3_f16 = models.join(F16_FILENAME);
         common::touch(&v3_f16);
         for (preset, input) in [
@@ -161,16 +165,18 @@ fn cached_fetch_confirms_success_and_prints_an_exact_start_command_offline() {
             assert!(!input.exists());
         }
     }
-    let legacy = fresh_parakit(&root)
-        .args(["fetch", "--model-preset", "parakeet-v3"])
-        .output()
-        .unwrap();
-    assert!(
-        legacy.status.success() && legacy.stderr.is_empty(),
-        "{legacy:?}"
-    );
-    assert!(String::from_utf8_lossy(&legacy.stdout)
-        .contains("parakit start --model-preset parakeet-v3 --quantize q8_0"));
+    for preset in ["parakeet-v3", "parakeet-ultra"] {
+        let output = fresh_parakit(&root)
+            .args(["fetch", "--model-preset", preset])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+        let command = format!("parakit start --model-preset {preset} --quantize q8_0");
+        assert!(String::from_utf8_lossy(&output.stdout).contains(&command));
+    }
     let cache = fresh_parakit(&root)
         .args(["cache", "list"])
         .output()
@@ -181,11 +187,12 @@ fn cached_fetch_confirms_success_and_prints_an_exact_start_command_offline() {
     );
     let cache_text = String::from_utf8_lossy(&cache.stdout);
     assert!(
-        cache_text.contains("parakeet-ultra-q8_0.gguf default:"),
+        cache_text.contains("cohere-transcribe-2-nano-q8_0.gguf default:"),
         "{cache_text}"
     );
     assert!(
-        !cache_text.contains("parakeet-tdt-0.6b-v3-Q8_0.gguf default:"),
+        cache_text.contains("parakeet-tdt-0.6b-v3-Q8_0.gguf:")
+            && cache_text.contains("parakeet-ultra-q8_0.gguf:"),
         "{cache_text}"
     );
 }

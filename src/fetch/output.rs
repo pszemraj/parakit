@@ -1,7 +1,7 @@
 //! Concise acquisition feedback, with native tool diagnostics behind verbose mode.
 
 use super::{toml_path_literal, FetchOptions, FetchSource, OFFICIAL_NEMO_PRESET};
-use crate::models::{ModelPreset, ModelQuantization};
+use crate::models::ModelQuantization;
 use crate::output::ProgressStage;
 use anyhow::{bail, Context, Result};
 use std::io::{Read as _, Write as _};
@@ -43,7 +43,6 @@ impl FetchOptions {
         self.status(format_args!("parakit: model ready: {name}"));
         self.verbose_status(format_args!("parakit: saved to {}", path.display()));
         let preset = match &self.source {
-            FetchSource::HostedQ8 => Some(ModelPreset::default()),
             FetchSource::OfficialNemo { .. } => Some(OFFICIAL_NEMO_PRESET),
             FetchSource::Preset(preset)
             | FetchSource::PresetQ6(preset)
@@ -295,6 +294,7 @@ fn command_prompt_path(path: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::ModelPreset;
 
     #[cfg(windows)]
     #[test]
@@ -311,7 +311,7 @@ mod tests {
                 force: false,
                 quiet: false,
                 verbose,
-                source: FetchSource::HostedQ8,
+                source: FetchSource::Preset(ModelPreset::default()),
             };
             let error = options
                 .run_command(&mut Command::new(&missing_dll), "preparing model")
@@ -403,7 +403,7 @@ mod tests {
                 force: false,
                 quiet: mode == "quiet",
                 verbose: mode == "verbose",
-                source: FetchSource::HostedQ8,
+                source: FetchSource::Preset(ModelPreset::default()),
             };
             let mut command = crate::test_support::exact_test_command(test);
             command.env(ROLE, "tool");

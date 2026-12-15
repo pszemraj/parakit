@@ -46,13 +46,13 @@ fn startup_precision_selection_preserves_cli_config_and_local_path_precedence() 
         (
             vec![],
             ConfigFile::default(),
-            ModelPreset::ParakeetUltra,
+            ModelPreset::CohereTranscribe2Nano,
             ModelQuantization::Q8,
         ),
         (
             vec!["--quantize", "q6_k"],
             ConfigFile::default(),
-            ModelPreset::ParakeetUltra,
+            ModelPreset::CohereTranscribe2Nano,
             ModelQuantization::Q6K,
         ),
         (
