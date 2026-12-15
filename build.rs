@@ -95,11 +95,9 @@ fn main() {
     if cargo_feature("quantizer") {
         quantizer::build(&manifest_dir.join("vendor/CrispASR"));
     }
-    if bundled {
-        native_link::build_device_shim(
-            &locate_source(&manifest_dir),
-            env::var_os("CRISPASR_LIB_DIR").is_some(),
-        );
+    let source = bundled.then(|| locate_source(&manifest_dir));
+    if let Some(src_dir) = &source {
+        native_link::build_device_shim(src_dir, env::var_os("CRISPASR_LIB_DIR").is_some());
     }
 
     // 1. Honor an explicit lib-dir override regardless of feature flags.
@@ -114,67 +112,52 @@ fn main() {
     }
 
     // 2. Without `bundled`, resolve the installed library without building it.
-    if !bundled {
+    let Some(src_dir) = source else {
         native_link::emit_external_search_paths(None);
         println!("cargo:rustc-link-lib=dylib=crispasr");
         return;
-    }
+    };
 
-    // 3. Locate the CrispASR source tree.
-    let src_dir = locate_source(&manifest_dir);
+    // 3. Track unmodified inputs. Each corrected source registers its own path.
     for source in [
         "CMakeLists.txt",
         "src/parakeet.cpp",
-        "src/crispasr_c_api.cpp",
-        "src/parakeet_orchestrate.cpp",
-        "src/cohere_v2.cpp",
-        "src/core/mel.cpp",
-        "src/core/step_graph_cache.h",
         "src/core/gguf_loader.cpp",
         "src/core/gguf_file.h",
     ] {
         println!("cargo:rerun-if-changed={}", src_dir.join(source).display());
     }
-    let corrected_sources =
-        native_correctness::prepare(&src_dir, &PathBuf::from(env::var_os("OUT_DIR").unwrap()))
-            .unwrap_or_else(|err| panic!("could not prepare CrispASR session corrections: {err}"));
+    let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let corrected_sources = native_correctness::prepare(&src_dir, &out_dir)
+        .unwrap_or_else(|err| panic!("could not prepare CrispASR session corrections: {err}"));
     // 4. Run cmake. The `cmake` crate handles incremental builds, MSVC
     //    detection on Windows, generator selection, parallelism, and
     //    install-step plumbing.
-    let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     static_link::request(&out_dir).unwrap_or_else(|err| panic!("CMake link query: {err}"));
-    let mut cfg = cmake::Config::new(&src_dir);
-    cfg.profile("Release")
-        .define(
-            "CMAKE_PROJECT_crispasr_INCLUDE",
-            manifest_dir.join("build/native_correctness.cmake"),
-        )
-        .define("PARAKIT_NATIVE_CORRECTNESS_DIR", &corrected_sources)
-        .define(
-            "PARAKIT_NATIVE_CORRECTNESS_INCLUDE",
-            manifest_dir.join("build/native"),
-        )
-        .define("BUILD_SHARED_LIBS", "OFF")
-        // parakit is normally built from source for the machine it runs on.
-        // Make the CPU policy explicit instead of relying on ggml defaults.
-        .define("GGML_NATIVE", "ON")
-        .define("GGML_CPU_ALL_VARIANTS", "OFF")
-        .define("GGML_OPENMP", "ON")
-        .define("GGML_CPU_REPACK", "ON")
-        .define("GGML_BACKEND_DL", "OFF")
-        // Keep compiler caching with the selected compiler/wrapper instead of
-        // letting ggml add a second cache launcher when ccache is installed.
-        .define("GGML_CCACHE", "OFF")
-        // Optional conversion tools are installed separately on PATH.
-        .define("CRISPASR_BUILD_TESTS", "OFF")
-        .define("CRISPASR_BUILD_EXAMPLES", "OFF")
-        .define("GGML_BUILD_TESTS", "OFF")
-        .define("GGML_BUILD_EXAMPLES", "OFF")
-        .define("CMAKE_INSTALL_RPATH", "")
-        .define("CMAKE_BUILD_WITH_INSTALL_RPATH", "OFF")
-        .define("CMAKE_INSTALL_RPATH_USE_LINK_PATH", "OFF");
+    let mut cfg = native_cmake(&src_dir);
+    cfg.define(
+        "CMAKE_PROJECT_crispasr_INCLUDE",
+        manifest_dir.join("build/native_correctness.cmake"),
+    )
+    .define("PARAKIT_NATIVE_CORRECTNESS_DIR", &corrected_sources)
+    .define(
+        "PARAKIT_NATIVE_CORRECTNESS_INCLUDE",
+        manifest_dir.join("build/native"),
+    )
+    // parakit is normally built from source for the machine it runs on.
+    // Make the CPU policy explicit instead of relying on ggml defaults.
+    .define("GGML_NATIVE", "ON")
+    .define("GGML_CPU_ALL_VARIANTS", "OFF")
+    .define("GGML_OPENMP", "ON")
+    .define("GGML_CPU_REPACK", "ON")
+    .define("GGML_BACKEND_DL", "OFF")
+    // Optional conversion tools are installed separately on PATH.
+    .define("CRISPASR_BUILD_TESTS", "OFF")
+    .define("CRISPASR_BUILD_EXAMPLES", "OFF")
+    .define("CMAKE_INSTALL_RPATH", "")
+    .define("CMAKE_BUILD_WITH_INSTALL_RPATH", "OFF")
+    .define("CMAKE_INSTALL_RPATH_USE_LINK_PATH", "OFF");
 
-    configure_windows_msvc_release(&mut cfg);
     let accelerators = AcceleratorConfig::from_env();
 
     let blas = configure_blas(&mut cfg);
@@ -204,19 +187,25 @@ fn main() {
     }
 
     let install_dir = cfg.build();
-    emit_build_report(&install_dir, &accelerators);
+    let build_dir = install_dir.join("build");
+    let cache = read_cmake_cache(&build_dir.join("CMakeCache.txt"));
+    emit_build_report(&build_dir, &cache, &accelerators);
 
     // CMake supplies every archive and external runtime in the consumer graph.
     static_link::emit(&install_dir, target_is_windows())
         .unwrap_or_else(|err| panic!("CMake static linkage: {err}"));
-    let bin_dir = install_dir.join("bin");
     if target_is_windows() {
-        windows_artifacts::prepare_windows_artifacts(&install_dir, &bin_dir, &blas, &accelerators);
+        windows_artifacts::prepare_windows_artifacts(
+            &install_dir.join("bin"),
+            &blas,
+            &accelerators,
+            cache.get("CMAKE_CUDA_ARCHITECTURES").map(String::as_str),
+        );
     }
 }
 
 fn build_alsa_silencer(daemon_enabled: bool) {
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux") || !daemon_enabled {
+    if !target_is_linux() || !daemon_enabled {
         return;
     }
 
@@ -229,14 +218,13 @@ fn build_alsa_silencer(daemon_enabled: bool) {
     println!("cargo:rustc-link-lib=asound");
 }
 
-fn emit_build_report(install_dir: &Path, accelerators: &AcceleratorConfig) {
-    let build_dir = install_dir.join("build");
-    let cache_path = build_dir.join("CMakeCache.txt");
-    let cache = read_cmake_cache(&cache_path);
-    let cpu_flags = read_cpu_flags(&build_dir);
-
-    emit_env_from_cache(&cache, "CMAKE_BUILD_TYPE", "PARAKIT_BUILD_CMAKE_BUILD_TYPE");
+fn emit_build_report(
+    build_dir: &Path,
+    cache: &BTreeMap<String, String>,
+    accelerators: &AcceleratorConfig,
+) {
     for key in [
+        "CMAKE_BUILD_TYPE",
         "GGML_NATIVE",
         "GGML_CPU_ALL_VARIANTS",
         "GGML_OPENMP",
@@ -255,16 +243,14 @@ fn emit_build_report(install_dir: &Path, accelerators: &AcceleratorConfig) {
         "GGML_METAL_EMBED_LIBRARY",
         "CMAKE_CUDA_ARCHITECTURES",
         "CMAKE_CUDA_COMPILER",
-        "CMAKE_C_FLAGS_RELEASE",
         "CMAKE_CXX_FLAGS_RELEASE",
-        "CMAKE_ASM_FLAGS_RELEASE",
-        "GGML_CCACHE",
     ] {
-        let env_key = format!("PARAKIT_BUILD_{key}");
-        emit_env_from_cache(&cache, key, &env_key);
+        if let Some(value) = cache.get(key) {
+            println!("cargo:rustc-env=PARAKIT_BUILD_{key}={value}");
+        }
     }
 
-    if let Some(flags) = cpu_flags {
+    if let Some(flags) = read_cpu_flags(build_dir) {
         println!("cargo:rustc-env=PARAKIT_BUILD_CPU_FLAGS={flags}");
     } else if target_is_windows() {
         println!("cargo:rustc-env=PARAKIT_BUILD_CPU_FLAGS=unavailable on Windows CMake generator");
@@ -304,19 +290,24 @@ fn emit_build_report(install_dir: &Path, accelerators: &AcceleratorConfig) {
     }
 }
 
-fn configure_windows_msvc_release(cfg: &mut cmake::Config) {
-    if !target_is_windows() || env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
-        return;
+fn native_cmake(source: &Path) -> cmake::Config {
+    let mut cfg = cmake::Config::new(source);
+    cfg.profile("Release")
+        .define("BUILD_SHARED_LIBS", "OFF")
+        .define("GGML_BUILD_TESTS", "OFF")
+        .define("GGML_BUILD_EXAMPLES", "OFF")
+        // Keep the selected compiler wrapper without a second cache launcher.
+        .define("GGML_CCACHE", "OFF");
+
+    if target_is_msvc() {
+        // The cmake crate sets Visual Studio flags for /MD vs /MT. Restore
+        // Release optimization explicitly so ggml does not lose /O2.
+        const FLAGS: &str = "/O2 /Ob2 /DNDEBUG /MD /utf-8 /W0";
+        cfg.define("CMAKE_C_FLAGS_RELEASE", FLAGS)
+            .define("CMAKE_CXX_FLAGS_RELEASE", FLAGS)
+            .define("CMAKE_ASM_FLAGS_RELEASE", FLAGS);
     }
-
-    // The cmake crate writes Visual Studio config flags itself so it can
-    // communicate /MD vs /MT. Without setting Release flags explicitly, the
-    // generated MSVC Release project can lose /O2 and build ggml unoptimized.
-    const MSVC_RELEASE_FLAGS: &str = "/O2 /Ob2 /DNDEBUG /MD /utf-8 /W0";
-
-    cfg.define("CMAKE_C_FLAGS_RELEASE", MSVC_RELEASE_FLAGS)
-        .define("CMAKE_CXX_FLAGS_RELEASE", MSVC_RELEASE_FLAGS)
-        .define("CMAKE_ASM_FLAGS_RELEASE", MSVC_RELEASE_FLAGS);
+    cfg
 }
 
 fn configure_blas(cfg: &mut cmake::Config) -> BlasConfig {
@@ -679,12 +670,6 @@ fn summarize_cpu_flags(flags: &str) -> String {
     }
 }
 
-fn emit_env_from_cache(cache: &BTreeMap<String, String>, cache_key: &str, env_key: &str) {
-    if let Some(value) = cache.get(cache_key) {
-        println!("cargo:rustc-env={env_key}={value}");
-    }
-}
-
 /// Returns true if the named cargo feature is enabled.
 fn cargo_feature(name: &str) -> bool {
     env::var(format!(
@@ -703,6 +688,10 @@ fn target_is_apple() -> bool {
 
 fn target_is_windows() -> bool {
     env::var("CARGO_CFG_TARGET_OS").unwrap_or_default() == "windows"
+}
+
+fn target_is_msvc() -> bool {
+    target_is_windows() && env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
 }
 
 fn target_is_linux() -> bool {

@@ -1,9 +1,6 @@
 //! Windows native artifact staging used by the build script.
 
-use super::{
-    manual_blas_path_overrides_are_set, read_cmake_cache, AcceleratorConfig, BlasConfig,
-    OpenBlasInstall,
-};
+use super::{manual_blas_path_overrides_are_set, AcceleratorConfig, BlasConfig, OpenBlasInstall};
 use crate::windows_cuda::{cuda_external_dll_names, cuda_runtime_dirs, is_cuda_external_dll_name};
 use crate::windows_manifest::{Accelerator, CudaManifest, RuntimeManifest, VulkanManifest};
 use crate::windows_openblas::is_known_openblas_runtime_dll;
@@ -18,20 +15,20 @@ const RUNTIME_MANIFEST: &str = "parakit-runtime-manifest.json";
 ///
 /// # Arguments
 ///
-/// * `install_dir` - CMake installation root to collect.
 /// * `bin_dir` - Destination for runtime DLLs and the manifest.
 /// * `blas` - Resolved BLAS selection and installation details.
 /// * `accelerators` - Enabled accelerator backends and detected versions.
+/// * `cuda_archs` - Effective CUDA architectures from the CMake cache.
 ///
 /// # Panics
 ///
 /// Panics when required CrispASR artifacts are missing or an artifact cannot
 /// be copied or written.
 pub(crate) fn prepare_windows_artifacts(
-    install_dir: &Path,
     bin_dir: &Path,
     blas: &BlasConfig,
     accelerators: &AcceleratorConfig,
+    cuda_archs: Option<&str>,
 ) {
     std::fs::create_dir_all(bin_dir).unwrap_or_else(|err| {
         panic!(
@@ -49,7 +46,7 @@ pub(crate) fn prepare_windows_artifacts(
             bin_dir.display()
         )
     });
-    let cuda_manifest = cuda_manifest(install_dir, bin_dir, accelerators);
+    let cuda_manifest = cuda_manifest(bin_dir, accelerators, cuda_archs);
     let vulkan_manifest = vulkan_manifest(accelerators);
 
     copy_optional_windows_blas_runtime(bin_dir, blas);
@@ -73,9 +70,9 @@ fn copy_optional_windows_blas_runtime(bin_dir: &Path, blas: &BlasConfig) {
 }
 
 fn cuda_manifest(
-    install_dir: &Path,
     bin_dir: &Path,
     accelerators: &AcceleratorConfig,
+    cuda_archs: Option<&str>,
 ) -> Option<CudaManifest> {
     if !accelerators.cuda_enabled {
         return None;
@@ -85,9 +82,11 @@ fn cuda_manifest(
         .cuda_toolkit_version
         .clone()
         .unwrap_or_else(|| "unknown".to_string());
-    let architectures = cmake_cache_value(install_dir, "CMAKE_CUDA_ARCHITECTURES")
-        .or_else(|| accelerators.cuda_archs_request.clone())
-        .unwrap_or_else(|| "native".to_string());
+    let architectures = cuda_archs
+        .filter(|value| !value.is_empty())
+        .or(accelerators.cuda_archs_request.as_deref())
+        .unwrap_or("native")
+        .to_owned();
     let cuda_path = env::var_os("CUDA_PATH").map(PathBuf::from);
     let external_dlls = cuda_external_dll_names(cuda_path.as_deref(), &toolkit_version);
     let external_dlls_bundled = env_flag_enabled("PARAKIT_BUNDLE_CUDA_DLLS");
@@ -116,11 +115,6 @@ fn vulkan_manifest(accelerators: &AcceleratorConfig) -> Option<VulkanManifest> {
         external_dlls: vec!["vulkan-1.dll".to_string()],
         external_dlls_bundled: false,
     })
-}
-
-fn cmake_cache_value(install_dir: &Path, key: &str) -> Option<String> {
-    let cache = read_cmake_cache(&install_dir.join("build/CMakeCache.txt"));
-    cache.get(key).cloned().filter(|value| !value.is_empty())
 }
 
 fn env_flag_enabled(name: &str) -> bool {
