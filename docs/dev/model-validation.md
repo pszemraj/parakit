@@ -82,6 +82,8 @@ Verify `cargo run -- --help` and `cargo test resampl` from a fresh developer she
 
 A real Windows daemon uses the same user's lock and named pipe even with separate model and configuration paths, and `doctor` checks that lock. Stop an existing same-user daemon before those checks and preserve its settings; [worker simulation](quality.md#ptt-worker-simulation) bypasses them.
 
+For Vulkan in a deep checkout, set `CARGO_TARGET_DIR` to a short build output path such as `"$env:USERPROFILE\parakit-target"` for both the bundle and matching WAV helper. The example path below can exceed the Windows shader build path limit.
+
 ~~~powershell
 $env:CARGO_TARGET_DIR = Join-Path $PWD "target\native"
 $env:PARAKIT_MODELS_DIR = Join-Path $PWD "target\tmp\new-models\windows\models"
