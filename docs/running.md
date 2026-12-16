@@ -17,7 +17,7 @@ parakit doctor --deep
 
 `--verbose` and `--quiet` work before or after the command. `parakit doctor --quiet` runs the same checks with the normal report suppressed. The deep insertion check depends on the desktop backend.
 
-Startup takes the lock and checks the hotkey and insertion backends before opening the microphone or acquiring a model. The [control endpoint](#daemon-control) starts before model preparation and loading. The ready line appears after the model warms.
+Startup takes the lock and checks the hotkey and insertion backends before opening the microphone or acquiring a model. The [control endpoint](#daemon-control) starts before model preparation and loading. The startup banner shows the daemon version, model, precision, file size and microphone. The ready line appears after the model warms.
 
 Start with `parakit` once checks pass. Hold `Ctrl+Space` on Linux and Windows, or `Left Control+Space` on macOS. Speak while holding the shortcut and release it to insert. Foreground dictation shows the raw and cleaned transcripts when cleaning changes the text. Use `--verbose` for audio formats, native loader diagnostics, and timings.
 
