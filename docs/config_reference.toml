@@ -6,6 +6,7 @@
 # Precedence: command-line flags > this file > built-in defaults. Flags below belong to `parakit start` unless stated.
 # Unknown keys, wrong types, invalid TOML, and constraints fail load with the config path, except stated startup checks.
 # Constraints are checked even for disabled features, unused model settings, and disabled user rules.
+# Parakit warns and ignores valid model-specific flags for other families. `config show` reports inactive file settings.
 # Enum strings are lowercase and case-sensitive, except the language hints below.
 # Paths are literal: no ~ or environment expansion. Relative paths use the process working directory.
 # Integer keys reject fractions and are limited by TOML's signed 64-bit range and the bounds below.
@@ -16,6 +17,7 @@
 # ---------- Daemon ----------
 # CLI model selection replaces configured selection. Configured conflicts still fail load.
 # daemon.model conflicts with daemon.model_preset and daemon.quantize. The matching CLI flags have the same constraint.
+# With daemon.model set, --quantize requires --model-preset to select a preset instead of the local file.
 # Daemon keys take matching CLI overrides except transcript_history. Global diagnostics are described under verbose.
 # doctor also accepts --paste-mode and, on Linux, --insertion-backend and --hotkey-backend for that check only.
 
@@ -32,17 +34,21 @@
 
 # "q8_0" | "q6_k" (optional). Preset precision, ignored with CLI -m/--model.
 # Unset: hosted q8_0.
-# Cohere downloads q6_k directly. Other presets need a quantizer and may download a large F16 model. [Preparation](running.md#model-presets).
+# Cohere downloads q6_k directly. [Preparing](running.md#model-presets) a missing q6_k for other presets needs a quantizer and may download a large F16 model.
 # quantize = "q6_k"
 
-# string. Source language hint or "auto" for automatic detection. Codes and English names ignore case and surrounding whitespace.
-# Qwen supports every code below. Cohere supports ar, de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi, zh.
-# Codes ar-fr: ar/Arabic, cs/Czech, da/Danish, de/German, el/Greek, en/English, es/Spanish, fa/Persian, fi/Finnish, fil/Filipino, fr/French.
-# Codes hi-pt: hi/Hindi, hu/Hungarian, id/Indonesian, it/Italian, ja/Japanese, ko/Korean, mk/Macedonian, ms/Malay, nl/Dutch, pl/Polish, pt/Portuguese.
-# Codes ro-zh: ro/Romanian, ru/Russian, sv/Swedish, th/Thai, tr/Turkish, vi/Vietnamese, yue/Cantonese, zh/Chinese.
-# Empty strings and unknown hints such as en-US fail load. A recognized hint that the selected model cannot use warns and is ignored.
+# string. Source language code or English name from the lists below, or "auto" for detection. Case and surrounding whitespace are ignored.
+# Empty strings and unknown hints such as en-US fail load. Parakit warns and ignores recognized hints the selected model cannot use.
 # Overridden by: --language. [Migration and examples](configuration.md#source-language).
 language = "auto"
+
+# Language hints for both Cohere and Qwen
+# ar/Arabic, de/German, el/Greek, en/English, es/Spanish, fr/French, it/Italian
+# ja/Japanese, ko/Korean, nl/Dutch, pl/Polish, pt/Portuguese, vi/Vietnamese, zh/Chinese
+
+# Additional language hints for Qwen only
+# cs/Czech, da/Danish, fa/Persian, fi/Finnish, fil/Filipino, hi/Hindi, hu/Hungarian, id/Indonesian
+# mk/Macedonian, ms/Malay, ro/Romanian, ru/Russian, sv/Swedish, th/Thai, tr/Turkish, yue/Cantonese
 
 # "auto" | "cpu" | "gpu". Compute policy, reapplied on every model open.
 # See: [selection and unavailable GPUs](running.md#device-selection).
@@ -83,9 +89,8 @@ verbose = false
 # 0 disables history commands and Qwen context. [History and copying](running.md#daemon-control).
 transcript_history = 10
 
-# ---------- Qwen ----------
-# Validated for every model. These controls apply to Qwen3-ASR.
-# --qwen-max-new-tokens overrides the budget. With another model, supplying the flag warns and the budget is ignored. Context controls have no CLI flags.
+# ---------- Qwen3-ASR only ----------
+# --qwen-max-new-tokens overrides the budget. Context controls have no CLI flags.
 # See: [context selection and fallback](models/qwen3-asr.md#prior-dictation-context).
 
 [qwen]
@@ -102,12 +107,11 @@ context_dictations = 3
 # integer, 1 to 307445734561825860. Maximum context age in minutes, evaluated at inference (must fit in seconds).
 context_max_age_minutes = 10
 
-# ---------- Cohere ----------
-# Validated for every model. This control applies to Cohere Transcribe 2.
-# --cohere-transcript-mode overrides the style. With another model, supplying the flag warns and the style is ignored.
+# ---------- Cohere Transcribe 2 only ----------
 
 [cohere]
 # "clean" | "verbatim". Native transcript style. See [Cohere transcription](configuration.md#cohere-transcription).
+# Overridden by: --cohere-transcript-mode.
 transcript_mode = "clean"
 
 # ---------- Cleaning ----------
@@ -128,7 +132,7 @@ profile = "safe"
 # See: [punctuation](cleaning-rules.md#profiles).
 keep_trailing_period = false
 
-# number, finite and 0 or greater (integer or float). Spoken-number conversion cutoff. No CLI flag.
+# Finite integer or float >= 0. Convert eligible cardinals and ordinals at or above this value to digits (0 for all eligible values). No CLI flag.
 # See: [adjacent groups, connected lists/ranges, protected quantities, and separate year/version rules](cleaning-rules.md#numbers).
 number_threshold = 4
 
@@ -154,8 +158,8 @@ disabled_rules = []
 # ---------- Hotkeys ----------
 
 [hotkey]
-# bool. Let the extra shortcut start ordinary dictation on models without prior context.
-# Qwen keeps its own shortcut and history preferences. [Shortcut keys](running.md#context-shortcut).
+# bool. Use the [extra shortcut](running.md#context-shortcut) for ordinary dictation on models without context support. Qwen keeps its own settings.
+# Warning: registering this shortcut on [Windows](windows-desktop.md#hotkey) also reserves AltGr+Space without recording.
 context_fallback = false
 
 # "auto" | "desktop" | "ibus" | "x11-global-hotkey" | "x11-listen" | "evdev-proxy-experimental". Linux PTT capture.
