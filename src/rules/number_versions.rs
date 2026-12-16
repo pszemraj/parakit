@@ -343,7 +343,9 @@ fn integer(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-fn literal(text: &str) -> bool {
+/// # Returns
+/// Whether every dot-separated component is an unsigned integer.
+pub(super) fn literal(text: &str) -> bool {
     text.split('.').all(integer)
 }
 

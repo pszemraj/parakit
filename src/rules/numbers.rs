@@ -90,8 +90,15 @@ pub(super) fn normalize<'a>(
     threshold: f64,
     enabled: &[NumberKind],
 ) -> (Cow<'a, str>, Vec<(NumberKind, usize)>) {
+    // Keep paths, URLs, email addresses and dotted names as single tokens.
+    // Dotted names need a letter after the dot and more than an initial
+    // on at least one side, leaving decimals, versions and p.m. to the parser.
     let re = regex_static!(
-        r"[A-Za-z]+|[0-9]+(?:\.[0-9]+)*|[^\t ]",
+        concat!(
+            r"[^\s,;]*[/\\]\S*|",
+            r"[^\s,;]*(?:@|\.[A-Za-z]{2}|[A-Za-z]{2}\.[A-Za-z])[^\s,;]*|",
+            r"[A-Za-z]+|[0-9]+(?:\.[0-9]+)*|[^\t ]"
+        ),
         "numeric token regex"
     );
     let tokens: Vec<_> = re
@@ -297,8 +304,8 @@ pub(super) fn normalize<'a>(
     // Literal dotted versions need no f64 value to compact a prefix.
     for (at, token) in tokens.iter().enumerate().skip(1) {
         let stem = &tokens[at - 1];
-        if token.text.starts_with(|ch: char| ch.is_ascii_digit())
-            && token.text.contains('.')
+        if token.text.contains('.')
+            && super::number_versions::literal(token.text)
             && !spans
                 .iter()
                 .any(|next| next.start == at + 1 && !next.ordinal)
