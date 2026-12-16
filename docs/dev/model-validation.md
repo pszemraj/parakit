@@ -195,7 +195,7 @@ Use isolated configuration for the tested preset, precision, device, and Qwen op
 1. Dictate a sentence with a negation, number, and the word language. Confirm one insertion, inspect the transcript, and repeat with normal cleaning enabled.
 2. Launch the isolated daemon without CLI overrides. Use `parakit restart`, then verify the new PID, saved selection, and Qwen options with `parakit status --verbose`.
 3. Record quiet speech, breathless speech, and nonspeech with real fan, keyboard, breathing, or microphone handling sounds. Record the environment and listen to disagreements. Do not add or assume a new VAD or rejection rule from these checks.
-4. With Cohere Nano, verify the [extra shortcut](../models/qwen3-asr.md#prior-dictation-context) starts no capture by default. Set `hotkey.context_fallback = true` and restart. Verify one ordinary dictation per press and release cycle with either shortcut, and repeat with transcript history disabled.
+4. With Cohere Nano, verify the [extra shortcut](../running.md#context-shortcut) starts no capture by default. Set `hotkey.context_fallback = true` and restart. Verify one ordinary dictation per press and release cycle with either shortcut, and repeat with transcript history disabled.
 5. With Qwen 1.7B, enable transcript history and use the default Qwen context settings with fallback enabled. Dictate once with the original shortcut. Hold the extra shortcut for a follow-up longer than one second and check for nonzero `context_chars` in verbose output.
 6. With Parakeet Ultra, verify `--language en` warns while startup and dictation succeed.
 

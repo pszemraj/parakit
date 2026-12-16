@@ -10,26 +10,15 @@ Select a Qwen preset after [installing parakit](../build.md#install).
 parakit start --model-preset qwen3-asr-1.7b --no-cleaning
 ```
 
-See [model presets](../running.md#model-presets) for the 0.6B variant, advance downloads and precision selection.
+The example disables [English cleanup](../cleaning-rules.md#language) for multilingual speech. See [model presets](../running.md#model-presets) for the 0.6B variant, downloads and precision.
 
-The example disables English transcript cleanup for multilingual speech. See [model selection](../running.md#model-presets) and [cleaning language assumptions](../cleaning-rules.md#language) to save your preferences.
-
-`--language en` selects English as the source language for a Qwen preset or a local Qwen GGUF. Use `--language auto` to override a saved `daemon.language` for one launch. See the [configuration reference](../config_reference.toml) for accepted languages and the per-chunk generation budget.
+Use a [source language hint](../configuration.md#source-language) to override detection. The [configuration reference](../config_reference.toml) lists accepted languages and the per-chunk generation budget.
 
 ## Prior Dictation Context
 
-Use the context shortcut when continuing a topic or reusing names and terms from recent dictations.
-
-| Intent | Linux and Windows | macOS |
-| --- | --- | --- |
-| Ordinary dictation, ignoring prior context | `Ctrl+Space` | `Left Control+Space` |
-| Request prior-dictation context | `Ctrl+Left Alt+Space` | `Left Control+Left Option+Space` |
+Use the [context shortcut](../running.md#context-shortcut) when continuing a topic or reusing names from recent dictations. The [ordinary shortcut](../running.md#first-run) ignores prior text by default.
 
 To request context with the original shortcut, set `qwen.context_on_default_hotkey = true` in the [config file](../configuration.md#validation-and-recovery) and restart the daemon. This disables the extra shortcut for Qwen, even with `hotkey.context_fallback = true`.
-
-Context intent is fixed when Space is pressed, so releasing Alt or Option while speaking does not change it or stop recording. Releasing Control or Space stops recording.
-
-On AltGr layouts, Windows reports Right Alt as Left Control plus Right Alt. Registering the context shortcut consumes `Ctrl+Right Alt+Space` and `AltGr+Space` without starting recording. To preserve `AltGr+Space`, use the original shortcut for context or disable context with `qwen.context_dictations = 0`.
 
 Context comes from [daemon history](../running.md#daemon-control) across all apps, within the configured count and age limits. Parakit orders the selected dictations oldest first and keeps the newest 1,500 Unicode characters, including newline separators. Age includes time spent suspended. This uses the stored cleaned transcript, or raw text when cleaning is disabled. Setting `qwen.context_dictations` or `daemon.transcript_history` to zero disables context and its extra shortcut.
 
@@ -44,9 +33,7 @@ In an evaluation of the 1.7B model, same-conversation context left the word erro
 
 Use `--verbose` or the [inference fields](../logging.md#transcription-record-fields) to see the shortcut intent, how many context characters were sent, and whether inference retried without context.
 
-For models without prior-dictation context, the extra shortcut is off by default. Set `hotkey.context_fallback = true` in the config file and restart the daemon to use it for ordinary dictation.
-
-If another application owns the optional shortcut on a registered hotkey backend, Parakit warns and keeps the original shortcut usable. Follow the [context troubleshooting steps](../troubleshooting.md#qwen-context-has-no-effect) if the shortcut has no effect.
+If another application owns the optional shortcut on a registered hotkey backend, Parakit warns and keeps the original shortcut usable. Check for [Windows AltGr conflicts](../windows-desktop.md#hotkey) or [troubleshoot missing context](../troubleshooting.md#qwen-context-has-no-effect).
 
 ## Long Audio And Inference
 

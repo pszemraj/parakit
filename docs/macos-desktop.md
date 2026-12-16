@@ -36,7 +36,7 @@ In `direct` mode the suppressed tap only checks for a Unicode key-down, with no 
 
 ## Hotkey
 
-Release Control or Space to transcribe. The event tap suppresses Space for active dictation shortcuts and passes through other chords such as `Command+Space` for Spotlight. Use `Left Control+Left Option+Space` for [Qwen context](models/qwen3-asr.md#prior-dictation-context) or enable `hotkey.context_fallback` to use the chord for ordinary dictation with other models.
+The event tap suppresses Space for the [ordinary shortcut](running.md#first-run) and the [context shortcut](running.md#context-shortcut) when active. Other chords such as `Command+Space` for Spotlight pass through.
 
 If the shortcut opens the input-source switcher or Parakit does not respond, check for a conflict.
 

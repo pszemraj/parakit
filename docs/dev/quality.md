@@ -348,7 +348,7 @@ Run the daemon in foreground mode and exercise real applications:
 
 Check:
 
-- Both Qwen [dictation shortcuts](../models/qwen3-asr.md#prior-dictation-context) suppress literal Space.
+- Both Qwen [dictation shortcuts](../running.md#context-shortcut) suppress literal Space.
 - The extra shortcut stays inactive on Cohere and Parakeet by default. With [context fallback](../running.md#context-shortcut) enabled, it starts one ordinary dictation without prior context.
 - holding each shortcut for 3 to 5 seconds produces exactly one recording start and one stop;
 - rapid double-presses do not wedge the state machine;

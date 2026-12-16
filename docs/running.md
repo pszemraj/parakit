@@ -34,9 +34,9 @@ A completed transcription in verbose mode reports `release_to_worker`, `infer`, 
 
 ## Context Shortcut
 
-Qwen3-ASR can use recent dictations as context when you hold `Ctrl+Left Alt+Space` on Linux and Windows or `Left Control+Left Option+Space` on macOS. See [Qwen prior-dictation context](models/qwen3-asr.md#prior-dictation-context) for the Qwen settings.
+Hold `Ctrl+Left Alt+Space` on Linux and Windows or `Left Control+Left Option+Space` on macOS to [give Qwen context from recent dictations](models/qwen3-asr.md#prior-dictation-context). Parakit selects the mode when you press Space. Releasing Alt or Option keeps that mode active. Release Control or Space to stop recording.
 
-For models without context support, the extra shortcut is inactive by default. Set `hotkey.context_fallback = true` in the [config file](config_reference.toml) and restart to use it for ordinary push-to-talk with those models. It runs the same transcription as the original shortcut without sending prior dictations.
+Other models leave this shortcut off by default. To use it for ordinary dictation, set `hotkey.context_fallback = true` in the [config file](configuration.md#file-location) and run `parakit restart`.
 
 ## Device Selection
 
@@ -140,9 +140,9 @@ After offload, press PTT as usual. A three-note cue announces the reload, and re
 
 If opening fails at PTT start, parakit plays its two-pulse error cue and retries on release. If the retry fails, it plays the error cue again and reports the discarded dictation. The next PTT attempts another reload.
 
-Before a bundled GPU reload, Parakit checks [estimated memory requirements](dev/memory.md#gpu-reload-accounting) against available memory. With `auto`, insufficient memory triggers a warning and a CPU reload that lasts until the next idle offload. The warning, the notification, and the `--device gpu` error all end with the same advice: free GPU memory, or set `model_idle_minutes = 0` to keep the model resident. Linux and macOS also attempt a desktop notification. With `--device gpu`, it reports the free and required amounts and fails the reload.
+Before a bundled GPU reload, Parakit compares [estimated memory requirements](dev/memory.md#gpu-reload-accounting) with available memory. If there is too little, `auto` warns and uses the CPU until the next idle offload. Linux and macOS also attempt a desktop notification. With `--device gpu`, the reload fails and reports the free and required amounts.
 
-This check uses a snapshot of available memory. Later allocations can exhaust memory and abort the daemon. Set `model_idle_minutes = 0` to keep the session resident if reload delays are unwelcome or another workload could claim the GPU memory while the model is offloaded.
+If other workloads claim GPU memory after the check, a later allocation can still abort the daemon. Free GPU memory before reloading or set `model_idle_minutes = 0` to keep the model resident.
 
 Parakeet and Cohere warm up with one second of synthetic audio on CPU or five seconds on GPU. Reload uses one second. Longer dictations can trigger backend compilation and allocate larger buffers on the first use of a new input shape. See [Qwen readiness](models/qwen3-asr.md#long-audio-and-inference) for its speech probe.
 
@@ -174,11 +174,11 @@ For offline use, fetch the preset on a connected machine and copy the directory 
 
 Start with `parakit start --model-preset NAME` or set `daemon.model_preset`. To prepare a preset for later, run `parakit fetch --model-preset NAME`. `fetch` uses the arguments passed to it and ignores the daemon's model settings. It accepts `--force` for presets. Use `--file` and `--sha256` with [custom sources](#other-gguf-builds).
 
-[Qwen3-ASR](models/qwen3-asr.md) is experimental and supports prior-dictation context. Cohere offers [clean or verbatim transcripts](configuration.md#cohere-transcription) in 450M Nano and 2B sizes.
+The experimental [Qwen3-ASR](models/qwen3-asr.md) presets support prior-dictation context. Cohere offers [clean and verbatim modes](configuration.md#cohere-transcription).
 
 `parakit start -h` shows shared model options. Use `parakit start --help` to see `--qwen-max-new-tokens` and `--cohere-transcript-mode`. Parakit checks the value of each flag, then warns and ignores it if the selected model does not support it.
 
-With Qwen or Cohere, set the source language with `--language` or `daemon.language`. Use `auto` to detect the language. If you set a language hint with a model that lacks this control, parakit warns and continues startup. If upgrading from a previous version, replace `--qwen-language` or `--cohere-language` with `--language` and move `qwen.language` or `cohere.language` to `daemon.language`.
+For Qwen and Cohere, see [source language](configuration.md#source-language) for `--language`, saved hints and migration from per-model settings.
 
 | Preset | Hosted repository | Exact Q8_0 artifact |
 | --- | --- | --- |
@@ -199,8 +199,6 @@ For example, to retain fillers while dictating in Japanese with Cohere Nano, sel
 parakit start --model-preset cohere-transcribe-2-nano --language ja \
   --cohere-transcript-mode verbatim --no-cleaning
 ```
-
-See [Cohere transcription](configuration.md#cohere-transcription) for native modes and their relationship to Parakit's text rules.
 
 Parakeet v3 follows the provider's `main` revision and stores Q8_0 at the cache root. The other Q8_0 presets use pinned provider commits and [revision-specific cache paths](#other-gguf-builds). `fetch --force` downloads the catalog's selected revision again.
 
@@ -238,7 +236,7 @@ parakit fetch --from-source --model-preset parakeet-v3 --keep-f16 --keep-nemo
 parakit fetch --from-source --model-preset qwen3-asr-1.7b --checkpoint-dir /path/to/Qwen3-ASR-1.7B
 ```
 
-The first command rebuilds Cohere Transcribe 2 Nano. Parakeet v2 has no source-rebuild command. Use its hosted Q8_0 or locally prepared Q6_K. Parakeet v3 rebuilds from the official NVIDIA `.nemo` file, while Ultra, Redux, Qwen and Cohere use [Hugging Face snapshots](dev/README.md#source-rebuild). For those snapshots, supply `--checkpoint-dir PATH` with the original weights, configuration and tokenizer. Parakit leaves the supplied directory intact. `--checkpoint-dir` is unavailable for v3.
+The first command rebuilds Cohere Transcribe 2 Nano. For [snapshot-based presets](dev/README.md#source-rebuild), `--checkpoint-dir PATH` uses your original weights, configuration and tokenizer and leaves the directory intact. Parakeet v3 downloads its own checkpoint and rejects `--checkpoint-dir`. Parakeet v2 supports only hosted Q8_0 and locally prepared Q6_K.
 
 Rebuilt Q8_0 models use the same cache path as hosted Q8_0. A cached Q8_0 requires no download or conversion. If only F16 is cached, Parakit quantizes it directly. Use `--force` to ignore both cached artifacts and convert the supplied snapshot or fetch the pinned source again. Conversion publishes the Q8_0 model only after quantization succeeds, so a failed rebuild leaves the previous Q8_0 available.
 
@@ -246,11 +244,7 @@ Pass `--keep-f16` to keep the converted intermediate. For v3, `--keep-nemo` reta
 
 #### Cohere source rebuild
 
-```bash
-parakit fetch --from-source --model-preset cohere-transcribe-2-nano
-```
-
-Use `--model-preset cohere-transcribe-2` for 2B. To rebuild either model from an existing snapshot, add `--checkpoint-dir PATH`, a directory that contains `config.json`, `model.safetensors`, `tokenizer.json`, `processor_config.json`, and `generation_config.json`. See [tool installation](dev/README.md#source-rebuild) and [conversion checks](dev/quality.md#checkpoint-conversion-acceptance).
+For the 2B model, add `--model-preset cohere-transcribe-2` to the Nano command above. Both sizes require `config.json`, `model.safetensors`, `tokenizer.json`, `processor_config.json` and `generation_config.json` in a supplied snapshot. See [conversion checks](dev/quality.md#checkpoint-conversion-acceptance).
 
 After an interrupted conversion, rerun the same command. A warning about [temporary input](dev/architecture.md#model-preparation) cleanup does not prevent reuse of a cached Q8_0 or F16. If a nonempty `.cohere-input` directory has no `.parakit-staging` marker, Parakit leaves it untouched. If it blocks a rebuild, inspect it and move it aside before retrying.
 
