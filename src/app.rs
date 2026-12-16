@@ -264,16 +264,16 @@ fn run_rules_command(cli: &Cli, rules_cli: &RulesCli) -> Result<()> {
             if !cli.quiet {
                 outln!("Raw:     {}", raw)?;
                 outln!("Clean:   {}", cleaned.text)?;
-                if let Some(failure) = &cleaned.failure {
-                    eprintln!("parakit: cleaning failed, raw text kept: {failure}");
-                } else if !cleaned.rules_fired.is_empty() {
-                    let fired: Vec<String> = cleaned
-                        .rules_fired
-                        .iter()
-                        .map(|hit| format!("{}x{}", hit.name, hit.matches))
-                        .collect();
-                    outln!("Rules:   {}", fired.join(", "))?;
-                }
+            }
+            if let Some(failure) = &cleaned.failure {
+                eprintln!("parakit: cleaning failed, raw text kept: {failure}");
+            } else if !cli.quiet && !cleaned.rules_fired.is_empty() {
+                let fired: Vec<String> = cleaned
+                    .rules_fired
+                    .iter()
+                    .map(|hit| format!("{}x{}", hit.name, hit.matches))
+                    .collect();
+                outln!("Rules:   {}", fired.join(", "))?;
             }
             Ok(())
         }
