@@ -145,14 +145,14 @@ The aliases are defined in [`.cargo/config.toml`](../../.cargo/config.toml). By 
 
 ## WAV Quality Target
 
-Use the Rust WAV target to run the same [CrispASR](https://github.com/CrispStrobe/CrispASR) engine without the hotkey daemon:
+Run the [WAV helper](../../examples/transcribe_file.rs) without desktop dependencies to get raw transcripts and timings from the daemon's `Engine`.
 
 ```bash
 cargo run --release --no-default-features --features bundled --example transcribe-file -- \
   --audio clips/example.wav
 ```
 
-The [Cargo example](../../examples/transcribe_file.rs) uses the daemon's `Engine` to report raw WAV transcripts and timings. Run it without default features to omit desktop dependencies. Supply `--model /path/to/model.gguf` to compare a specific local GGUF. [Model cache](../running.md#model-cache)
+Use `--model /path/to/model.gguf` to compare a specific [local GGUF](../running.md#model-cache). The `device:` line reports the requested mode. Check the [native diagnostics](#gpu-feature-validation) to confirm which device ran inference before comparing timings.
 
 The example ignores the daemon's `config.toml`. It accepts the same [preset and precision](../running.md#model-presets), [source language](../configuration.md#source-language), [Qwen token budget](../models/qwen3-asr.md) and [Cohere transcript mode](../configuration.md#cohere-transcription) flags as `parakit start`.
 

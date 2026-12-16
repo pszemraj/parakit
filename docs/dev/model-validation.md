@@ -80,9 +80,9 @@ Set up the [Windows toolchain and build scripts](../../scripts/windows/README.md
 
 Verify `cargo run -- --help` and `cargo test resampl` from a fresh developer shell without a Parakit installation, bundle, native build directory, or external BLAS runtime directory on the inherited PATH. Cargo supplies staged runtime DLLs through the build script's `OUT_DIR/bin` link-search directive. Keep separately installed toolkit runtimes on PATH when the build does not bundle them. The bundle checks below add a DLL directory explicitly, so they do not validate this Cargo loader path.
 
-A real Windows daemon uses the same user's lock and named pipe even with separate model and configuration paths, and `doctor` checks that lock. Stop an existing same-user daemon before those checks and preserve its settings; [worker simulation](quality.md#ptt-worker-simulation) bypasses them.
+Windows daemons for the same user share a lock and named pipe even with separate model and configuration paths. `doctor` checks that lock. Save the current daemon's settings and stop it before testing daemon startup or running `doctor`. [Worker simulation](quality.md#ptt-worker-simulation) bypasses both the lock and the pipe.
 
-For Vulkan in a deep checkout, set `CARGO_TARGET_DIR` to a short build output path such as `"$env:USERPROFILE\parakit-target"` for both the bundle and matching WAV helper. The example path below can exceed the Windows shader build path limit.
+For Vulkan in a deep checkout, replace the first assignment below with the [short `CARGO_TARGET_DIR` setting](../../scripts/windows/README.md#backend-requirements). The bundle and WAV helper both append the backend name to this path.
 
 ~~~powershell
 $env:CARGO_TARGET_DIR = Join-Path $PWD "target\native"
