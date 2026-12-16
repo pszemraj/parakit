@@ -38,6 +38,12 @@ fn start_help_groups_model_specific_controls_in_long_help() {
         assert!(output.status.success(), "{flag}: {output:?}");
         assert!(output.stderr.is_empty(), "{flag}: {output:?}");
         let help = String::from_utf8_lossy(&output.stdout);
+        assert!(help.contains("--no-sounds"), "{flag}: {help}");
+        assert_eq!(
+            help.contains("daemon.sounds = true"),
+            flag == "--help",
+            "{flag}: {help}"
+        );
         assert!(help.contains("--language <LANGUAGE>"), "{flag}: {help}");
         assert!(!help.contains("--qwen-language"), "{flag}: {help}");
         assert!(!help.contains("--cohere-language"), "{flag}: {help}");

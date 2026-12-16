@@ -32,12 +32,13 @@ pub(crate) struct Cli {
     #[command(subcommand)]
     pub(crate) command: Option<Commands>,
 
-    /// Quiet mode: suppress stdout. Errors and warnings still go to stderr.
-    /// Suitable for backgrounding the daemon.
+    /// Suppress stdout. Errors and warnings still go to stderr.
+    ///
+    /// Useful when running the daemon in the background.
     #[arg(long, short = 'q', global = true)]
     pub(crate) quiet: bool,
 
-    /// Verbose diagnostics: paths, backend details, and timing lines.
+    /// Show paths, backend details and timings.
     #[arg(long, short = 'v', global = true, conflicts_with = "quiet")]
     pub(crate) verbose: bool,
 }
@@ -162,44 +163,46 @@ pub(crate) struct StartCli {
     #[command(flatten)]
     pub(crate) desktop: DesktopOptions,
 
-    /// Leave dictated text on the clipboard after paste instead of restoring
-    /// previous clipboard contents. Overrides a configured
-    /// `daemon.keep_transcript_clipboard = false`; conflicts with
-    /// `--no-keep-transcript-clipboard`.
+    /// Leave the transcript on the clipboard after pasting.
+    ///
+    /// Overrides `daemon.keep_transcript_clipboard = false`. Conflicts with `--no-keep-transcript-clipboard`.
     #[arg(long, conflicts_with = "no_keep_transcript_clipboard")]
     pub(crate) keep_transcript_clipboard: bool,
 
-    /// Restore the previous clipboard contents after paste instead of leaving
-    /// the transcript. Overrides a configured
-    /// `daemon.keep_transcript_clipboard = true`; conflicts with
-    /// `--keep-transcript-clipboard`.
+    /// Restore the previous clipboard contents after pasting (default).
+    ///
+    /// Overrides `daemon.keep_transcript_clipboard = true`. Conflicts with `--keep-transcript-clipboard`.
     #[arg(long, conflicts_with = "keep_transcript_clipboard")]
     pub(crate) no_keep_transcript_clipboard: bool,
 
-    /// Disable the audio cues (start / success / error tones). Overrides a
-    /// configured `daemon.sounds = true`; conflicts with `--sounds`.
+    /// Disable the start, success and error tones.
+    ///
+    /// Overrides `daemon.sounds = true`. Conflicts with `--sounds`.
     #[arg(long, conflicts_with = "sounds")]
     pub(crate) no_sounds: bool,
 
-    /// Enable the audio cues (start / success / error tones). Overrides a
-    /// configured `daemon.sounds = false`; conflicts with `--no-sounds`.
+    /// Enable the start, success and error tones (default).
+    ///
+    /// Overrides `daemon.sounds = false`. Conflicts with `--no-sounds`.
     #[arg(long, conflicts_with = "no_sounds")]
     pub(crate) sounds: bool,
 
-    /// Disable Parakit's text cleaning rules. Cohere's native transcript mode still applies.
-    /// Overrides a configured `cleaning.enabled = true`; conflicts with
-    /// `--cleaning`.
+    /// Disable Parakit's text cleaning. Cohere's native transcript mode still applies.
+    ///
+    /// Overrides `cleaning.enabled = true`. Conflicts with `--cleaning`.
     #[arg(long, conflicts_with = "cleaning")]
     pub(crate) no_cleaning: bool,
 
-    /// Enable Parakit's text cleaning (on by default).
-    /// Overrides a configured `cleaning.enabled = false`; conflicts with `--no-cleaning`.
+    /// Enable Parakit's text cleaning (default).
+    ///
+    /// Overrides `cleaning.enabled = false`. Conflicts with `--no-cleaning`.
     #[arg(long, conflicts_with = "no_cleaning")]
     pub(crate) cleaning: bool,
 
-    /// Cleanup behavior tier. `safe` keeps semantic discourse markers such as
-    /// comparative `like`; `aggressive` also deletes them. Defaults to
-    /// `config.toml`'s `cleaning.profile`, then `safe`. This does not enable cleaning.
+    /// Select safe (default) or aggressive cleanup. This does not enable cleaning.
+    ///
+    /// Overrides `cleaning.profile`. Aggressive cleanup can remove meaningful
+    /// words such as `like` in comparisons.
     #[arg(long, value_name = "PROFILE", value_parser = <CleaningProfile as std::str::FromStr>::from_str)]
     pub(crate) cleaning_profile: Option<CleaningProfile>,
 
@@ -616,15 +619,15 @@ pub(crate) struct RulesArgs {
 /// Common rule-disable and terminal-period flags for `start` and `rules`.
 #[derive(Args, Debug, Default, PartialEq)]
 pub(crate) struct CleaningOverrides {
-    /// Keep the single terminal period that messaging-style cleanup removes by
-    /// default. Overrides a configured `cleaning.keep_trailing_period = false`;
-    /// conflicts with `--no-keep-trailing-period`.
+    /// Keep a single trailing period.
+    ///
+    /// Overrides `cleaning.keep_trailing_period = false`. Conflicts with `--no-keep-trailing-period`.
     #[arg(long, conflicts_with = "no_keep_trailing_period")]
     pub(crate) keep_trailing_period: bool,
 
-    /// Drop the single terminal period even when configured to keep it.
-    /// Overrides a configured `cleaning.keep_trailing_period = true`;
-    /// conflicts with `--keep-trailing-period`.
+    /// Drop a single trailing period (default).
+    ///
+    /// Overrides `cleaning.keep_trailing_period = true`. Conflicts with `--keep-trailing-period`.
     #[arg(long, conflicts_with = "keep_trailing_period")]
     pub(crate) no_keep_trailing_period: bool,
 
