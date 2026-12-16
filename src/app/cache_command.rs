@@ -14,8 +14,8 @@ use crate::cli::{CacheCli, CacheCommand};
 ///
 /// # Errors
 ///
-/// Returns an error when the model-cache path cannot be resolved or output
-/// cannot be written.
+/// Returns an error when the cache path cannot be resolved, a directory
+/// cannot be read or output cannot be written.
 pub(super) fn run_cache_command(cache: &CacheCli, quiet: bool) -> Result<()> {
     match cache.command.as_ref().unwrap_or(&CacheCommand::List) {
         CacheCommand::Dir => {
@@ -31,69 +31,56 @@ pub(super) fn run_cache_command(cache: &CacheCli, quiet: bool) -> Result<()> {
 
 fn print_cache_list(quiet: bool) -> Result<()> {
     let dir = parakit::models::cache::models_dir()?;
+    let mut top_level = list_gguf_files(&dir)?;
+    let mut custom = Vec::new();
+    for source in ["hub", "url"] {
+        for subdir in cache_entries(&dir.join(source))? {
+            if subdir.is_dir() {
+                custom.extend(list_gguf_files(&subdir)?);
+            }
+        }
+    }
     if quiet {
         return Ok(());
     }
     outln!("parakit cache")?;
     outln!("  dir: {}", dir.display())?;
-    if !dir.is_dir() {
-        outln!("  models: none")?;
-        return Ok(());
-    }
-
-    let top_level = list_gguf_files(&dir);
-    let mut extra = list_nested_gguf_files(&dir.join("hub"));
-    extra.extend(list_nested_gguf_files(&dir.join("url")));
-    extra.sort();
-
-    if top_level.is_empty() && extra.is_empty() {
+    if top_level.is_empty() && custom.is_empty() {
         outln!("  models: none")?;
         return Ok(());
     }
 
     outln!("  models:")?;
-    for path in &top_level {
-        print_cache_entry(&dir, path, &model_file_name(path))?;
-    }
-    for path in &extra {
-        print_cache_entry(&dir, path, &relative_cache_display(&dir, path))?;
+    let default = fetch::preset_cache_path(&dir, ModelPreset::default());
+    top_level.sort();
+    custom.sort();
+    for path in top_level.iter().chain(&custom) {
+        print_cache_entry(path, &relative_cache_display(&dir, path), path == &default)?;
     }
     Ok(())
 }
 
-/// List `.gguf` files directly inside `dir`, sorted.
-fn list_gguf_files(dir: &Path) -> Vec<PathBuf> {
-    let Ok(read) = std::fs::read_dir(dir) else {
-        return Vec::new();
+/// Missing cache directories are normal until the first download.
+fn cache_entries(dir: &Path) -> Result<Vec<PathBuf>> {
+    let context = || format!("could not read model cache {}", dir.display());
+    let entries = match std::fs::read_dir(dir) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        result => result.with_context(context)?,
     };
-    let mut entries: Vec<_> = read
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.is_file()
-                && path
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("gguf"))
-        })
-        .collect();
-    entries.sort();
     entries
+        .map(|entry| Ok(entry.with_context(context)?.path()))
+        .collect()
 }
 
-/// List `.gguf` files one level below `parent` (`parent/*/*.gguf`), sorted.
-/// Used for revision-keyed Hub entries and URL-keyed direct downloads.
-fn list_nested_gguf_files(parent: &Path) -> Vec<PathBuf> {
-    let Ok(read) = std::fs::read_dir(parent) else {
-        return Vec::new();
-    };
-    let mut entries: Vec<_> = read
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
-        .flat_map(|sub| list_gguf_files(&sub))
-        .collect();
-    entries.sort();
-    entries
+/// List `.gguf` files directly inside `dir`.
+fn list_gguf_files(dir: &Path) -> Result<Vec<PathBuf>> {
+    let mut entries = cache_entries(dir)?;
+    entries.retain(|path| {
+        path.extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("gguf"))
+            && path.is_file()
+    });
+    Ok(entries)
 }
 
 /// Join a relative path's components with `/`, regardless of platform.
@@ -114,7 +101,7 @@ fn slash_joined(rel: &Path) -> String {
         .join("/")
 }
 
-/// Display a `hub/…`/`url/…` cache entry by its path relative to `dir`,
+/// Display a cache entry by its path relative to `dir`,
 /// with `/` separators regardless of platform.
 fn relative_cache_display(dir: &Path, path: &Path) -> String {
     path.strip_prefix(dir)
@@ -122,13 +109,12 @@ fn relative_cache_display(dir: &Path, path: &Path) -> String {
         .unwrap_or_else(|_| model_file_name(path))
 }
 
-fn print_cache_entry(dir: &Path, path: &Path, display_name: &str) -> Result<()> {
+fn print_cache_entry(path: &Path, display_name: &str, is_default_q8: bool) -> Result<()> {
     let dtype = gguf::dtype_label(path);
     let size = path
         .metadata()
         .map(|meta| format_file_size(meta.len()))
         .unwrap_or_else(|_| "unknown size".to_string());
-    let is_default_q8 = path == fetch::preset_cache_path(dir, ModelPreset::default());
     let default_marker = if is_default_q8 { " default" } else { "" };
     outln!("    {display_name}{default_marker}: {dtype}, {size}")
 }

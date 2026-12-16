@@ -197,6 +197,36 @@ fn cached_fetch_confirms_success_and_prints_an_exact_start_command_offline() {
     );
 }
 
+#[test]
+fn cache_list_reports_a_file_in_place_of_the_cache_directory() {
+    let root = common::fixture_root_with_files("first-run", "cache-path-file", &["models"]);
+    for args in [&["cache"][..], &["cache", "list", "--quiet"]] {
+        let output = fresh_parakit(&root).args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains(&root.join("models").display().to_string()),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn config_init_only_suggests_force_for_an_existing_file() {
+    let root = common::fixture_root_with_files("first-run", "init-hint", &["existing.toml"]);
+    for (path, suggest_force) in [(root.join("existing.toml"), true), (root.clone(), false)] {
+        let output = fresh_parakit(&root)
+            .env("PARAKIT_CONFIG_PATH", &path)
+            .args(["config", "init"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(error.contains("--force"), suggest_force, "{error}");
+    }
+}
+
 #[cfg(not(target_os = "windows"))]
 #[test]
 fn missing_default_config_uses_defaults_until_the_user_creates_one() {

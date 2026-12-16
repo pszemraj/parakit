@@ -60,12 +60,18 @@ fn init_config_file(force: bool, quiet: bool) -> Result<()> {
     } else {
         open_options.create_new(true);
     }
-    let mut file = open_options.open(&path).with_context(|| {
-        format!(
-            "failed to create config file {} (use --force to overwrite an existing file)",
-            path.display()
-        )
-    })?;
+    let mut file = match open_options.open(&path) {
+        Err(_) if path.is_dir() => anyhow::bail!("config path is a directory: {}", path.display()),
+        Err(err) if !force && err.kind() == std::io::ErrorKind::AlreadyExists && path.is_file() => {
+            anyhow::bail!(
+                "config file {} already exists. Use --force to overwrite it",
+                path.display()
+            );
+        }
+        result => {
+            result.with_context(|| format!("failed to create config file {}", path.display()))?
+        }
+    };
     file.write_all(config::TEMPLATE.as_bytes())
         .with_context(|| format!("failed to write config file {}", path.display()))?;
 
