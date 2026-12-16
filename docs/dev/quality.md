@@ -219,35 +219,14 @@ For CUDA, install the PyTorch build appropriate for the machine first if the def
 
 For NVIDIA v3 validation, select `--model-preset parakeet-v3` and use its matching F16 and Q8_0 artifacts. Parakeet Ultra uses post-trained weights. Follow [Qwen and Moondream comparisons](#qwen-and-moondream-comparisons) for its original-checkpoint reference.
 
-Use 5 to 10 real clips that cover:
+Choose 5 to 10 real clips covering short and long utterances, clean and noisy audio, technical vocabulary and a normal dictation pace. Include at least one hesitation or restart.
 
-- short and long utterances;
-- clean and noisy audio;
-- technical vocabulary;
-- normal dictation pace;
-- at least one clip with hesitations or restarts.
+Run the same WAV inputs through NVIDIA's official Parakeet-TDT-0.6B-v3 with [NeMo](#nemo-reference-helper), then through Parakit with F16 and cached Q8_0. Compare raw transcripts for omissions, negations, numbers and named entities.
 
-Compare against:
+Use NeMo as the model reference and previous Parakit/CrispASR output as a regression baseline. Label human-reviewed transcripts separately. When outputs differ, listen to the recording. For a shorter crop, check the speech at both cut points against that crop.
 
-1. NVIDIA's official Parakeet-TDT-0.6B-v3 through NeMo on the same WAV inputs.
-2. parakit with an F16 GGUF model.
-3. parakit with the cached Q8_0 GGUF model.
-
-Compare raw transcripts, checking omissions, negations, numbers, and entities. Use the official implementation's output as the model reference. Previous Parakit/CrispASR output is a regression baseline, not ground truth; matching it does not establish correct recognition. Label human audio-reviewed transcripts separately, and use the recording to adjudicate what was actually spoken when outputs differ. A full-recording transcript does not establish recognition at the boundaries of a shorter crop.
-
-Acceptable differences:
-
-- punctuation;
-- capitalization;
-- whitespace;
-- one-off cleanup differences that preserve meaning.
-
-Not acceptable:
-
-- missing words;
-- wrong technical terms;
-- repeated substitutions across clips;
-- many wrong words in a short utterance.
+- Accept punctuation, capitalization, whitespace and isolated cleanup differences that preserve meaning.
+- Reject missing words, wrong technical terms, substitutions that repeat across clips and many wrong words in a short utterance.
 
 If F16 differs materially from the reference, inspect CrispASR's Parakeet preprocessor first. If F16 matches but Q8_0 is worse, suspect the hosted artifact or quantizer path.
 
@@ -289,7 +268,11 @@ Librosa's `soxr_hq` path calls SoXR at HQ quality with energy scaling disabled a
 
 Compare float32 mel features on identical PCM before changing the encoder. If generated tokens differ, inspect encoder embeddings and the first differing logits under the same preceding tokens. F16 weights do not imply identical intermediate precision or GPU kernels, and a small numeric difference can change later words after greedy decoding diverges. Keep native F16, native quantized and Python BF16 results separate.
 
-Keep context, system text and hotwords empty, with batch size one and greedy decoding. Record the reference versions and checkpoint revisions, model dtype, the audio encoder's effective attention implementation and mask or per-window call shapes, and raw generated tokens through EOS or token exhaustion. For web-demo comparisons, also record the uploaded file's sample rate, decoded PCM and resampling method; a separately prepared 16-kHz waveform can produce different recognition. A requested attention setting alone does not establish execution. Score complete outputs separately from failed or budget-exhausted decodes, and listen to polarity and omission disagreements before choosing a default. In both modes, compare a loud passage followed by quiet speech with the same passage followed by steady noise. Check the [final chunk](../models/qwen3-asr.md#long-audio-and-inference) for missing speech or invented text. Also test silence and repeated long input.
+Keep context, system text and hotwords empty. Use batch size one and greedy decoding. Record the reference versions, checkpoint revisions, model dtype and raw tokens through EOS or token exhaustion. Verify the audio encoder's actual attention implementation by inspecting its mask or per-window call shapes.
+
+For web demos, also record the uploaded file's sample rate, decoded PCM and resampling method. Preparing a separate 16 kHz waveform can change recognition.
+
+Score complete transcripts separately from failed decodes and those that exhausted their token budget. Listen for omitted words and changes in meaning such as dropped negations before choosing a default. In both attention modes, compare a loud passage followed by quiet speech with the same passage followed by steady noise. Check the [final chunk](../models/qwen3-asr.md#long-audio-and-inference) for missing speech or invented text. Also test silence and repeated long input.
 
 For [Ultra](https://huggingface.co/moondream/parakeet-ultra) and [Redux](https://huggingface.co/moondream/parakeet-redux), compare the Q8_0 presets with the original checkpoints through CrispASR's existing Hugging Face reference helpers and a short independent Photon run. Photon's packed Redux implementation and VAD segmentation differ from the GGUF runtime; record those conditions rather than attributing their speed or memory figures to parakit.
 
@@ -338,33 +321,24 @@ For changes to backreference matching, run `cargo test --lib fancy_regex_failure
 
 ## Runtime Smoke Checks
 
-Run the daemon in foreground mode and exercise real applications:
+Run the foreground daemon with [isolated state](model-validation.md). Run daemon and IPC checks sequentially. Test a terminal, browser text field, editor buffer, chat application and rich-text editor.
 
-- terminal;
-- browser text fields;
-- editor buffers;
-- chat applications;
-- rich-text editors.
+- Hold each shortcut for 3 to 5 seconds. Verify one start and one stop for both release orders of Control and Space. Check that rapid double presses leave the shortcut usable.
+- Both Qwen [dictation shortcuts](../running.md#context-shortcut) should suppress literal Space. Releasing Alt or Option during recording must preserve the mode selected at key-down and keep recording.
+- Toggle [context on the original shortcut](../models/qwen3-asr.md#prior-dictation-context) in both directions, restarting each time. Verify both shortcuts after each restart.
+- On backends that register shortcuts, reserve the optional chord in another app before startup. Verify a warning and a working original shortcut. On Windows, check that [Right Alt and AltGr](../windows-desktop.md#hotkey) combinations are consumed without recording while the chord is registered.
+- Run the [per-model shortcut tests](model-validation.md#physical-desktop-checks). Check Parakeet as well as Cohere with fallback disabled and enabled.
+- Change focus before insertion. Confirm the new target receives no paste.
+- Check that short speech gets padded and transcribed, with ordinary inference below one second. Silence must leave history and the receiving application unchanged.
+- Verify that `--quiet` suppresses stdout while warnings still reach stderr and sounds still play. Check that `--no-sounds` silences the cues.
+- Enable [logging](../logging.md#enable-logging) and verify that raw and cleaned text reach the log and the daemon keeps running.
 
-Check:
+Test both ways of releasing PTT after [idle offload](../running.md#idle-model-offload).
 
-- Both Qwen [dictation shortcuts](../running.md#context-shortcut) suppress literal Space.
-- The extra shortcut stays inactive on Cohere and Parakeet by default. With [context fallback](../running.md#context-shortcut) enabled, it starts one ordinary dictation without prior context.
-- holding each shortcut for 3 to 5 seconds produces exactly one recording start and one stop;
-- rapid double-presses do not wedge the state machine;
-- releasing Control before Space, and Space before Control, each stops recording once;
-- releasing Alt or Option during contextual recording preserves the press-time mode and recording;
-- an occupied optional context shortcut warns without disabling the original shortcut on registered backends;
-- applying the [context shortcut setting](../models/qwen3-asr.md#prior-dictation-context) in either direction changes both shortcuts after restart;
-- on Windows, `Ctrl+Right Alt+Space` and, on AltGr layouts, `AltGr+Space` are consumed without recording while the extra shortcut is registered;
-- focus changes do not paste into the new target;
-- short speech is padded and transcribed, with ordinary inference below one second; silence leaves history and the receiving application unchanged;
-- `--quiet` emits no stdout;
-- warnings still go to stderr in quiet mode;
-- sounds still play in quiet mode unless `--no-sounds` is set;
-- logging writes raw and cleaned text without crashing the daemon.
+1. Hold PTT through reload, speak and release. Confirm that early speech survives, readiness precedes the listening cue and insertion happens once.
+2. Release PTT immediately during reload. Confirm that the queued capture completes once without a late listening cue.
 
-Run daemon/IPC checks sequentially using the [isolated state setup](model-validation.md). After [idle offload](../running.md#idle-model-offload), hold PTT through reload, speak, and release: early speech must be retained, readiness must precede the listening cue, and insertion must occur once. Release PTT immediately during a separate reload: the queued capture must complete once without a late listening cue. Restore a missing model before the next PTT, then check status and history. Check stop/restart and sleep/wake on the native desktop. Verify [sound cues](../running.md#logging-and-sounds) on failed readiness and silence, and with `--no-sounds`. Headless tests verify cue ordering and cancellation; audible playback, physical input, and insertion require native observation. Mark unobserved checks and unavailable backends pending.
+Restore a missing model before the next PTT, then check status and history. Check stop/restart and sleep/wake on the native desktop. Verify [sound cues](../running.md#logging-and-sounds) on failed readiness and silence. Headless tests cover cue ordering and cancellation. Observe playback, physical input and insertion on the native desktop. Mark unobserved checks and unavailable backends pending.
 
 On macOS, an opt-in acoustic control plays two WAVs through the speakers and records them through the production CPAL/Rubato microphone path. It checks three successive captures (first WAV, second WAV, first WAV), retains only text and signal measurements, and can measure the real speaker cues. This does not synthesize or validate the physical global hotkey. Use public speech WAVs, an active desktop with microphone permission, and repository-local model, WAV, and report paths. The report file must already exist.
 
