@@ -23,17 +23,25 @@ inline std::vector<std::pair<size_t, size_t>> qwen_speech_ranges(
     size_t window) {
     if (ranges.size() <= 1)
         return ranges;
-    const auto levels = audio_chunking::estimate_energy_levels(
-        pcm, count, window, std::numeric_limits<float>::min());
+    constexpr float signal_min = std::numeric_limits<float>::min();
+    const auto levels = audio_chunking::estimate_energy_levels(pcm, count, window, signal_min);
     const float threshold = std::min(2.0f * levels.floor,
         levels.floor + 0.2f * (levels.loud - levels.floor));
     std::vector<std::pair<size_t, size_t>> kept;
     for (const auto& range : ranges) {
+        const float* samples = pcm + range.first;
+        const size_t length = range.second - range.first;
         float peak = 0;
-        for (float rms : audio_chunking::window_rms_list(pcm + range.first, range.second - range.first, window))
+        for (float rms : audio_chunking::window_rms_list(samples, length, window))
             peak = std::max(peak, rms);
-        if (peak > threshold)
-            kept.push_back(range);
+        if (peak <= threshold) {
+            // A brief, quieter speaker can fall entirely below the global floor.
+            // Preserve local speech dynamics while rejecting steady noise and silence.
+            const auto local = audio_chunking::estimate_energy_levels(samples, length, window, signal_min);
+            if (local.loud <= 2.0f * local.floor)
+                continue;
+        }
+        kept.push_back(range);
     }
     return kept;
 }

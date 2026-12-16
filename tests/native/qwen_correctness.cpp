@@ -50,6 +50,17 @@ void quiet_range_selection_is_gain_independent() {
         {ranges[0], ranges[1], ranges[2]}, window);
     const std::vector<std::pair<size_t, size_t>> only_noise_free{ranges[1]};
     assert(kept == only_noise_free);
+
+    // The loud speaker occupies over 90% of the windows, so even the
+    // recording's 10th percentile is louder than the entire final clause.
+    std::vector<float> mixed(30 * window, .05f);
+    std::fill_n(mixed.begin(), 15 * window, .1f);
+    mixed.insert(mixed.end(), 3 * window, .0002f);
+    const std::vector<std::pair<size_t, size_t>> chunks = {{0, 30 * window}, {30 * window, mixed.size()}};
+    const auto steady = parakit_asr::qwen_speech_ranges(mixed.data(), mixed.size(), chunks, window);
+    assert(steady.size() == 1 && steady.front() == chunks.front());
+    std::fill_n(mixed.begin() + 31 * window, window, .001f);
+    assert(parakit_asr::qwen_speech_ranges(mixed.data(), mixed.size(), chunks, window) == chunks);
 }
 
 void chunks_are_all_or_nothing() {
