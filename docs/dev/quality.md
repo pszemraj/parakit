@@ -154,7 +154,7 @@ cargo run --release --no-default-features --features bundled --example transcrib
 
 The [Cargo example](../../examples/transcribe_file.rs) uses the daemon's `Engine` to report raw WAV transcripts and timings. Run it without default features to omit desktop dependencies. Supply `--model /path/to/model.gguf` to compare a specific local GGUF. [Model cache](../running.md#model-cache)
 
-The example does not load the daemon's `config.toml`. Select a [hosted preset](../running.md#model-presets) with `--model-preset` and pass any [Qwen options](../models/qwen3-asr.md) on the command line:
+The example ignores the daemon's `config.toml`. It accepts the same [preset and precision](../running.md#model-presets), [source language](../configuration.md#source-language), [Qwen token budget](../models/qwen3-asr.md) and [Cohere transcript mode](../configuration.md#cohere-transcription) flags as `parakit start`.
 
 ```bash
 cargo run --release --no-default-features --features bundled --example transcribe-file -- \

@@ -31,7 +31,11 @@ An absent file at the default location uses the built-in defaults. An empty `PAR
 
 `config show` prints a summary of file settings merged with built-in defaults. Use `parakit status --verbose` to inspect the [running daemon's settings](running.md#daemon-control). On Linux, the config summary lists the configured [insertion and hotkey backends](linux-desktop.md#insertion-selection-and-recovery). With `daemon.model` set, it reports the preset as inapplicable and precision as `(from model file)`.
 
-`config show` warns when explicitly configured settings do not apply to the selected model. Use `parakit config show --quiet` to validate without stdout and keep warnings on stderr. The flag also suppresses normal stdout from `config path` and `config init`.
+`config show` warns when explicitly configured settings do not apply to the selected model. For example, the [full reference](config_reference.toml) sets Qwen options that are inactive with the default Cohere Nano preset. The [starter config](example.toml) omits those options.
+
+For a preset, `config show` checks the settings without downloading weights. For `daemon.model`, it inspects the local GGUF. If it cannot identify the backend, it warns and skips the model-specific check. A valid config can therefore pass even if the model file is missing.
+
+Use `parakit config show --quiet` to validate without stdout and keep warnings on stderr. The flag also suppresses normal stdout from `config path` and `config init`.
 
 ### Editor Selection
 

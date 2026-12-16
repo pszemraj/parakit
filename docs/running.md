@@ -176,6 +176,8 @@ Start with `parakit start --model-preset NAME` or set `daemon.model_preset`. To 
 
 [Qwen3-ASR](models/qwen3-asr.md) is experimental and supports prior-dictation context. Cohere offers [clean or verbatim transcripts](configuration.md#cohere-transcription) in 450M Nano and 2B sizes.
 
+`parakit start -h` shows shared model options. Use `parakit start --help` to see `--qwen-max-new-tokens` and `--cohere-transcript-mode`. Parakit checks the value of each flag, then warns and ignores it if the selected model does not support it.
+
 With Qwen or Cohere, set the source language with `--language` or `daemon.language`. Use `auto` to detect the language. If you set a language hint with a model that lacks this control, parakit warns and continues startup. If upgrading from a previous version, replace `--qwen-language` or `--cohere-language` with `--language` and move `qwen.language` or `cohere.language` to `daemon.language`.
 
 | Preset | Hosted repository | Exact Q8_0 artifact |

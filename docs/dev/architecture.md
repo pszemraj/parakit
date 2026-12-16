@@ -34,7 +34,7 @@ Idle
 
 The worker skips empty and effectively silent captures before inference. The `Engine` right-pads short audio and uses ordinary transcription below one second, including calls that request Qwen context.
 
-The stopped-PCM event carries the press-time dictation mode to the worker, which selects [prior dictation context](../models/qwen3-asr.md#prior-dictation-context).
+The stopped-PCM event carries the press-time dictation mode to the worker. The worker consults history only when the loaded backend supports [prior dictation context](../models/qwen3-asr.md#prior-dictation-context) and the shortcut or Qwen settings request it. On other backends, the optional [fallback shortcut](../running.md#context-shortcut) starts ordinary dictation.
 
 The worker owns [model residency](../running.md#idle-model-offload). A shared activity gate admits recording before audio starts, and its lease follows PCM through queued transcription and insertion. IPC insertion takes the same gate before waiting for the insertion mutex. Expiry removes the session from the worker slot under the gate. The worker drops the session after unlocking and finishes teardown before reloading. Both operations leave the gate unlocked for capture. Status and history reads take no lease.
 
@@ -105,12 +105,12 @@ The fetch dispatcher selects hosted download, local quantization, or checkpoint 
 | `src/fetch/` | Preset Q8_0 downloads, hosted and locally prepared Q6_K, Hugging Face repo and direct-URL sources, source rebuilds, and explicit `--sha256` checks. |
 | `src/models/{family,preset,cache}.rs` | Backend families and their capabilities, presets with provider revisions, model selection and quantization choices, and the model cache directory. |
 | `src/models/{args,language,cohere}.rs` | Shared daemon and WAV model arguments, language hints, and Cohere transcript styles. |
-| `src/models/gguf.rs` | Minimal GGUF dtype reader for startup reporting. |
+| `src/models/gguf.rs` | GGUF type labels for startup, cache listings, the WAV helper and transcription logs. |
 | `src/paths.rs` | XDG base-directory and explicit path-override helpers shared by config, cache, and daemon runtime paths. |
 | `src/build_info.rs` | Build-time CrispASR and ggml diagnostics. |
 | `src/inference/gpu.rs`, `build/native/ggml_device_shim.cpp` | Bundled ggml device listing through the C++ device shim. |
 | `src/inference/warmup.rs` | Qwen speech readiness and synthetic probes for other families. |
-| `src/inference/{mod,engine}.rs` | [CrispASR](https://github.com/CrispStrobe/CrispASR) session ownership, the public re-exports, and the shared `TARGET_RATE` sample-rate constant. |
+| `src/inference/{mod,engine}.rs` | Model backend detection, [CrispASR](https://github.com/CrispStrobe/CrispASR) session ownership, public re-exports and the shared `TARGET_RATE` sample-rate constant. |
 | `src/inference/context.rs` | Scoped Qwen context with its retry fallback, and short-audio padding. See the [Qwen comparison guide](quality.md#qwen-and-moondream-comparisons) for windowed audio attention. |
 | `src/inference/{options,runtime}.rs` | Per-family native controls with readiness option restoration, and startup defaults (explicit overrides retained), device modes, and thread counts. |
 | `src/inference/session.rs` | Raw-ABI CPU/GPU session opening and the local FFI helpers. |
@@ -125,11 +125,12 @@ The fetch dispatcher selects hosted download, local quantization, or checkpoint 
 | `examples/transcribe_file.rs` | Raw file-based inference smoke and quality checks. |
 | `examples/audit_cleaning.rs` | Built-in cleaner replay over historical JSONL logs. |
 | `scripts/transcribe_nemo_parakeet.py` | NeMo reference transcription helper. |
-| `build.rs`, `build/{native_link,static_link,openblas_roots,unix_openblas,windows_openblas}.rs` | CrispASR CMake orchestration, accelerator selection, static archive linkage and external-library runtime paths, C++ runtime linkage and device-shim compilation, and cross-platform BLAS discovery. |
+| `build.rs`, `build/{native_link,static_link}.rs` | Shared CMake settings for inference and the quantizer, accelerator selection, archive and runtime linkage, and device-shim compilation. |
+| `build/blas.rs`, `build/{openblas_roots,unix_openblas,windows_openblas}.rs` | [BLAS provider selection](../build.md#blas-and-mkl), prefix search order, platform-specific layout checks and selection of Windows runtime DLLs. |
 | `build/ibus.rs` | Linux IBus C bridge compilation and target-specific system linkage. |
 | `src/bin/crispasr_quantize.rs`, `build/quantizer.rs`, `build/native/quantizer_windows.cpp` | [Optional quantizer build](../build.md#crispasr-and-backends) and Windows UTF-8 argument and path handling. |
 | `build/native_correctness.{rs,cmake}`, `build/native/qwen_correctness.hpp` | [Bundled native corrections](../build.md#crispasr-and-backends) compiled from generated sources. |
-| `build/windows_{artifacts,cuda,manifest}.rs`, `scripts/windows/{build,common,toolchains,install}.ps1` | Windows toolchain discovery, runtime-manifest generation, bundle assembly, and per-user installation. |
+| `build/windows_{artifacts,cuda,manifest,runtime}.rs`, `scripts/windows/{build,common,toolchains,install}.ps1` | Windows toolchain discovery, DLL discovery and cleanup, runtime-manifest generation, bundle assembly, and per-user installation. |
 
 ## Failure Policy
 

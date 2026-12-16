@@ -25,7 +25,7 @@ Use the context shortcut when continuing a topic or reusing names and terms from
 | Ordinary dictation, ignoring prior context | `Ctrl+Space` | `Left Control+Space` |
 | Request prior-dictation context | `Ctrl+Left Alt+Space` | `Left Control+Left Option+Space` |
 
-To request context with the original shortcut, set `qwen.context_on_default_hotkey = true` in the [config file](../configuration.md#validation-and-recovery).
+To request context with the original shortcut, set `qwen.context_on_default_hotkey = true` in the [config file](../configuration.md#validation-and-recovery) and restart the daemon. This disables the extra shortcut for Qwen, even with `hotkey.context_fallback = true`.
 
 Context intent is fixed when Space is pressed, so releasing Alt or Option while speaking does not change it or stop recording. Releasing Control or Space stops recording.
 

@@ -45,7 +45,7 @@ Match both the session ID and the sequence number (`record_id` on the transcript
 | `cleaning_failure` | string | Bounded matcher error. Omitted when cleaning succeeds. See [cleaning failures](cleaning-rules.md#inspect-and-test). |
 | `inference` | object | Model identity and controls for this transcription. Absent in older rows and when a library caller provides no metadata. |
 
-The daemon records the following fields in `inference`.
+The daemon records the effective settings in `inference`. The shared [language setting](configuration.md#source-language) appears as `qwen_language` for Qwen and `cohere_language` for Cohere. Parakeet omits both fields. Only Qwen records the three `context_*` fields, even when the [fallback shortcut](running.md#context-shortcut) is enabled for other models.
 
 | Field | Meaning |
 | --- | --- |
@@ -56,7 +56,7 @@ The daemon records the following fields in `inference`.
 | `requested_device` | Original `auto`, `cpu` or `gpu` policy. |
 | `session_device` | Policy used to open the current session, including CPU fallback after reload. |
 | `confirmed_device` | `cpu` for explicitly opened CPU sessions; otherwise omitted when execution is unconfirmed. |
-| `qwen_language` | Effective Qwen language hint or `auto`; Qwen only. |
+| `qwen_language` | English name of the language sent to Qwen, such as `English` for `--language en`, or `auto`. |
 | `qwen_max_new_tokens` | Effective per-chunk generation budget; Qwen only. |
 | `cohere_language` | Effective Cohere language code sent to the native session, or `auto`; Cohere only. |
 | `cohere_transcript_mode` | Effective Cohere transcript style, `clean` or `verbatim`; Cohere only. `clean` drops fillers inside the model before parakit's cleaning rules see the text, so do not mix modes when replaying a log to evaluate rules. |
