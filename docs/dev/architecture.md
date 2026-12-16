@@ -34,7 +34,7 @@ Idle
 
 The worker skips empty and effectively silent captures before inference. The `Engine` right-pads short audio and uses ordinary transcription below one second, including calls that request Qwen context.
 
-The stopped-PCM event carries the [shortcut mode](../running.md#context-shortcut) selected at key-down. The worker reads history only when the loaded backend supports [prior dictation context](../models/qwen3-asr.md#prior-dictation-context) and the selected mode requests it.
+The stopped-PCM event carries the [shortcut mode](../running.md#context-shortcut) selected at key-down. If the backend supports [prior dictation context](../models/qwen3-asr.md#prior-dictation-context), the worker reads history when either the shortcut or `qwen.context_on_default_hotkey` requests it. The [logged mode](../logging.md#transcription-record-fields) still identifies the shortcut pressed.
 
 The worker owns [model residency](../running.md#idle-model-offload). A shared activity gate admits recording before audio starts, and its lease follows PCM through queued transcription and insertion. IPC insertion takes the same gate before waiting for the insertion mutex. Expiry removes the session from the worker slot under the gate. The worker drops the session after unlocking and finishes teardown before reloading. Both operations leave the gate unlocked for capture. Status and history reads take no lease.
 
