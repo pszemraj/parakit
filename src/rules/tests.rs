@@ -372,6 +372,24 @@ fn identifier_formatting_uses_structural_rules_not_vocabulary_lists() {
             ("SM one twenty.", "SM one twenty."),
             ("GPT 5 5 stays split.", "GPT 5 5 stays split."),
             ("I 5 stays separate.", "I 5 stays separate."),
+            (
+                "Email five@example.org about seven files.",
+                "Email five@example.org about 7 files.",
+            ),
+            (
+                "Visit FOUR.com or twenty.org.",
+                "Visit FOUR.com or twenty.org.",
+            ),
+            (
+                "Open https://four.example.com/five/six,seven and /tmp/five.txt.",
+                "Open https://four.example.com/five/six,seven and /tmp/five.txt.",
+            ),
+            (
+                "Delete five million.txt files.",
+                "Delete 5 million.txt files.",
+            ),
+            ("Open Q 4.example.org.", "Open Q 4.example.org."),
+            (r"Save C:\five\four.txt.", r"Save C:\five\four.txt."),
         ],
     );
 }

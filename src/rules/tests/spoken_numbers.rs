@@ -8,24 +8,6 @@ fn text2num_handles_documented_cardinals_groups_and_decimals() {
         CleaningProfile::Safe,
         &[
             ("Five files and four folders.", "5 files and 4 folders."),
-            (
-                "Email five@example.org about seven files.",
-                "Email five@example.org about 7 files.",
-            ),
-            (
-                "Visit FOUR.com or twenty.org.",
-                "Visit FOUR.com or twenty.org.",
-            ),
-            (
-                "Open https://four.example.com/five/six,seven and /tmp/five.txt.",
-                "Open https://four.example.com/five/six,seven and /tmp/five.txt.",
-            ),
-            (
-                "Delete five million.txt files.",
-                "Delete 5 million.txt files.",
-            ),
-            ("Open Q 4.example.org.", "Open Q 4.example.org."),
-            (r"Save C:\five\four.txt.", r"Save C:\five\four.txt."),
             ("Nine thousand four hundred and fifty-three.", "9453."),
             (
                 "The value is three point one four one five.",
