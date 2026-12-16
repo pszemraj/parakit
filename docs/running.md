@@ -170,9 +170,17 @@ The cache override does not affect an explicit model path. For `-m` or `daemon.m
 
 For offline use, fetch the preset on a connected machine and copy the directory printed by `parakit cache dir` to the new machine's cache. Preserve the directory layout. Alternatively, pass an approved GGUF path with `-m`.
 
+### Download Progress And Recovery
+
+During a GGUF download, the terminal shows bytes transferred and speed, plus an ETA when the size is known. `--quiet` or redirecting stderr hides the progress bar. Parakit announces quantization separately. Use `--verbose` for source URLs and converter output.
+
+If the initial download stops, repeat the command without `--force`. Parakit uses a strong ETag or `Last-Modified` value to resume a `.part` file. A missing validator, a rejected range or inconsistent range bounds cause a fresh download. If the server limits how many bytes it sends at once, another retry can pick up where the transfer stopped.
+
+If a cached file already exists, a normal fetch reuses it. To replace it, run `parakit fetch --force` with the same preset and precision or custom source. This discards the partial download and starts fresh. The old model stays available until the replacement finishes.
+
 ### Model Presets
 
-Start with `parakit start --model-preset NAME` or set `daemon.model_preset`. To prepare a preset for later, run `parakit fetch --model-preset NAME`. `fetch` uses the arguments passed to it and ignores the daemon's model settings. It accepts `--force` for presets. Use `--file` and `--sha256` with [custom sources](#other-gguf-builds).
+Start with `parakit start --model-preset NAME` or set `daemon.model_preset`. To prepare a preset for later, run `parakit fetch --model-preset NAME`. `fetch` uses the arguments passed to it and ignores the daemon's model settings. See [custom sources](#other-gguf-builds) for `--file` and `--sha256`.
 
 The experimental [Qwen3-ASR](models/qwen3-asr.md) presets support prior-dictation context. Cohere offers [clean and verbatim modes](configuration.md#cohere-transcription).
 
@@ -200,7 +208,7 @@ parakit start --model-preset cohere-transcribe-2-nano --language ja \
   --cohere-transcript-mode verbatim --no-cleaning
 ```
 
-Parakeet v3 follows the provider's `main` revision and stores Q8_0 at the cache root. The other Q8_0 presets use pinned provider commits and [revision-specific cache paths](#other-gguf-builds). `fetch --force` downloads the catalog's selected revision again.
+Parakeet v3 follows the provider's `main` revision and stores Q8_0 at the cache root. The other Q8_0 presets use pinned provider commits and [revision-specific cache paths](#other-gguf-builds).
 
 Choose a preset and add `--quantize q6_k`. Cohere downloads Q6_K directly. For other presets, [install the optional quantizer](build.md#install-the-q6_k-quantizer) for the first preparation. Start directly or fetch the same cached artifact in advance.
 
@@ -221,8 +229,6 @@ quantize = "q6_k"
 Local preparation uses the provider revision's F16 GGUF and prints a notice even in quiet mode. It reuses a user-fetched F16 or downloads its own intermediate. Parakit keeps this intermediate if preparation fails. Once the Q6_K model is ready, Parakit removes its intermediate. If cleanup is blocked, it warns and tries again on the next cache hit. `fetch --force` rebuilds local Q6_K from a fresh intermediate and preserves user-fetched F16 files. A failed conversion leaves the previous Q6_K model in the cache. Cached Q6_K can start offline without the quantizer.
 
 Qwen Q6_K retains a Q8_0-or-higher audio encoder. Parakeet quantizes eligible encoder and decoder matrices to Q6_K. Unsupported tensors keep higher precision. The WAV helper accepts the same precision flag with a preset. To rebuild Q8_0 from an original checkpoint, see [source rebuild](#source-rebuild). `fetch --quantize q6_k` conflicts with `--from-source`, a custom source, `--file`, and `--sha256`.
-
-During interactive download, the transfer display shows speed and ETA when size is known, or bytes transferred when it is unknown. Quiet mode and redirected stderr hide the progress bar. Quantization is announced separately. Use `--verbose` for source URLs and native converter output.
 
 Moondream's [Ultra](https://huggingface.co/moondream/parakeet-ultra) and [Redux](https://huggingface.co/moondream/parakeet-redux) derive from NVIDIA Parakeet v3 and use [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The cstr repositories above provide the GGUF conversions.
 
@@ -261,7 +267,7 @@ parakit fetch https://example.com/models/parakeet-q8.gguf --sha256 '<64-hex-sha2
 
 Pass a Hugging Face repo (`owner/repo` or `owner/repo@revision`) or a direct HTTP or HTTPS URL. For a repo, automatic selection ignores `.imatrix.gguf` files and chooses the sole remaining GGUF, or the sole file whose name contains `q8_0` in any case. If several candidates remain, pass the exact name with `--file`. An explicit filename can also select a calibration file.
 
-Supply `--sha256` to check the file against an expected hash. Downloads resume when the server can validate the partial file using a strong ETag or Last-Modified value. A partial with no usable validator restarts. `--force` discards any partial and replaces the cached file.
+Supply `--sha256` to check both cached and downloaded files against an expected hash. A cached mismatch triggers a download. A downloaded mismatch leaves the previous file in place. See [download recovery](#download-progress-and-recovery) for interrupted transfers.
 
 Repo fetches store files under `<cache dir>/hub/<owner>--<repo>--<key>/<file>`. The key separates each repo, revision, and file path. URL fetches use `<cache dir>/url/<url-key>/<file>` and key on the exact source URL. To use a custom fetch, pass its printed path to `parakit start -m <path>` or set `daemon.model`.
 

@@ -52,7 +52,7 @@ Read `model error` and the model filename in `parakit status --verbose`. Check t
 
 ## Build And Model Issues
 
-For a missing CrispASR path dependency, follow [submodule setup](build.md#install). For missing headers or libraries, check [native dependencies](build.md#native-dependencies). For model paths, cache inspection, or a fresh download, see [model cache](running.md#model-cache).
+For a missing CrispASR path dependency, follow [submodule setup](build.md#install). For missing headers or libraries, check [native dependencies](build.md#native-dependencies). Check the [model cache](running.md#model-cache) for installed paths. If a transfer stops or a cached GGUF cannot load, follow [download recovery](running.md#download-progress-and-recovery).
 
 If `crispasr-quantize` or `crispasr-quantize.exe` is missing, [add the quantizer to your existing install](build.md#install-the-q6_k-quantizer) and retry the failed `fetch` or `start` command.
 
