@@ -179,12 +179,9 @@ pub(crate) fn run_history(
         _ => bail!("unexpected history response"),
     };
     if let Some(index) = text {
-        let entry = entries.get(index - 1).with_context(|| {
-            format!(
-                "only {} transcripts remembered in this daemon session",
-                entries.len()
-            )
-        })?;
+        let entry = entries
+            .get(index - 1)
+            .ok_or_else(|| history_index_error(entries.len()))?;
         return run_client(
             IpcCommand::HistoryText {
                 reference: entry.reference.clone(),

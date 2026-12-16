@@ -231,6 +231,19 @@ pub(crate) struct HistoryReference {
     entry: u64,
 }
 
+/// Describe an out-of-range selection for both `copy-last` and `history --text`.
+fn history_index_error(count: usize) -> anyhow::Error {
+    if count == 0 {
+        return anyhow::anyhow!("no transcript has been captured in this daemon session");
+    }
+    let noun = if count == 1 {
+        "transcript"
+    } else {
+        "transcripts"
+    };
+    anyhow::anyhow!("only {count} {noun} remembered in this daemon session")
+}
+
 /// Extended daemon runtime detail returned by `Status` when
 /// [`SharedState::set_info`] has run.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -639,19 +652,11 @@ impl SharedState {
     pub(crate) fn resolve_transcript(&self, index: usize) -> Result<String> {
         self.ensure_history_enabled()?;
         let inner = self.inner.lock();
-        let count = inner.history.len();
-        if count == 0 {
-            bail!("no transcript has been captured in this daemon session");
-        }
-        if index >= count {
-            let noun = if count == 1 {
-                "transcript"
-            } else {
-                "transcripts"
-            };
-            bail!("only {count} {noun} remembered in this daemon session");
-        }
-        Ok(inner.history[index].text.clone())
+        inner
+            .history
+            .get(index)
+            .map(|entry| entry.text.clone())
+            .ok_or_else(|| history_index_error(inner.history.len()))
     }
 
     /// Snapshot remembered transcripts, newest first, for the `History`
