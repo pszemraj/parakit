@@ -26,7 +26,7 @@ On Linux, IBus manages `parakit-ibus` separately from the daemon. Its GLib event
 Idle
   PTT down
 Recording
-  PTT up
+  PTT up or maximum utterance duration
 Transcribing
   native submission, paste, optional clipboard fallback, block, or skip
 Idle

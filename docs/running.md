@@ -289,7 +289,7 @@ Bluetooth microphones are allowed, but parakit prints a warning because headset 
 
 ## Insertion
 
-Parakit initiates transcription on hotkey release. Linux selects an [IBus or X11 insertion transport](linux-desktop.md#insertion-selection-and-recovery), and other platforms use their desktop input APIs.
+Parakit initiates transcription when recording stops. Linux selects an [IBus or X11 insertion transport](linux-desktop.md#insertion-selection-and-recovery), and other platforms use their desktop input APIs.
 
 All modes convert CRLF and CR to LF, then drop NUL and other ASCII control characters except tab and LF. A whitespace-only result follows the [skipped outcome](logging.md#insertion-outcomes).
 
