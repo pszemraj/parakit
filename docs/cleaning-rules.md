@@ -86,7 +86,11 @@ After a complete phrase, a period also goes when an ordinary word resumes it, as
 
 ### Sentence Capitalization
 
-Sentence capitalization uppercases the first letter of a whitespace-delimited token after a sentence boundary. Opening quotes, brackets, inverted question and exclamation marks, emphasis asterisks, and a leading dash can precede the letter. Dotted tokens such as domains and decimal numbers retain their internal boundaries. The pass preserves the spelling of dotfiles, filenames, paths, URLs, and identifiers such as `#general`, `__init__.py`, and `.gitignore`. Literal spoken `dot` and `point` remain words outside [numeric expressions](#versions-and-identifiers).
+At a sentence boundary, Parakit capitalizes the first letter of a whitespace-delimited token. Opening quotes, brackets, inverted question and exclamation marks, emphasis asterisks, and a leading dash can precede it.
+
+The rule preserves mixed case, HTTP and HTTPS URLs, email addresses, dotted names and tokens such as `#general`, `__init__.py` and `.gitignore`. A slash alone does not protect the first letter. For example, `folder/file` becomes `Folder/file` at the start of a sentence.
+
+Periods inside a decimal or domain do not start a sentence. Spoken `dot` and `point` remain words outside [numeric expressions](#versions-and-identifiers).
 
 ### Acronyms
 
@@ -95,6 +99,8 @@ Any run of two or more standalone uppercase ASCII letters separated by exactly o
 ### Numbers
 
 English cardinal and ordinal recognition uses [`text2num`](https://crates.io/crates/text2num). Quantities, versions, years, identifiers, and sizes share one classification pass. Each [numeric control](#numeric-controls-and-migration) can be disabled individually.
+
+The numeric rules keep paths, URLs, email addresses and dotted names together. In `Email five@example.org about seven files`, only `seven` changes to `7`. [Sentence capitalization](#sentence-capitalization) runs separately.
 
 #### Threshold And Adjacent Numbers
 
