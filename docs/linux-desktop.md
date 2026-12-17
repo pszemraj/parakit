@@ -63,7 +63,7 @@ Close existing application instances before changing their launch options. Appli
 
 ## X11 Sessions
 
-Run Parakit from a terminal or tmux server started in the current graphical login. A tmux server that survived a logout can keep stale `DISPLAY` or `XAUTHORITY` values and make `parakit doctor` report `Connection refused`. Start a new terminal or tmux server and rerun the check. For registration failures or intermittent shortcuts, see [shortcut conflicts](#shortcut-conflicts).
+Run Parakit from a terminal or tmux server started in the current graphical login. A tmux server that survived a logout can keep stale `DISPLAY` or `XAUTHORITY` values and make `parakit doctor` report `Connection refused`. Stale [session variables](configuration.md#xdg_session_type) can also cause Parakit to select the wrong hotkey backend. Start a new terminal or tmux server and rerun the check. For registration failures or intermittent shortcuts, see [shortcut conflicts](#shortcut-conflicts).
 
 ## Shortcut Conflicts
 
@@ -112,7 +112,7 @@ The focused application receives the literal Space key when you dictate with thi
 
 ## Evdev Proxy
 
-The experimental evdev proxy grabs a physical keyboard event device, suppresses the dictation chords' Space events, and forwards other key events through `/dev/uinput`.
+The experimental evdev proxy requires an X11 session for [text insertion](#insertion-selection-and-recovery). It grabs a physical keyboard event device, suppresses the dictation chords' Space events, and forwards other key events through `/dev/uinput`.
 
 The proxy needs a readable keyboard event device with both `Ctrl` and `Space` and writable `/dev/uinput`. Only this backend needs them; the default backends do not read `/dev/input` or require `/dev/uinput`. Doctor can report unreadable non-keyboard devices while a usable keyboard still lets startup proceed.
 
@@ -138,4 +138,4 @@ test -w /dev/uinput
 parakit doctor --hotkey-backend evdev-proxy-experimental
 ```
 
-When `doctor` reports `hotkey OK`, run `parakit start --hotkey-backend evdev-proxy-experimental` as your desktop user.
+When `doctor` passes all checks, run `parakit start --hotkey-backend evdev-proxy-experimental` as your desktop user.
