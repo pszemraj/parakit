@@ -18,7 +18,7 @@ const RUNTIME_MANIFEST: &str = "parakit-runtime-manifest.json";
 /// * `bin_dir` - Destination for runtime DLLs and the manifest.
 /// * `blas_dlls` - Runtime files from the selected OpenBLAS installation.
 /// * `accelerators` - Enabled accelerator backends and detected versions.
-/// * `cuda_archs` - Effective CUDA architectures from the CMake cache.
+/// * `cuda_archs` - Optional CMake cache setting. ggml can resolve `native` outside the cache.
 ///
 /// # Panics
 ///
