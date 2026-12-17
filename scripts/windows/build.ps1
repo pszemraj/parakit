@@ -395,14 +395,15 @@ if ($NoSubmodules) {
     Assert-CrispAsrSubmoduleReady
 }
 
-if (-not $QuantizerOnly) {
-    Configure-BlasSelection
+$savedEnvironment = @{}
+foreach ($name in @("PARAKIT_BLAS", "PARAKIT_OPENBLAS_ROOT", "PARAKIT_BUNDLE_CUDA_DLLS", "CRISPASR_LIB_DIR", "CMAKE_GENERATOR")) {
+    $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
 }
-$previousCmakeGenerator = $env:CMAKE_GENERATOR
-$hadCrispAsrLibDir = Test-Path Env:\CRISPASR_LIB_DIR
-$previousCrispAsrLibDir = $env:CRISPASR_LIB_DIR
 try {
-    if ($hadCrispAsrLibDir) {
+    if (-not $QuantizerOnly) {
+        Configure-BlasSelection
+    }
+    if ($null -ne $savedEnvironment["CRISPASR_LIB_DIR"]) {
         Write-Host "CrispASR: ignoring CRISPASR_LIB_DIR for the bundled Windows build"
     }
     Remove-Item Env:\CRISPASR_LIB_DIR -ErrorAction SilentlyContinue
@@ -455,15 +456,8 @@ try {
         throw "cargo build failed with exit code $LASTEXITCODE"
     }
 } finally {
-    if ($hadCrispAsrLibDir) {
-        $env:CRISPASR_LIB_DIR = $previousCrispAsrLibDir
-    } else {
-        Remove-Item Env:\CRISPASR_LIB_DIR -ErrorAction SilentlyContinue
-    }
-    if ([string]::IsNullOrWhiteSpace($previousCmakeGenerator)) {
-        Remove-Item Env:\CMAKE_GENERATOR -ErrorAction SilentlyContinue
-    } else {
-        $env:CMAKE_GENERATOR = $previousCmakeGenerator
+    foreach ($name in $savedEnvironment.Keys) {
+        Set-Item -LiteralPath "Env:\$name" -Value $savedEnvironment[$name]
     }
 }
 
