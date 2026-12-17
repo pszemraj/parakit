@@ -124,6 +124,12 @@ pub(crate) fn run() -> Result<()> {
             daemon::ipc::run_client(daemon::ipc::IpcCommand::Stop, cli.quiet, cli.verbose)
         }
         Some(Commands::Restart) => {
+            if cli.config.is_some() || cli.models_dir.is_some() {
+                anyhow::bail!(
+                    "`parakit restart` reuses the original paths. To change --config or \
+                     --models-dir, run `parakit stop`, then `parakit start` with the new options"
+                );
+            }
             daemon::ipc::run_client(daemon::ipc::IpcCommand::Restart, cli.quiet, cli.verbose)
         }
         Some(Commands::CopyLast(history_ref)) => {

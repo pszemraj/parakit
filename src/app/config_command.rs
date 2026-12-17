@@ -37,7 +37,7 @@ pub(super) fn run_config_command(cli: &Cli, config_cli: &ConfigCli) -> Result<()
         ConfigCommand::Edit => {
             edit_config_file(&path)?;
             if !quiet {
-                outln!("If the daemon is running, use `parakit restart` to apply your changes.")?;
+                outln!("If the running daemon uses this file, run `parakit restart` to apply your changes.")?;
             }
         }
     }

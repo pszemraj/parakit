@@ -532,10 +532,24 @@ fn cache_list_includes_uppercase_gguf_extensions() {
 #[test]
 fn daemon_only_commands_report_an_absent_daemon_cleanly() {
     let root = common::fixture_root("cli-contracts", "absent-daemon");
+    let restart_path_error = "parakit: error: `parakit restart` reuses the original paths. \
+        To change --config or --models-dir, run `parakit stop`, then `parakit start` with the new options\n";
 
     let cases: &[(&[&str], i32, &str, &str)] = &[
         (&["status"], 0, "parakit: not running\n", ""),
         (&["stop"], 0, "parakit: not running; nothing to stop\n", ""),
+        (
+            &["--config", "other.toml", "restart"],
+            1,
+            "",
+            restart_path_error,
+        ),
+        (
+            &["restart", "--models-dir", "other"],
+            1,
+            "",
+            restart_path_error,
+        ),
         (
             &["history"],
             1,

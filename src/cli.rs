@@ -118,6 +118,7 @@ pub(crate) enum Commands {
     /// Restart the daemon to apply config changes.
     ///
     /// Reuses the original arguments, working directory and environment.
+    /// To change --config or --models-dir, run `parakit stop` and then `parakit start`.
     /// Restart clears transcript history. Check readiness with `parakit status --verbose`.
     Restart,
     /// Copy a recent transcript to the clipboard.

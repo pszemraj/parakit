@@ -12,7 +12,7 @@ Download the [starter config](example.toml) or browse the [available TOML settin
 
 ## File Location
 
-Use `--config PATH` before or after the subcommand to select a file. Otherwise Parakit looks in the platform's default location.
+Commands that read or manage the config file accept `--config PATH` before or after the subcommand. Without this flag, Parakit uses the platform's default location.
 
 - Linux and macOS use `$XDG_CONFIG_HOME/parakit/config.toml`, or `$HOME/.config/parakit/config.toml` when `XDG_CONFIG_HOME` is unset or empty.
 - Windows uses `%APPDATA%\parakit\config.toml`.
@@ -80,7 +80,7 @@ Set [repetition exceptions](cleaning-rules.md#casual-forms-and-stutters) for del
 
 Run `parakit config edit`, then `parakit config show` to check the file. Preview any changes to [cleaning rules](cleaning-rules.md#inspect-and-test).
 
-The daemon reads the file at startup. After a successful `config show`, apply edits with [`parakit restart`](running.md#daemon-control). The replacement daemon checks the updated file with the original launch arguments before it takes over. See [setting precedence](config_reference.toml) and [startup diagnostics](running.md#first-run).
+If the running daemon uses the file you edited, apply the changes with [`parakit restart`](running.md#daemon-control). The replacement daemon checks the updated file with the original launch arguments before it takes over. See [setting precedence](config_reference.toml) and [startup diagnostics](running.md#first-run).
 
 `config show`, `doctor`, `rules`, and `start` (including PTT simulation) load the file. You can repair an invalid file with `config edit` and stop a running daemon with `parakit stop`. `fetch`, `cache`, Linux `ibus` commands, and control commands other than `restart` work independently of the file contents.
 
