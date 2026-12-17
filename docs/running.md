@@ -182,7 +182,7 @@ If a cached file already exists, a normal fetch reuses it. To replace it, run `p
 
 ### Model Presets
 
-Start with `parakit start --model-preset NAME` or set `daemon.model_preset`. To prepare a preset for later, run `parakit fetch --model-preset NAME`. `fetch` uses the arguments passed to it and ignores the daemon's model settings. See [custom sources](#other-gguf-builds) for `--file` and `--sha256`.
+Start with `parakit start --model-preset NAME` or set `daemon.model_preset`. The `start` command also accepts `--preset NAME`. To prepare a preset for later, run `parakit fetch --model-preset NAME`. `fetch` uses the arguments passed to it and ignores the daemon's model settings. See [custom sources](#other-gguf-builds) for `--file` and `--sha256`.
 
 The experimental [Qwen3-ASR](models/qwen3-asr.md) presets support prior-dictation context. Cohere offers [clean and verbatim modes](configuration.md#cohere-transcription).
 

@@ -96,6 +96,10 @@ fn preset_selection_overrides_the_other_config_selection_kind() {
     config.daemon.model = Some(PathBuf::from("configured.gguf"));
     let start = start_from(&["--model-preset", "qwen3-asr-1.7b", "--language", "fil"]);
     assert_eq!(
+        start_from(&["--preset", "qwen3-asr-1.7b", "--language", "fil"]),
+        start
+    );
+    assert_eq!(
         start.effective_model_selection(&config).unwrap(),
         ModelSelection::Preset(ModelPreset::Qwen3Asr17b)
     );
@@ -153,6 +157,7 @@ fn model_controls_prefer_cli_and_validate_before_acquisition() {
         vec!["start", "--language", ""],
         vec!["start", "--cohere-transcript-mode", "raw"],
         vec!["start", "--model", "a", "--model-preset", "parakeet-v3"],
+        vec!["start", "--model", "a", "--preset", "parakeet-v3"],
         vec!["start", "--language", "unsupported"],
         vec!["start", "--qwen-max-new-tokens", "0"],
         vec!["start", "--qwen-max-new-tokens", "4097"],

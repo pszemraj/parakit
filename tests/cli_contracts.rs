@@ -44,6 +44,11 @@ fn start_help_groups_model_specific_controls_in_long_help() {
             flag == "--help",
             "{flag}: {help}"
         );
+        assert!(
+            help.contains("--model-preset <MODEL_PRESET>"),
+            "{flag}: {help}"
+        );
+        assert!(help.contains("--preset"), "{flag}: {help}");
         assert!(help.contains("--language <LANGUAGE>"), "{flag}: {help}");
         assert!(!help.contains("--qwen-language"), "{flag}: {help}");
         assert!(!help.contains("--cohere-language"), "{flag}: {help}");

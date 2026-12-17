@@ -227,6 +227,7 @@ impl DesktopOptions {
 
 /// Arguments for starting the push-to-talk daemon.
 #[derive(Args, Debug, Default, PartialEq)]
+#[command(mut_arg("model_preset", |arg| arg.visible_alias("preset")))]
 pub(crate) struct StartCli {
     /// Shared model selection and inference options.
     #[command(flatten)]
