@@ -185,6 +185,14 @@ fn dates_and_identifier_words_follow_the_number_threshold() {
             ),
             ("Q five.", if threshold <= 5.0 { "Q5." } else { "Q five." }),
             (
+                "I have eight B three hundred s.",
+                if threshold <= 8.0 {
+                    "I have 8 B300s."
+                } else {
+                    "I have eight B300s."
+                },
+            ),
+            (
                 "April first, twenty twenty four.",
                 if threshold <= 1.0 {
                     "April 1st, 2024."
@@ -239,12 +247,21 @@ fn calendar_and_identifier_renderers_have_independent_controls() {
         cleaner.clean_text("Q 5 of twenty twenty six."),
         "Q5 of 2026."
     );
+    assert_eq!(cleaner.clean_text("Use 8 B 300 s."), "Use 8 B300s.");
+    assert_eq!(
+        cleaner.clean_text("Use eight B three hundred s."),
+        "Use eight B three hundred s."
+    );
 
     let disabled = HashSet::from(["numeric-identifiers".to_string()]);
     let cleaner = build_cleaner_for_test(CleaningProfile::Safe, false, &disabled, &[]);
     assert_eq!(
         cleaner.clean_text("Q five of twenty twenty six."),
         "Q 5 of 2026."
+    );
+    assert_eq!(
+        cleaner.clean_text("Use eight B three hundred s."),
+        "Use 8 B 300 s."
     );
 
     let disabled = HashSet::from(["calendar-years".to_string()]);

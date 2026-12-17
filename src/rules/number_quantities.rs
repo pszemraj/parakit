@@ -15,10 +15,29 @@ struct Quantity<'a> {
     has_scale: bool,
 }
 
+fn has_identifier_plural(tokens: &[NumberToken<'_>], span: &NumberSpan) -> bool {
+    tokens.get(span.end).is_some_and(|token| token.text == "s")
+        && span.text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn is_size_suffix(tokens: &[NumberToken<'_>], at: usize, next: Option<&NumberSpan>) -> bool {
+    let Some(letter) = tokens.get(at).filter(|t| matches!(t.text, "K" | "M" | "B")) else {
+        return false;
+    };
+    // A separate letter can start an identifier ("eight B300" or
+    // "eight B three hundred s"). Keep an attached size such as "8B".
+    let Some(next) = next.filter(|span| span.start == at + 1) else {
+        return true;
+    };
+    tokens[at - 1].end == letter.start
+        || (letter.end < tokens[next.start].start && !has_identifier_plural(tokens, next))
+}
+
 fn quantities<'a>(tokens: &[NumberToken<'_>], spans: &'a [NumberSpan]) -> Vec<Quantity<'a>> {
     spans
         .iter()
-        .map(|span| {
+        .enumerate()
+        .map(|(index, span)| {
             let mut scale_end = span.end;
             let mut value = span.value;
             if !span.ordinal {
@@ -29,10 +48,7 @@ fn quantities<'a>(tokens: &[NumberToken<'_>], spans: &'a [NumberSpan]) -> Vec<Qu
             }
             let end = scale_end
                 + usize::from(
-                    !span.ordinal
-                        && tokens
-                            .get(scale_end)
-                            .is_some_and(|token| matches!(token.text, "K" | "M" | "B")),
+                    !span.ordinal && is_size_suffix(tokens, scale_end, spans.get(index + 1)),
                 );
             let tail = scale(&tokens[span.start].lowercase).is_some()
                 && spans
@@ -222,10 +238,16 @@ pub(super) fn classify(
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || byte == b'.')
             {
+                let mut text = format!("{}{}", stem.text, span.text);
+                let mut end = span.end;
+                if has_identifier_plural(tokens, span) {
+                    text.push('s');
+                    end += 1;
+                }
                 proposals.push(Replacement {
                     start: span.start - 1,
-                    end: span.end,
-                    text: format!("{}{}", stem.text, span.text),
+                    end,
+                    text,
                     kind: NumberKind::Identifier,
                 });
             }

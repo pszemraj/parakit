@@ -168,6 +168,8 @@ Numeric prefixes use the same component parsing (`Version 2 point zero five` bec
 
 `numeric-identifiers` joins an uppercase single letter other than `A` or `I`, or `SM`, to one complete numeric run. That run may be existing digits or output eligible for `spoken-numbers` or `spoken-versions`; there is no threshold bypass. At the default, `Q five` becomes `Q5`, while `Q two` and the adjacent group `SM eight nine` stay intact. Other two-letter stems do not join (`FP thirty two` becomes `FP 32`). A letter already bound to another conversion, such as a size suffix, is not reused. With `spoken-numbers` disabled, existing `Q 2` can still become `Q2`.
 
+A separate `K`, `M`, or `B` starts an identifier when it touches the following digits or the following integer has a plural `s`. For example, `eight B300 cards` becomes `8 B300 cards` and `eight B three hundred s` becomes `8 B300s`. The size in `an eight B model` still becomes `8B`.
+
 #### Numeric Controls And Migration
 
 The five numeric controls report hits separately. Use their names to [disable individual passes](#inspect-and-test).
