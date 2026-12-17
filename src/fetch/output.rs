@@ -291,7 +291,16 @@ fn failure_summary(stderr: &str) -> String {
 fn command_path(path: &str) -> String {
     #[cfg(target_os = "windows")]
     {
-        format!("'{}'", path.replace('\'', "''"))
+        // PowerShell also accepts typographic single quotes as delimiters.
+        let mut quoted = String::from("'");
+        for ch in path.chars() {
+            if matches!(ch, '\'' | '\u{2018}'..='\u{201b}') {
+                quoted.push(ch);
+            }
+            quoted.push(ch);
+        }
+        quoted.push('\'');
+        quoted
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -367,6 +376,7 @@ mod tests {
             let root = crate::test_support::fixture_root("parakit-fetch-tests", "shell quoting");
             for name in [
                 "a model.gguf",
+                "Peter\u{2019}s model.gguf",
                 "a'$model`name` & (one).gguf",
                 "a%PATH%!model.gguf",
             ] {
