@@ -81,7 +81,7 @@ pub(crate) fn run() -> Result<()> {
     // Unconditional, CLI-only pass: keeps native ggml log filtering behavior
     // unchanged for the commands below that must not depend on config
     // parsing (see the load-order comment above the post-dispatch
-    // `config::load()` call). `doctor`, `rules`, and the daemon bootstrap
+    // `config::load` call). `doctor`, `rules`, and the daemon bootstrap
     // path re-run this once config is available so a config
     // `daemon.verbose = true` also takes effect.
     configure_native_logging(cli.verbose);
@@ -102,16 +102,19 @@ pub(crate) fn run() -> Result<()> {
         Some(Commands::Ibus(ibus_cli)) => crate::ibus_command::run(ibus_cli, cli.quiet),
         Some(Commands::Fetch(fetch_cli)) => {
             let source = resolve_fetch_source(fetch_cli)?;
-            fetch::run(FetchOptions {
-                force: fetch_cli.force,
-                quiet: cli.quiet,
-                verbose: cli.verbose,
-                source,
-            })?;
+            fetch::run(
+                FetchOptions {
+                    force: fetch_cli.force,
+                    quiet: cli.quiet,
+                    verbose: cli.verbose,
+                    source,
+                },
+                cli.models_dir.as_deref(),
+            )?;
             Ok(())
         }
-        Some(Commands::Cache(cache_cli)) => run_cache_command(cache_cli, cli.quiet),
-        Some(Commands::Config(config_cli)) => run_config_command(config_cli, cli.quiet),
+        Some(Commands::Cache(cache_cli)) => run_cache_command(&cli, cache_cli),
+        Some(Commands::Config(config_cli)) => run_config_command(&cli, config_cli),
         Some(Commands::Doctor(doctor_cli)) => run_doctor(&cli, doctor_cli),
         Some(Commands::Rules(rules_cli)) => run_rules_command(&cli, rules_cli),
         Some(Commands::Status) => {
@@ -165,9 +168,10 @@ pub(crate) fn run() -> Result<()> {
 ///
 /// Returns an error when the config file fails to load or parse.
 fn run_doctor(cli: &Cli, doctor_cli: &DoctorCli) -> Result<()> {
-    let config = config::load()?;
+    let config = config::load(cli.config.as_deref())?;
     configure_native_logging(cli.effective_verbose(&config));
-    let model = ensure_model_prerequisites(&StartCli::default(), &config);
+    let model =
+        ensure_model_prerequisites(&StartCli::default(), &config, cli.models_dir.as_deref());
     let paste_mode = doctor_cli.desktop.effective_paste_mode(&config);
     #[cfg(target_os = "linux")]
     let hotkey_backend = doctor_cli.desktop.effective_hotkey_backend(&config);
@@ -196,7 +200,11 @@ fn inspect_model_backend(path: &Path) -> Result<String> {
     daemon::stderr::with_stderr_suppressed(|| parakit::inference::detect_model_backend(path))
 }
 
-fn ensure_model_prerequisites(start: &StartCli, config: &ConfigFile) -> Result<()> {
+fn ensure_model_prerequisites(
+    start: &StartCli,
+    config: &ConfigFile,
+    cache_override: Option<&Path>,
+) -> Result<()> {
     match start.checked_model_selection(config)? {
         ModelSelection::Local(path) => {
             // A replacement must still catch unreadable metadata before the
@@ -208,7 +216,7 @@ fn ensure_model_prerequisites(start: &StartCli, config: &ConfigFile) -> Result<(
             }
         }
         ModelSelection::Preset(preset) => {
-            let models_dir = parakit::models::cache::models_dir()?;
+            let models_dir = parakit::models::cache::models_dir(cache_override)?;
             if start.effective_quantization(config) == ModelQuantization::Q6K {
                 fetch::ensure_q6_quantizer(&models_dir, preset)?;
             }
@@ -245,7 +253,7 @@ fn checked_focus_source(
 /// Returns an error when the config file fails to load or parse, or when an
 /// unknown rule name is disabled or a user rule is invalid.
 fn run_rules_command(cli: &Cli, rules_cli: &RulesCli) -> Result<()> {
-    let config = config::load()?;
+    let config = config::load(cli.config.as_deref())?;
     configure_native_logging(cli.effective_verbose(&config));
     let default_command = RulesCommand::List(RulesArgs::default());
     match rules_cli.command.as_ref().unwrap_or(&default_command) {

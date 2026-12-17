@@ -125,7 +125,7 @@ fn startup_precision_selection_preserves_cli_config_and_local_path_precedence() 
     .to_string();
     assert!(error.contains("use --model-preset"));
     assert_eq!(
-        ensure_model_prerequisites(&start, &config)
+        ensure_model_prerequisites(&start, &config, None)
             .unwrap_err()
             .to_string(),
         error
@@ -156,7 +156,7 @@ fn unsupported_language_does_not_block_parakeet_acquisition() {
         )
         .unwrap();
         assert_eq!(resolved.inference.language.code(), "en");
-        ensure_model_prerequisites(&start, &config).unwrap();
+        ensure_model_prerequisites(&start, &config, None).unwrap();
     }
 }
 

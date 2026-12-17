@@ -59,7 +59,7 @@ fn word_replacements_reach_rules_and_daemon_cleaners() {
                 "
             ),
         );
-        let config = config::load_from_path(&path).unwrap();
+        let config = config::load(Some(&path)).unwrap();
         let cli = Cli::parse_from(["parakit", "start"]);
         let Some(Commands::Start(start)) = cli.command else {
             panic!("expected start")
@@ -241,7 +241,7 @@ fn configured_repetition_exceptions_reach_daemon_and_rules_cleaners() {
                 "[cleaning]\nprofile = '{profile}'\nrepetition_exceptions = ['Paddle', 'chinny chin chin']\n"
             ),
         );
-        let config = config::load_from_path(&path).unwrap();
+        let config = config::load(Some(&path)).unwrap();
         let cli = Cli::parse_from(["parakit", "start"]);
         let Some(Commands::Start(start)) = cli.command else {
             panic!("expected start");

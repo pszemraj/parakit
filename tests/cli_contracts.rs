@@ -24,7 +24,7 @@ fn isolated_parakit_with_empty_config(name: &str) -> Command {
     std::fs::write(&config, "").expect("empty config fixture should be written");
 
     let mut command = isolated_parakit(&root);
-    command.env("PARAKIT_CONFIG_PATH", config);
+    command.arg("--config").arg(config);
     command
 }
 
@@ -90,7 +90,8 @@ fn version_output_identifies_the_cli_binary_without_loading_config() {
     };
     for flag in flags {
         let output = isolated_parakit(&root)
-            .env("PARAKIT_CONFIG_PATH", &config)
+            .arg("--config")
+            .arg(&config)
             .arg(flag)
             .output()
             .unwrap();
@@ -249,7 +250,8 @@ fn user_rule_errors_preserve_config_validation_order_and_rule_context() {
     for prefix in ["", "[daemon]\ntranscript_history = 101\n"] {
         std::fs::write(&config, format!("{prefix}{rules}")).unwrap();
         let output = isolated_parakit(&root)
-            .env("PARAKIT_CONFIG_PATH", &config)
+            .arg("--config")
+            .arg(&config)
             .args(["config", "show"])
             .output()
             .unwrap();
@@ -365,7 +367,10 @@ fn broken_config_does_not_block_documented_control_and_repair_commands() {
     for args in commands {
         let output = isolated_parakit(&root)
             .args(args)
-            .env("PARAKIT_CONFIG_PATH", &config)
+            .arg("--config")
+            .arg(&config)
+            .arg("--models-dir")
+            .arg(root.join("models"))
             .env_remove("VISUAL")
             .env_remove("EDITOR")
             .output()
@@ -393,13 +398,14 @@ fn missing_config_override_fails_reads_but_not_path_or_init() {
     ] {
         let output = isolated_parakit(&root)
             .args(args)
-            .env("PARAKIT_CONFIG_PATH", &config)
+            .arg("--config")
+            .arg(&config)
             .output()
             .expect("parakit should run");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success(), "{args:?} succeeded: {stderr}");
         assert!(
-            stderr.contains("PARAKIT_CONFIG_PATH names") && stderr.contains("does not exist"),
+            stderr.contains("--config names") && stderr.contains("does not exist"),
             "{args:?}: {stderr}"
         );
     }
@@ -413,7 +419,8 @@ fn missing_config_override_fails_reads_but_not_path_or_init() {
     ] {
         let output = isolated_parakit(&root)
             .args(args)
-            .env("PARAKIT_CONFIG_PATH", &config)
+            .arg("--config")
+            .arg(&config)
             .output()
             .expect("parakit should run");
         assert!(
@@ -435,51 +442,28 @@ fn quiet_path_commands_still_report_resolution_and_parse_errors() {
     let broken_config = root.join("broken.toml");
     std::fs::write(&broken_config, "not = [valid").expect("write broken config fixture");
 
-    let cases: &[(&[&str], &str, Option<&Path>)] = &[
+    let empty = Path::new("");
+    let cases = [
+        (["config", "path"], "--config", empty, "--config"),
+        (["cache", "dir"], "--models-dir", empty, "--models-dir"),
+        (["cache", "list"], "--models-dir", empty, "--models-dir"),
         (
-            &["--quiet", "config", "path"],
-            "PARAKIT_CONFIG_PATH is set but empty",
-            None,
-        ),
-        (
-            &["--quiet", "cache", "dir"],
-            "PARAKIT_MODELS_DIR is set but empty",
-            None,
-        ),
-        (
-            &["--quiet", "cache", "list"],
-            "PARAKIT_MODELS_DIR is set but empty",
-            None,
-        ),
-        (
-            &["--quiet", "config", "show"],
+            ["config", "show"],
+            "--config",
+            broken_config.as_path(),
             "failed to parse config file",
-            Some(&broken_config),
         ),
-        (
-            &["--quiet", "config", "show"],
-            "PARAKIT_CONFIG_PATH is set but empty",
-            None,
-        ),
+        (["config", "show"], "--config", empty, "--config"),
     ];
 
-    for (args, expected_error, config_path) in cases {
-        let mut process = isolated_parakit(&root);
-        process.args(*args);
-        if args[1] == "config" {
-            match config_path {
-                Some(path) => {
-                    process.env("PARAKIT_CONFIG_PATH", path);
-                }
-                None => {
-                    process.env("PARAKIT_CONFIG_PATH", "");
-                }
-            }
-        } else {
-            process.env("PARAKIT_MODELS_DIR", "");
-        }
-
-        let output = process.output().expect("parakit should run");
+    for (args, flag, path, expected_error) in cases {
+        let output = isolated_parakit(&root)
+            .arg("--quiet")
+            .args(args)
+            .arg(flag)
+            .arg(path)
+            .output()
+            .expect("parakit should run");
         assert!(!output.status.success(), "{args:?}");
         assert!(output.stdout.is_empty(), "{args:?}");
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -532,7 +516,8 @@ fn cache_list_includes_uppercase_gguf_extensions() {
 
     let output = isolated_parakit(&root)
         .args(["cache", "list"])
-        .env("PARAKIT_MODELS_DIR", &models)
+        .arg("--models-dir")
+        .arg(&models)
         .output()
         .expect("parakit should run");
 
@@ -715,8 +700,10 @@ fn daemon_control_remains_available_during_model_download() {
             "--device",
             "cpu",
         ])
-        .env("PARAKIT_CONFIG_PATH", &config)
-        .env("PARAKIT_MODELS_DIR", root.join("models"))
+        .arg("--config")
+        .arg(&config)
+        .arg("--models-dir")
+        .arg(root.join("models"))
         .env(
             "HF_ENDPOINT",
             format!("http://{}", listener.local_addr().unwrap()),
@@ -921,13 +908,15 @@ fn replacement_reports_startup_errors_through_preflight() {
     ];
     let (exe, path) =
         common::copy_without_quantizer(&root, Path::new(env!("CARGO_BIN_EXE_parakit")));
-    let command = |session| {
+    let command = |session, replacement| {
         let mut command = isolated_parakit_from(&root, &exe);
+        if replacement {
+            command.arg("--restart-preflight");
+        }
         command
             .current_dir(&root)
             .env("PATH", &path)
-            .env("PARAKIT_CONFIG_PATH", "config.toml")
-            .env("PARAKIT_MODELS_DIR", "models")
+            .args(["--config", "config.toml", "--models-dir", "models"])
             .env("XDG_SESSION_TYPE", session)
             .env("DISPLAY", ":99")
             .env(
@@ -943,8 +932,7 @@ fn replacement_reports_startup_errors_through_preflight() {
         }
         std::fs::write(root.join("config.toml"), config).unwrap();
         let (mut reader, writer) = std::io::pipe().unwrap();
-        let output = command(session)
-            .arg("--restart-preflight")
+        let output = command(session, true)
             .arg("start")
             .args(args)
             .stdin(writer)
@@ -958,7 +946,7 @@ fn replacement_reports_startup_errors_through_preflight() {
         let failure = reply["Failed"].as_str().unwrap();
         assert!(failure.contains(expected), "{failure}");
         if [Q6_CONFIG, GPU_CONFIG].contains(&config) {
-            let doctor = command(session).arg("doctor").output().unwrap();
+            let doctor = command(session, false).arg("doctor").output().unwrap();
             assert_eq!(doctor.status.code(), Some(1), "{doctor:?}");
             let stdout = String::from_utf8_lossy(&doctor.stdout);
             let failed = stdout

@@ -232,10 +232,7 @@ fn repetition_exceptions_validate_even_when_cleaning_is_disabled() {
         "[cleaning]\nenabled = false\nrepetition_exceptions = [\"Paddle\", \"chinny\\tchin chin\"]\n",
     );
     assert_eq!(
-        load_from_path(&path)
-            .unwrap()
-            .cleaning
-            .repetition_exceptions,
+        load(Some(&path)).unwrap().cleaning.repetition_exceptions,
         ["Paddle", "chinny\tchin chin"]
     );
     for (slug, value) in [
@@ -249,7 +246,7 @@ fn repetition_exceptions_validate_even_when_cleaning_is_disabled() {
             &format!("repetition-exceptions-{slug}"),
             &format!("[cleaning]\nenabled = false\nrepetition_exceptions = {value}\n"),
         );
-        let error = format!("{:#}", load_from_path(&path).unwrap_err());
+        let error = format!("{:#}", load(Some(&path)).unwrap_err());
         assert!(error.contains("repetition_exceptions"), "{error}");
         assert!(error.contains(&path.display().to_string()), "{error}");
     }
@@ -427,7 +424,7 @@ fn qwen_context_settings_resolve_defaults_and_explicit_values() {
         "qwen-context",
         "[qwen]\ncontext_on_default_hotkey = true\ncontext_dictations = 0\ncontext_max_age_minutes = 20\n",
     );
-    let config = load_from_path(&path).unwrap();
+    let config = load(Some(&path)).unwrap();
     assert!(config.qwen.context_on_default_hotkey());
     assert_eq!(config.qwen.context_dictations(), 0);
     assert_eq!(config.qwen.context_max_age_minutes(), 20);
@@ -437,7 +434,7 @@ fn qwen_context_settings_resolve_defaults_and_explicit_values() {
             "bad-context-age",
             &format!("[qwen]\ncontext_max_age_minutes = {value}\n"),
         );
-        let message = format!("{:#}", load_from_path(&path).unwrap_err());
+        let message = format!("{:#}", load(Some(&path)).unwrap_err());
         assert!(message.contains("context_max_age_minutes"), "{message}");
         assert!(message.contains(&path.display().to_string()), "{message}");
     }
@@ -451,7 +448,7 @@ fn model_idle_config_accepts_zero_and_rejects_invalid_durations() {
             &format!("[daemon]\nmodel_idle_minutes = {minutes}\n"),
         );
         assert_eq!(
-            load_from_path(&path).unwrap().daemon.model_idle_minutes,
+            load(Some(&path)).unwrap().daemon.model_idle_minutes,
             Some(minutes)
         );
     }
@@ -460,7 +457,7 @@ fn model_idle_config_accepts_zero_and_rejects_invalid_durations() {
             "idle-invalid",
             &format!("[daemon]\nmodel_idle_minutes = {raw}\n"),
         );
-        let message = format!("{:#}", load_from_path(&path).unwrap_err());
+        let message = format!("{:#}", load(Some(&path)).unwrap_err());
         assert!(message.contains("model_idle_minutes"), "{message}");
         assert!(message.contains(&path.display().to_string()), "{message}");
     }
@@ -476,7 +473,7 @@ fn template_documents_exactly_the_accepted_keys() {
 #[test]
 fn reference_loads_and_every_value_is_the_default() {
     let path = write_fixture("reference", REFERENCE);
-    let loaded = load_from_path(&path).expect("docs/config_reference.toml must load as written");
+    let loaded = load(Some(&path)).expect("docs/config_reference.toml must load as written");
     assert_eq!(
         effective_snapshot(&loaded),
         effective_snapshot(&ConfigFile::default()),
@@ -495,7 +492,7 @@ fn reference_accepts_each_named_preset() {
             .unwrap()
             .insert("model_preset".into(), preset.id().into());
         let path = write_fixture(preset.id(), &toml::to_string(&reference).unwrap());
-        let daemon = load_from_path(&path).unwrap().daemon;
+        let daemon = load(Some(&path)).unwrap().daemon;
         assert_eq!(
             resolve_model_selection(None, None, daemon.model.as_deref(), daemon.model_preset)
                 .unwrap(),
@@ -547,7 +544,7 @@ fn assert_model_alternatives_load(name: &str, text: &str) -> ConfigFile {
             &format!("{name}-{key}"),
             &toml::to_string(&alternative).unwrap(),
         );
-        loaded = Some(load_from_path(&path).expect("each model example must load separately"));
+        loaded = Some(load(Some(&path)).expect("each model example must load separately"));
     }
     loaded.unwrap()
 }
@@ -627,7 +624,7 @@ fn closed_value_sets_are_fully_enumerated() {
 #[test]
 fn example_loads_and_uses_only_documented_keys() {
     let path = write_fixture("example", EXAMPLE);
-    load_from_path(&path).expect("docs/example.toml must load as written");
+    load(Some(&path)).expect("docs/example.toml must load as written");
 
     let documented = documented_key_paths(REFERENCE);
     for key in set_key_paths(EXAMPLE) {

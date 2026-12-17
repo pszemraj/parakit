@@ -35,7 +35,11 @@ impl FetchOptions {
     }
 
     /// Confirm an explicit fetch and show a command that selects that artifact.
-    pub(super) fn ready(&self, path: &Path) {
+    ///
+    /// # Arguments
+    /// * `path` - Acquired model file.
+    /// * `cache_override` - Explicit cache directory to reuse at startup.
+    pub(super) fn ready(&self, path: &Path, cache_override: Option<&Path>) {
         let name = path
             .file_name()
             .unwrap_or(path.as_os_str())
@@ -55,8 +59,11 @@ impl FetchOptions {
             } else {
                 ModelQuantization::Q8
             };
+            let cache = cache_override
+                .map(|dir| format!(" --models-dir {}", command_path(dir)))
+                .unwrap_or_default();
             self.status(format_args!(
-                "parakit: run `parakit start --model-preset {preset} --quantize {}`",
+                "parakit: run `parakit start --model-preset {preset} --quantize {}{cache}`",
                 quant.as_str()
             ));
         } else {

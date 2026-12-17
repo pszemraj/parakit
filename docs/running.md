@@ -164,7 +164,7 @@ parakit start -m /path/to/model.gguf
 
 `parakit cache` is shorthand for `parakit cache list`. The list shows each model's path, GGUF type, and size, and labels the default Nano Q8_0 artifact. `parakit cache dir` prints the cache root.
 
-Set `PARAKIT_MODELS_DIR` to override the root for `fetch`, `cache`, and preset startup. Set it to a nonempty, literal path. Relative paths resolve against the working directory. With the override unset, Linux and macOS use `$XDG_CACHE_HOME/parakit/models/` or `~/.cache/parakit/models/`, and Windows uses `%LOCALAPPDATA%\parakit\Cache\models\`.
+Use `--models-dir DIR` to select a model cache for `fetch`, `cache`, `doctor`, preset startup and the `transcribe-file` example. Pass it on each invocation. Relative paths resolve against the working directory. By default, Linux and macOS use `$XDG_CACHE_HOME/parakit/models/` or `~/.cache/parakit/models/`, and Windows uses `%LOCALAPPDATA%\parakit\Cache\models\`.
 
 The cache override does not affect an explicit model path. For `-m` or `daemon.model`, startup checks that the path names a regular file, including a symlink to a file, before checking hotkeys or opening the microphone. It resolves an absolute path for idle reloads. The path must be valid UTF-8, and the model loader validates the contents. See [model selection and precedence](config_reference.toml).
 

@@ -29,9 +29,6 @@ use std::path::{Path, PathBuf};
 use crate::daemon::hotkey::HotkeyBackend;
 use crate::daemon::inject::PasteMode;
 
-/// Environment variable that overrides the config file path.
-pub(crate) const CONFIG_PATH_ENV: &str = "PARAKIT_CONFIG_PATH";
-
 /// Parsed `config.toml` contents.
 ///
 /// Every field is optional at every level: an absent file, an absent
@@ -559,28 +556,19 @@ pub(crate) const TEMPLATE: &str = r#"# parakit config.toml
 # rust = { replacement = "Rust", case_sensitive = true }
 "#;
 
-/// Return the resolved config file path.
+/// Resolve the explicit config path or the platform default.
+///
+/// # Arguments
+/// * `override_path` - File selected with `--config`.
 ///
 /// # Returns
-///
-/// `$PARAKIT_CONFIG_PATH` when set, otherwise the platform config
-/// directory joined with `parakit/config.toml`.
+/// The given path or the platform config directory joined with `parakit/config.toml`.
 ///
 /// # Errors
-///
-/// Returns an error if `$PARAKIT_CONFIG_PATH` is set but empty, or if the
-/// operating system does not expose a usable config or home directory.
-pub(crate) fn config_path() -> Result<PathBuf> {
-    config_path_with_override(std::env::var_os(CONFIG_PATH_ENV))
-}
-
-/// Resolve the config path from an already-read environment override.
-///
-/// Keeping the environment read at the public boundary lets tests exercise
-/// override precedence without mutating process-global environment state.
-fn config_path_with_override(override_path: Option<std::ffi::OsString>) -> Result<PathBuf> {
-    if let Some(path) = parakit::paths::non_empty_env_path(CONFIG_PATH_ENV, override_path)? {
-        return Ok(path);
+/// Returns an error if the platform config directory cannot be resolved.
+pub(crate) fn config_path(override_path: Option<&Path>) -> Result<PathBuf> {
+    if let Some(path) = override_path {
+        return Ok(path.to_owned());
     }
 
     #[cfg(target_os = "windows")]
@@ -600,6 +588,9 @@ fn config_path_with_override(override_path: Option<std::ffi::OsString>) -> Resul
 
 /// Load the config file at the resolved [`config_path`].
 ///
+/// # Arguments
+/// * `override_path` - File selected with `--config`.
+///
 /// # Returns
 ///
 /// The parsed config, or built-in defaults when no file exists at the default location.
@@ -609,42 +600,31 @@ fn config_path_with_override(override_path: Option<std::ffi::OsString>) -> Resul
 /// Returns an error for an unresolved path, a missing explicit override,
 /// unreadable or invalid TOML, or unsupported daemon, inference, or cleaning settings.
 /// Parse and validation errors are annotated with the config file path.
-pub(crate) fn load() -> Result<ConfigFile> {
-    load_with_override(std::env::var_os(CONFIG_PATH_ENV))
+pub(crate) fn load(override_path: Option<&Path>) -> Result<ConfigFile> {
+    load_from_path(&config_path(override_path)?, override_path.is_some())
 }
 
-/// Load the config from an already-read `$PARAKIT_CONFIG_PATH` value.
+/// Read and validate a resolved config file.
 ///
-/// A missing file at the default location means "use the defaults", but an explicit override names a file the user expects to be read, so a missing one is almost always a typo.
-fn load_with_override(override_path: Option<std::ffi::OsString>) -> Result<ConfigFile> {
-    let explicit = override_path.is_some();
-    let path = config_path_with_override(override_path)?;
-    // A failed existence probe falls through, so the read reports the real error.
-    if explicit && matches!(path.try_exists(), Ok(false)) {
-        anyhow::bail!(
-            "{CONFIG_PATH_ENV} names {}, which does not exist; create it with `parakit config init`, or unset {CONFIG_PATH_ENV} to use the default config location",
-            path.display()
-        );
-    }
-    load_from_path(&path)
-}
-
-/// Load and validate a config file at an explicit path. Split out from
-/// [`load`] so tests can exercise parsing without touching process
-/// environment state.
+/// # Arguments
+/// * `path` - Resolved location.
+/// * `explicit` - Whether the caller selected this file with `--config`.
 ///
 /// # Returns
-///
-/// The parsed and validated config, or [`ConfigFile::default`] when no
-/// file exists at `path`.
+/// The parsed config or built-in defaults for a missing default file.
 ///
 /// # Errors
-///
 /// See [`load`].
-pub(crate) fn load_from_path(path: &Path) -> Result<ConfigFile> {
+pub(crate) fn load_from_path(path: &Path, explicit: bool) -> Result<ConfigFile> {
     let raw = match std::fs::read_to_string(path) {
         Ok(raw) => raw,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            if explicit {
+                anyhow::bail!(
+                    "--config names {}, which does not exist. Use `config init` with the same --config path to create it",
+                    path.display()
+                );
+            }
             return Ok(ConfigFile::default());
         }
         Err(err) => {

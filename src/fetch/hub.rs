@@ -353,17 +353,14 @@ fn fetch_repo_metadata(
 
 /// Run the Hugging Face repo acquisition flow: look up `repo`'s `.gguf`
 /// siblings, pick one, and download it into
-/// a revision-specific directory under `models_dir()/hub/`.
+/// a revision-specific directory under `models_dir/hub/`.
 ///
 /// # Arguments
 ///
-/// * `options` - Shared fetch options (`force`, status verbosity).
+/// * `options` - Hub repository, revision, file selection and fetch settings.
 /// * `endpoint` - Resolved Hub endpoint (see [`net::resolve_endpoint`]).
 /// * `token` - Resolved Hub bearer token, if any.
-/// * `repo` - `owner/repo`.
-/// * `revision` - Revision to fetch from; `None` defers to `main`.
-/// * `file` - Exact `rfilename` to select; `None` triggers automatic selection.
-/// * `sha256_override` - User-supplied `--sha256`, when present.
+/// * `models_dir` - Root model cache directory.
 ///
 /// # Returns
 ///
@@ -374,23 +371,33 @@ fn fetch_repo_metadata(
 /// Returns an error if `repo` is malformed, the Hub lookup fails (including
 /// a 404 for an unknown repo or revision), no `.gguf` file can be
 /// unambiguously selected, or the download/verification fails.
+///
+/// # Panics
+/// Panics if called with a source other than [`FetchSource::HubRepo`].
 pub(super) fn run_hub_repo(
     options: &FetchOptions,
     endpoint: &str,
     token: Option<&str>,
-    repo: &str,
-    revision: Option<&str>,
-    file: Option<&str>,
-    sha256_override: Option<&str>,
+    models_dir: &Path,
 ) -> Result<PathBuf> {
+    let FetchSource::HubRepo {
+        repo,
+        revision,
+        file,
+        sha256,
+    } = &options.source
+    else {
+        unreachable!("only Hub sources enter the repository fetch path");
+    };
+    let file = file.as_deref();
+    let sha256_override = sha256.as_deref();
     let (owner, name) = repo
         .split_once('/')
         .ok_or_else(|| anyhow!("invalid repo '{repo}': expected owner/repo"))?;
-    let revision = revision.unwrap_or("main");
-    let models_dir = crate::models::cache::models_dir()?;
+    let revision = revision.as_deref().unwrap_or("main");
     if let Some(filename) = file.filter(|filename| is_gguf_name(filename)) {
         let basename = hub_file_name(filename)?;
-        let dest = hub_cache_dir(&models_dir, owner, name, revision, filename).join(basename);
+        let dest = hub_cache_dir(models_dir, owner, name, revision, filename).join(basename);
         if !options.force && super::use_cached_download(options, &dest, sha256_override)? {
             return Ok(dest);
         }
@@ -412,7 +419,7 @@ pub(super) fn run_hub_repo(
     }
     let sibling = selection.sibling();
 
-    let dest_dir = hub_cache_dir(&models_dir, owner, name, revision, &sibling.rfilename);
+    let dest_dir = hub_cache_dir(models_dir, owner, name, revision, &sibling.rfilename);
     std::fs::create_dir_all(&dest_dir).with_context(|| format!("create {}", dest_dir.display()))?;
     let basename = hub_file_name(&sibling.rfilename)?;
     let dest = dest_dir.join(basename);
@@ -433,87 +440,34 @@ pub(super) fn run_hub_repo(
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn explicit_cached_file_needs_no_hub_request() {
-        const CHILD: &str = "PARAKIT_HUB_CACHE_CHILD";
-        if std::env::var_os(CHILD).is_some() {
-            let models = crate::models::cache::models_dir().unwrap();
-            let filename = "nested/model-Q8_0.gguf";
-            let dest =
-                hub_cache_dir(&models, "owner", "repo", "main", filename).join("model-Q8_0.gguf");
-            std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
-            std::fs::write(&dest, b"cached model").unwrap();
+        let models = crate::test_support::fixture_root("hub-cache", "explicit-file");
+        let filename = "nested/model-Q8_0.gguf";
+        let dest =
+            hub_cache_dir(&models, "owner", "repo", "main", filename).join("model-Q8_0.gguf");
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::write(&dest, b"cached model").unwrap();
+
+        let fetch = |force, sha256| {
             let options = FetchOptions {
-                force: false,
+                force,
                 quiet: true,
                 verbose: false,
                 source: FetchSource::HubRepo {
                     repo: "owner/repo".into(),
                     revision: None,
                     file: Some(filename.into()),
-                    sha256: None,
+                    sha256,
                 },
             };
-            assert_eq!(
-                run_hub_repo(
-                    &options,
-                    "http://127.0.0.1:9",
-                    None,
-                    "owner/repo",
-                    None,
-                    Some(filename),
-                    None
-                )
-                .unwrap(),
-                dest
-            );
-            assert!(run_hub_repo(
-                &options,
-                "http://127.0.0.1:9",
-                None,
-                "owner/repo",
-                None,
-                Some(filename),
-                Some(&"0".repeat(64))
-            )
-            .is_err());
-            assert!(run_hub_repo(
-                &FetchOptions {
-                    force: true,
-                    ..options
-                },
-                "http://127.0.0.1:9",
-                None,
-                "owner/repo",
-                None,
-                Some(filename),
-                None
-            )
-            .is_err());
-            assert_eq!(std::fs::read(dest).unwrap(), b"cached model");
-            return;
-        }
-        let root = std::env::current_dir()
-            .unwrap()
-            .join(crate::test_support::fixture_root(
-                "hub-cache",
-                "explicit-file",
-            ));
-        let models = root.join("models");
-        let output = crate::test_support::exact_test_command(
-            "fetch::hub::tests::explicit_cached_file_needs_no_hub_request",
-        )
-        .env(CHILD, "1")
-        .env("XDG_CACHE_HOME", root.join("cache"))
-        .env(crate::models::cache::MODELS_DIR_ENV, &models)
-        .output()
-        .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        let dest = hub_cache_dir(&models, "owner", "repo", "main", "nested/model-Q8_0.gguf")
-            .join("model-Q8_0.gguf");
+            run_hub_repo(&options, "http://127.0.0.1:9", None, &models)
+        };
+        assert_eq!(fetch(false, None).unwrap(), dest);
+        assert!(fetch(false, Some("0".repeat(64))).is_err());
+        assert!(fetch(true, None).is_err());
         assert_eq!(std::fs::read(dest).unwrap(), b"cached model");
-        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(models).unwrap();
     }
 
     #[test]

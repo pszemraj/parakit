@@ -6,8 +6,8 @@ use crate::cli::{CacheCli, CacheCommand};
 /// Run a cache subcommand, defaulting to `list` when none is given.
 ///
 /// # Arguments
+/// * `cli` - Global cache path and output options.
 /// * `cache` - Requested cache subcommand.
-/// * `quiet` - Suppress normal output.
 ///
 /// # Returns
 /// Success after the requested cache operation.
@@ -16,22 +16,21 @@ use crate::cli::{CacheCli, CacheCommand};
 ///
 /// Returns an error when the cache path cannot be resolved, a directory
 /// cannot be read or output cannot be written.
-pub(super) fn run_cache_command(cache: &CacheCli, quiet: bool) -> Result<()> {
+pub(super) fn run_cache_command(cli: &Cli, cache: &CacheCli) -> Result<()> {
+    let dir = parakit::models::cache::models_dir(cli.models_dir.as_deref())?;
     match cache.command.as_ref().unwrap_or(&CacheCommand::List) {
         CacheCommand::Dir => {
-            let dir = parakit::models::cache::models_dir()?;
-            if !quiet {
+            if !cli.quiet {
                 outln!("{}", dir.display())?;
             }
         }
-        CacheCommand::List => print_cache_list(quiet)?,
+        CacheCommand::List => print_cache_list(&dir, cli.quiet)?,
     }
     Ok(())
 }
 
-fn print_cache_list(quiet: bool) -> Result<()> {
-    let dir = parakit::models::cache::models_dir()?;
-    let mut top_level = list_gguf_files(&dir)?;
+fn print_cache_list(dir: &Path, quiet: bool) -> Result<()> {
+    let mut top_level = list_gguf_files(dir)?;
     let mut custom = Vec::new();
     for source in ["hub", "url"] {
         for subdir in cache_entries(&dir.join(source))? {
@@ -51,11 +50,11 @@ fn print_cache_list(quiet: bool) -> Result<()> {
     }
 
     outln!("  models:")?;
-    let default = fetch::preset_cache_path(&dir, ModelPreset::default());
+    let default = fetch::preset_cache_path(dir, ModelPreset::default());
     top_level.sort();
     custom.sort();
     for path in top_level.iter().chain(&custom) {
-        print_cache_entry(path, &relative_cache_display(&dir, path), path == &default)?;
+        print_cache_entry(path, &relative_cache_display(dir, path), path == &default)?;
     }
     Ok(())
 }

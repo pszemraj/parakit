@@ -113,6 +113,7 @@ pub enum FetchSource {
 /// into the platform cache directory.
 pub fn ensure_default_model_with_verbosity(quiet: bool, verbose: bool) -> Result<PathBuf> {
     ensure_preset_model_with_verbosity(
+        None,
         ModelPreset::default(),
         ModelQuantization::Q8,
         quiet,
@@ -124,6 +125,7 @@ pub fn ensure_default_model_with_verbosity(quiet: bool, verbose: bool) -> Result
 ///
 /// # Arguments
 ///
+/// * `cache_override` - Explicit model cache root, or `None` for the platform default.
 /// * `preset` - The named hosted model to use.
 /// * `quantization` - Q8_0 or Q6_K precision.
 /// * `quiet` - Suppress stdout status messages.
@@ -137,12 +139,14 @@ pub fn ensure_default_model_with_verbosity(quiet: bool, verbose: bool) -> Result
 ///
 /// Returns an error if the model cannot be downloaded or written to the cache.
 pub fn ensure_preset_model_with_verbosity(
+    cache_override: Option<&Path>,
     preset: ModelPreset,
     quantization: ModelQuantization,
     quiet: bool,
     verbose: bool,
 ) -> Result<PathBuf> {
     ensure_preset_model_with_quantization_guard(
+        cache_override,
         preset,
         quantization,
         quiet,
@@ -156,6 +160,7 @@ pub fn ensure_preset_model_with_verbosity(
 ///
 /// # Arguments
 ///
+/// * `cache_override` - Explicit model cache root, or `None` for the platform default.
 /// * `preset` - The named hosted model to use.
 /// * `quantization` - Q8_0 or Q6_K precision.
 /// * `quiet` - Suppress stdout status messages.
@@ -172,6 +177,7 @@ pub fn ensure_preset_model_with_verbosity(
 ///
 /// Returns an error if the guard rejects quantization or model acquisition fails.
 pub fn ensure_preset_model_with_quantization_guard<G>(
+    cache_override: Option<&Path>,
     preset: ModelPreset,
     quantization: ModelQuantization,
     quiet: bool,
@@ -180,6 +186,7 @@ pub fn ensure_preset_model_with_quantization_guard<G>(
     cancelled: Option<&dyn Fn() -> bool>,
 ) -> Result<PathBuf> {
     acquire(
+        cache_override,
         &FetchOptions {
             force: false,
             quiet,
@@ -196,6 +203,10 @@ pub fn ensure_preset_model_with_quantization_guard<G>(
 
 /// Run a model acquisition pipeline.
 ///
+/// # Arguments
+/// * `options` - Model source and fetch settings.
+/// * `cache_override` - Explicit model cache root, or `None` for the platform default.
+///
 /// # Returns
 ///
 /// The path to the model the requested [`FetchSource`] produced: the
@@ -207,18 +218,20 @@ pub fn ensure_preset_model_with_quantization_guard<G>(
 /// # Errors
 ///
 /// Returns an error if the model cannot be looked up, downloaded, verified,
-/// converted, quantized, or written into the platform cache directory.
-pub fn run(options: FetchOptions) -> Result<PathBuf> {
-    let path = acquire(&options, || Ok(()), None)?;
-    options.ready(&path);
+/// converted, quantized, or written into the selected cache directory.
+pub fn run(options: FetchOptions, cache_override: Option<&Path>) -> Result<PathBuf> {
+    let path = acquire(cache_override, &options, || Ok(()), None)?;
+    options.ready(&path, cache_override);
     Ok(path)
 }
 
 fn acquire<G>(
+    cache_override: Option<&Path>,
     options: &FetchOptions,
     begin_quantization: impl FnOnce() -> Result<G>,
     cancelled: Option<&dyn Fn() -> bool>,
 ) -> Result<PathBuf> {
+    let dir = models_dir(cache_override)?;
     let endpoint = net::resolve_endpoint();
     let token = net::resolve_token();
     match &options.source {
@@ -228,14 +241,14 @@ fn acquire<G>(
             token.as_deref(),
             *preset,
             preset.filename(),
-            &models_dir()?,
+            &dir,
         ),
         FetchSource::PresetQ6(preset) => run_preset_q6(
             options,
             &endpoint,
             token.as_deref(),
             *preset,
-            &models_dir()?,
+            &dir,
             begin_quantization,
             cancelled,
         ),
@@ -250,27 +263,23 @@ fn acquire<G>(
             *preset,
             checkpoint_dir.as_deref(),
             *keep_f16,
-            &models_dir()?,
+            &dir,
         ),
         FetchSource::OfficialNemo {
             keep_nemo,
             keep_f16,
-        } => run_official_nemo(options, &endpoint, token.as_deref(), *keep_nemo, *keep_f16),
-        FetchSource::HubRepo {
-            repo,
-            revision,
-            file,
-            sha256,
-        } => hub::run_hub_repo(
+        } => run_official_nemo(
             options,
             &endpoint,
             token.as_deref(),
-            repo,
-            revision.as_deref(),
-            file.as_deref(),
-            sha256.as_deref(),
+            *keep_nemo,
+            *keep_f16,
+            &dir,
         ),
-        FetchSource::Url { url, sha256 } => run_url(options, url, sha256.as_deref()),
+        FetchSource::HubRepo { .. } => {
+            hub::run_hub_repo(options, &endpoint, token.as_deref(), &dir)
+        }
+        FetchSource::Url { url, sha256 } => run_url(options, url, sha256.as_deref(), &dir),
     }
 }
 
@@ -437,14 +446,14 @@ fn run_official_nemo(
     token: Option<&str>,
     keep_nemo: bool,
     keep_f16: bool,
+    models_dir: &Path,
 ) -> Result<PathBuf> {
-    let models_dir = models_dir()?;
-    std::fs::create_dir_all(&models_dir)
+    std::fs::create_dir_all(models_dir)
         .with_context(|| format!("create {}", models_dir.display()))?;
     let paths = FetchPaths {
         nemo: models_dir.join(NEMO_FILENAME),
         f16: models_dir.join(F16_FILENAME),
-        q8: preset_cache_path(&models_dir, OFFICIAL_NEMO_PRESET),
+        q8: preset_cache_path(models_dir, OFFICIAL_NEMO_PRESET),
     };
     run_official_nemo_with_paths(options, endpoint, token, keep_nemo, keep_f16, paths)
 }
@@ -508,10 +517,14 @@ fn run_official_nemo_with_paths(
     Ok(paths.q8)
 }
 
-fn run_url(options: &FetchOptions, url: &str, expected_sha: Option<&str>) -> Result<PathBuf> {
+fn run_url(
+    options: &FetchOptions,
+    url: &str,
+    expected_sha: Option<&str>,
+    models_dir: &Path,
+) -> Result<PathBuf> {
     let file_name = url_file_name(url)?;
-    let dir = models_dir()?;
-    let dest_dir = url_cache_dir(&dir, url);
+    let dest_dir = url_cache_dir(models_dir, url);
     std::fs::create_dir_all(&dest_dir).with_context(|| format!("create {}", dest_dir.display()))?;
     let dest = dest_dir.join(&file_name);
 

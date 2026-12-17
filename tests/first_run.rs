@@ -6,20 +6,16 @@ use std::process::Command;
 #[allow(dead_code)]
 mod common;
 
-fn fresh_parakit(root: &Path) -> Command {
+fn fresh_parakit(root: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_parakit"));
     command
+        .args(args)
+        .arg("--models-dir")
+        .arg(root.join("models"))
         .env("XDG_CONFIG_HOME", root.join("config"))
         .env("XDG_CACHE_HOME", root.join("cache"))
-        .env("PARAKIT_MODELS_DIR", root.join("models"))
-        .env_remove("PARAKIT_CONFIG_PATH")
         .env_remove("HF_TOKEN")
         .env("HF_ENDPOINT", "http://127.0.0.1:1");
-    #[cfg(target_os = "windows")]
-    {
-        std::fs::write(root.join("config.toml"), "").unwrap();
-        command.env("PARAKIT_CONFIG_PATH", root.join("config.toml"));
-    }
     command
 }
 
@@ -35,12 +31,14 @@ fn replacement_attempts_a_desktop_notification_only_after_preflight_passes() {
     for (replacement, valid) in [(false, true), (true, false), (true, true)] {
         std::fs::write(&config, if valid { "" } else { "[daemon" }).unwrap();
         let (mut reply, writer) = std::io::pipe().unwrap();
-        let mut cmd = fresh_parakit(&root);
-        if replacement {
-            cmd.arg("--restart-preflight");
-        }
-        cmd.arg("start")
-            .env("PARAKIT_CONFIG_PATH", &config)
+        let args: &[&str] = if replacement {
+            &["--restart-preflight", "start"]
+        } else {
+            &["start"]
+        };
+        let mut cmd = fresh_parakit(&root, args);
+        cmd.arg("--config")
+            .arg(&config)
             .env("XDG_SESSION_TYPE", "x11")
             .env("DISPLAY", ":99")
             // A regular file in the lock path fails startup after the checks.
@@ -85,29 +83,34 @@ fn cached_fetch_confirms_success_and_prints_an_exact_start_command_offline() {
         &["models/parakeet-tdt-0.6b-v3-Q8_0.gguf"],
     );
     let models = root.join("models");
+    let start_command = |preset: &str| {
+        format!(
+            "parakit start --model-preset {preset} --quantize q8_0 --models-dir '{}'",
+            models.display()
+        )
+    };
     let nano = preset_cache_path(&models, ModelPreset::CohereTranscribe2Nano);
     let ultra = preset_cache_path(&models, ModelPreset::ParakeetUltra);
     common::touch(&nano);
     common::touch(&ultra);
     for _ in 0..2 {
-        let output = fresh_parakit(&root).arg("fetch").output().unwrap();
+        let output = fresh_parakit(&root, &["fetch"]).output().unwrap();
         assert!(output.status.success(), "{output:?}");
         assert!(output.stderr.is_empty(), "{output:?}");
         let text = String::from_utf8(output.stdout).unwrap();
         assert_eq!(text.lines().count(), 2, "{text}");
         assert!(text.contains("model ready: cohere-transcribe-2-nano-q8_0.gguf"));
         assert!(
-            text.contains("parakit start --model-preset cohere-transcribe-2-nano --quantize q8_0")
+            text.contains(&start_command("cohere-transcribe-2-nano")),
+            "{text}"
         );
         assert!(!text.contains("downloading") && !text.contains("config.toml"));
     }
-    let quiet = fresh_parakit(&root)
-        .args(["fetch", "--quiet"])
+    let quiet = fresh_parakit(&root, &["fetch", "--quiet"])
         .output()
         .unwrap();
     assert!(quiet.status.success() && quiet.stdout.is_empty() && quiet.stderr.is_empty());
-    let rebuilt = fresh_parakit(&root)
-        .args(["fetch", "--from-source"])
+    let rebuilt = fresh_parakit(&root, &["fetch", "--from-source"])
         .output()
         .unwrap();
     assert!(
@@ -115,7 +118,7 @@ fn cached_fetch_confirms_success_and_prints_an_exact_start_command_offline() {
         "{rebuilt:?}"
     );
     assert!(String::from_utf8_lossy(&rebuilt.stdout)
-        .contains("parakit start --model-preset cohere-transcribe-2-nano --quantize q8_0"));
+        .contains(&start_command("cohere-transcribe-2-nano")));
     #[cfg(windows)]
     {
         use parakit::fetch::{F16_FILENAME, NEMO_FILENAME};
@@ -137,8 +140,7 @@ fn cached_fetch_confirms_success_and_prints_an_exact_start_command_offline() {
                 .open(&input)
                 .unwrap();
             let fetch = || {
-                fresh_parakit(&root)
-                    .args(["fetch", "--from-source", "--model-preset", preset])
+                fresh_parakit(&root, &["fetch", "--from-source", "--model-preset", preset])
                     .output()
                     .unwrap()
             };
@@ -165,21 +167,16 @@ fn cached_fetch_confirms_success_and_prints_an_exact_start_command_offline() {
         }
     }
     for preset in ["parakeet-v3", "parakeet-ultra"] {
-        let output = fresh_parakit(&root)
-            .args(["fetch", "--model-preset", preset])
+        let output = fresh_parakit(&root, &["fetch", "--model-preset", preset])
             .output()
             .unwrap();
         assert!(
             output.status.success() && output.stderr.is_empty(),
             "{output:?}"
         );
-        let command = format!("parakit start --model-preset {preset} --quantize q8_0");
-        assert!(String::from_utf8_lossy(&output.stdout).contains(&command));
+        assert!(String::from_utf8_lossy(&output.stdout).contains(&start_command(preset)));
     }
-    let cache = fresh_parakit(&root)
-        .args(["cache", "list"])
-        .output()
-        .unwrap();
+    let cache = fresh_parakit(&root, &["cache", "list"]).output().unwrap();
     assert!(
         cache.status.success() && cache.stderr.is_empty(),
         "{cache:?}"
@@ -200,7 +197,7 @@ fn cached_fetch_confirms_success_and_prints_an_exact_start_command_offline() {
 fn cache_list_reports_a_file_in_place_of_the_cache_directory() {
     let root = common::fixture_root_with_files("first-run", "cache-path-file", &["models"]);
     for args in [&["cache"][..], &["cache", "list", "--quiet"]] {
-        let output = fresh_parakit(&root).args(args).output().unwrap();
+        let output = fresh_parakit(&root, args).output().unwrap();
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         assert!(output.stdout.is_empty(), "{output:?}");
         let error = String::from_utf8_lossy(&output.stderr);
@@ -215,9 +212,9 @@ fn cache_list_reports_a_file_in_place_of_the_cache_directory() {
 fn config_init_only_suggests_force_for_an_existing_file() {
     let root = common::fixture_root_with_files("first-run", "init-hint", &["existing.toml"]);
     for (path, suggest_force) in [(root.join("existing.toml"), true), (root.clone(), false)] {
-        let output = fresh_parakit(&root)
-            .env("PARAKIT_CONFIG_PATH", &path)
-            .args(["config", "init"])
+        let output = fresh_parakit(&root, &["config", "init"])
+            .arg("--config")
+            .arg(&path)
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(1), "{output:?}");
@@ -231,7 +228,7 @@ fn config_init_only_suggests_force_for_an_existing_file() {
 fn missing_default_config_uses_defaults_until_the_user_creates_one() {
     let root = common::fixture_root_with_files("first-run", "absent-config", &[]);
     for args in [&["config", "show"][..], &["cache", "list"]] {
-        let output = fresh_parakit(&root).args(args).output().unwrap();
+        let output = fresh_parakit(&root, args).output().unwrap();
         assert!(output.status.success(), "{output:?}");
         assert!(output.stderr.is_empty(), "{output:?}");
         assert!(!root.join("config/parakit/config.toml").exists());
@@ -242,15 +239,9 @@ fn missing_default_config_uses_defaults_until_the_user_creates_one() {
             assert!(text.contains("models: none"));
         }
     }
-    let init = fresh_parakit(&root)
-        .args(["config", "init"])
-        .output()
-        .unwrap();
+    let init = fresh_parakit(&root, &["config", "init"]).output().unwrap();
     assert!(init.status.success(), "{init:?}");
-    let shown = fresh_parakit(&root)
-        .args(["config", "show"])
-        .output()
-        .unwrap();
+    let shown = fresh_parakit(&root, &["config", "show"]).output().unwrap();
     assert!(shown.status.success(), "{shown:?}");
     assert!(String::from_utf8_lossy(&shown.stdout).contains("exists: true"));
 }

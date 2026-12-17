@@ -32,6 +32,14 @@ pub(crate) struct Cli {
     #[command(subcommand)]
     pub(crate) command: Option<Commands>,
 
+    /// Read or manage this config file instead of the platform default.
+    #[arg(long, global = true, value_name = "PATH")]
+    pub(crate) config: Option<PathBuf>,
+
+    /// Use this model cache for downloads and presets.
+    #[arg(long, global = true, value_name = "DIR")]
+    pub(crate) models_dir: Option<PathBuf>,
+
     /// Suppress stdout. Errors and warnings still go to stderr.
     #[arg(long, short = 'q', global = true, display_order = 100)]
     pub(crate) quiet: bool,
@@ -481,8 +489,6 @@ pub(crate) enum CacheCommand {
     /// List model paths, precision and file sizes (default).
     List,
     /// Print the model cache directory.
-    ///
-    /// Set PARAKIT_MODELS_DIR to override this location for all presets.
     Dir,
 }
 
@@ -499,7 +505,6 @@ pub(crate) struct ConfigCli {
 pub(crate) enum ConfigCommand {
     /// Print the config path without reading the file.
     ///
-    /// Set PARAKIT_CONFIG_PATH to override the default location.
     /// Use `parakit config init` to create the file there.
     Path,
     /// Create a commented config template.

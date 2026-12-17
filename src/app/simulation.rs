@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 ///
 /// # Arguments
 ///
-/// * `cli` - Global output flags.
+/// * `cli` - Global cache and output options.
 /// * `start` - Runtime and simulation options.
 /// * `config` - Validated daemon defaults.
 /// * `settings` - Effective settings shared with normal daemon startup.
@@ -47,7 +47,6 @@ pub(super) fn run_ptt_audio_simulation(
     log: Arc<Logger>,
     audio_paths: &[PathBuf],
 ) -> Result<()> {
-    let verbose = cli.effective_verbose(config);
     let cleaner = build_cli_cleaner(start, config)?.map(Arc::new);
     let timeout = idle_timeout(settings.model_idle_minutes);
     let idle = Duration::from_secs(start.simulate_ptt_idle_seconds.unwrap_or(0));
@@ -66,8 +65,7 @@ pub(super) fn run_ptt_audio_simulation(
         prepare_started.elapsed().as_secs_f32() * 1000.0,
         wavs.len()
     ));
-    let OpenedEngine { engine, recipe, .. } =
-        open_cli_engine(start, config, verbose, cli.quiet || !verbose, &log, None)?;
+    let OpenedEngine { engine, recipe, .. } = open_cli_engine(cli, start, config, &log, None)?;
     // Plain captures carry context only on the default hotkey; this only exempts the cross-cycle parity check.
     let plain_captures_may_use_context = engine.supports_prior_context()
         && settings.context_on_default_hotkey

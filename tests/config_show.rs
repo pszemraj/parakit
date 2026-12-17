@@ -74,7 +74,8 @@ fn config_show_reports_resolved_model_selection() {
         std::fs::write(&config_path, config).unwrap();
         let output = isolated_parakit(&root)
             .current_dir(&root)
-            .env("PARAKIT_CONFIG_PATH", config_path)
+            .arg("--config")
+            .arg(config_path)
             .args(["config", "show"])
             .output()
             .expect("parakit should run");
@@ -207,7 +208,8 @@ fn config_show_warns_about_ignored_controls_without_failing() {
         for quiet in [false, true] {
             let output = isolated_parakit(&root)
                 .current_dir(&root)
-                .env("PARAKIT_CONFIG_PATH", &config_path)
+                .arg("--config")
+                .arg(&config_path)
                 .arg("config")
                 .args(quiet.then_some("show"))
                 .args(quiet.then_some("--quiet"))
@@ -242,7 +244,8 @@ fn removed_language_config_keys_point_to_daemon_language() {
     for section in ["qwen", "cohere"] {
         std::fs::write(&config_path, format!("[{section}]\nlanguage = 'en'\n")).unwrap();
         let output = isolated_parakit(&root)
-            .env("PARAKIT_CONFIG_PATH", &config_path)
+            .arg("--config")
+            .arg(&config_path)
             .args(["config", "show"])
             .output()
             .unwrap();
@@ -262,7 +265,8 @@ fn config_show_reports_explicit_insertion_backend() {
     let config_path = root.join("config.toml");
     std::fs::write(&config_path, "[daemon]\ninsertion_backend = 'x11'\n").unwrap();
     let output = isolated_parakit(&root)
-        .env("PARAKIT_CONFIG_PATH", config_path)
+        .arg("--config")
+        .arg(config_path)
         .args(["config", "show"])
         .output()
         .unwrap();

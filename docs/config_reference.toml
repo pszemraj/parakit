@@ -2,7 +2,6 @@
 # Commented assignments show examples. Start from [example.toml](example.toml).
 # Config location and commands: [configuration](configuration.md#file-location).
 # The daemon reads the file once at startup. [Validate and restart](configuration.md#validation-and-recovery) to apply edits.
-# A missing default file uses built-ins. PARAKIT_CONFIG_PATH must name an existing file.
 # Precedence: command-line flags > this file > built-in defaults. Flags below belong to `parakit start` unless stated.
 # Unknown keys, wrong types, invalid TOML, and constraints fail load with the config path, except stated startup checks.
 # Constraints are checked even for disabled features, unused model settings, and disabled user rules.

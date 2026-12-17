@@ -49,7 +49,7 @@ pub(super) fn check_restart(cli: Cli) -> Result<(Cli, ConfigFile)> {
         None => &default_start,
         _ => anyhow::bail!("replacement launch arguments must start a daemon"),
     };
-    let config = config::load()?;
+    let config = config::load(cli.config.as_deref())?;
     if !start.cleaning_overrides.disable_rule.is_empty() {
         let user_rules = config.effective_user_rules()?;
         for name in &start.cleaning_overrides.disable_rule {
@@ -70,7 +70,7 @@ pub(super) fn check_restart(cli: Cli) -> Result<(Cli, ConfigFile)> {
             daemon::session::ensure_x11_session_supported()?;
         }
     }
-    ensure_model_prerequisites(start, &config)?;
+    ensure_model_prerequisites(start, &config, cli.models_dir.as_deref())?;
     #[cfg(target_os = "linux")]
     if matches!(
         hotkey_backend.linux_route(),
@@ -115,7 +115,8 @@ pub(super) fn run_daemon(
                         .context("replacement daemon could not acquire the startup lock");
                 }
                 ensure_existing_daemon_responsive(daemon::ipc::daemon_responsive()?)?;
-                if start.has_runtime_overrides() {
+                if cli.config.is_some() || cli.models_dir.is_some() || start.has_runtime_overrides()
+                {
                     eprintln!("parakit: already running; new startup options were not applied. Run `parakit stop`, then start again with the requested options");
                 } else if !cli.quiet {
                     outln!("parakit: already running")?;
@@ -132,7 +133,7 @@ pub(super) fn run_daemon(
     // All of these merge CLI flags with the config file, loaded once here.
     let config = match checked_config {
         Some(config) => config,
-        None => config::load()?,
+        None => config::load(cli.config.as_deref())?,
     };
     let verbose = cli.effective_verbose(&config);
     configure_native_logging(verbose);
@@ -233,7 +234,7 @@ pub(super) fn run_daemon(
 
     // Keep control available during model download and loading, including stop.
     ipc_state.set_phase("preparing model");
-    let opened = open_cli_engine(start, &config, verbose, cli.quiet, &log, Some(&ipc_state));
+    let opened = open_cli_engine(cli, start, &config, &log, Some(&ipc_state));
     if ipc_state.shutdown_accepted() {
         // An IPC thread owns teardown. Release the engine before its lifetime
         // guard, then let IPC send its reply and end the process.
@@ -480,10 +481,9 @@ pub(super) fn build_cli_cleaner(
 /// Acquire, open and warm the model for daemon startup or WAV simulation.
 ///
 /// # Arguments
+/// * `cli` - Global cache and output options.
 /// * `start` - Model and inference overrides.
 /// * `config` - Configured daemon defaults.
-/// * `verbose` - Enable native loader diagnostics.
-/// * `fetch_quiet` - Suppress model acquisition progress.
 /// * `log` - Destination for startup and readiness messages.
 /// * `ipc_state` - Daemon shutdown and quantization coordination, absent in simulation.
 ///
@@ -493,19 +493,21 @@ pub(super) fn build_cli_cleaner(
 /// # Errors
 /// Reports invalid options or failures during acquisition, loading or warmup.
 pub(super) fn open_cli_engine(
+    cli: &Cli,
     start: &StartCli,
     config: &ConfigFile,
-    verbose: bool,
-    fetch_quiet: bool,
     log: &Logger,
     ipc_state: Option<&daemon::ipc::SharedState>,
 ) -> Result<OpenedEngine> {
+    let verbose = log.is_verbose();
+    let fetch_quiet = cli.quiet || (!start.simulate_ptt_audio.is_empty() && !verbose);
     let cancelled = || ipc_state.is_some_and(|state| state.shutdown.requested());
     let engine_config = resolve_engine_config_with_validator(
         start,
         config,
         |preset, quantization| {
             fetch::ensure_preset_model_with_quantization_guard(
+                cli.models_dir.as_deref(),
                 preset,
                 quantization,
                 fetch_quiet,

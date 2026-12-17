@@ -23,6 +23,10 @@ struct Cli {
     #[command(flatten)]
     model_args: ModelArgs,
 
+    /// Use this model cache for presets.
+    #[arg(long, value_name = "DIR")]
+    models_dir: Option<PathBuf>,
+
     /// WAV input; repeat --audio to transcribe a sequence on one loaded engine.
     #[arg(short = 'a', long, required = true)]
     audio: Vec<PathBuf>,
@@ -58,6 +62,7 @@ fn main() -> Result<()> {
     let model_path = match selection {
         ModelSelection::Local(path) => path,
         ModelSelection::Preset(preset) => fetch::ensure_preset_model_with_verbosity(
+            cli.models_dir.as_deref(),
             preset,
             args.quantize.unwrap_or_default(),
             false,

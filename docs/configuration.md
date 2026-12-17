@@ -12,13 +12,12 @@ Download the [starter config](example.toml) or browse the [available TOML settin
 
 ## File Location
 
-Parakit resolves the config path in this order.
+Use `--config PATH` before or after the subcommand to select a file. Otherwise Parakit looks in the platform's default location.
 
-1. `PARAKIT_CONFIG_PATH` when set to a nonempty value, used verbatim on every platform.
-2. Linux and macOS: `$XDG_CONFIG_HOME/parakit/config.toml`, or `$HOME/.config/parakit/config.toml` when `XDG_CONFIG_HOME` is unset or empty.
-3. Windows: `%APPDATA%\parakit\config.toml`.
+- Linux and macOS use `$XDG_CONFIG_HOME/parakit/config.toml`, or `$HOME/.config/parakit/config.toml` when `XDG_CONFIG_HOME` is unset or empty.
+- Windows uses `%APPDATA%\parakit\config.toml`.
 
-An absent file at the default location uses the built-in defaults. An empty `PARAKIT_CONFIG_PATH` prevents path resolution. When it names a missing file, commands that load the config fail until you create the file or unset the override. Use `parakit config init` to create it. The path conventions in the [config reference](config_reference.toml) also apply to this override.
+A missing default file selects the built-in settings. With `--config`, commands that read the file fail if it is missing. Use `parakit --config PATH config init` to create it. The [path conventions](config_reference.toml) also apply to this flag.
 
 ## Commands
 
@@ -88,14 +87,6 @@ The daemon reads the file at startup. After a successful `config show`, apply ed
 ## Environment Variables
 
 Set these variables in the launching environment. If you store them in an environment file such as `.env`, load it before starting parakit. See [building](build.md) for build-time settings.
-
-### `PARAKIT_CONFIG_PATH`
-
-Config-file override. See [path selection and missing-file behavior](#file-location).
-
-### `PARAKIT_MODELS_DIR`
-
-See [model cache paths](running.md#model-cache).
 
 ### `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `HOME`
 

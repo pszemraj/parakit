@@ -77,21 +77,21 @@ Check `nvidia-smi` for active compute jobs before loading models. Build the daem
 
 ```bash
 mkdir -p target/tmp/validation
-printf '# Isolated validation configuration.\n' > target/tmp/validation/config.toml
-export PARAKIT_CONFIG_PATH="$PWD/target/tmp/validation/config.toml"
+CONFIG_PATH="$PWD/target/tmp/validation/config.toml"
+printf '# Isolated validation configuration.\n' > "$CONFIG_PATH"
 export XDG_CACHE_HOME="$PWD/target/tmp/validation/cache"
-export PARAKIT_MODELS_DIR="$XDG_CACHE_HOME/parakit/models"
+MODELS_DIR="$XDG_CACHE_HOME/parakit/models"
 ```
 
-Fetch the selected preset into this isolated cache first, or set `PARAKIT_MODELS_DIR` to an existing test cache. On a live Linux desktop, `doctor` can still find the current daemon's lock through [`XDG_RUNTIME_DIR`](../configuration.md#xdg_runtime_dir). Stop the running daemon before checking full readiness. For device visibility alone, read the verbose diagnostics even if the daemon check fails. The worker simulation bypasses the lock.
+Fetch the selected preset with `--models-dir "$MODELS_DIR"` first, or point `MODELS_DIR` at an existing test cache. On a live Linux desktop, `doctor` can still find the current daemon's lock through [`XDG_RUNTIME_DIR`](../configuration.md#xdg_runtime_dir). Stop the running daemon before checking full readiness. For device visibility alone, read the verbose diagnostics even if the daemon check fails. The worker simulation bypasses the lock.
 
 Check backend visibility before inference.
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 GGML_VK_VISIBLE_DEVICES= \
-  "$CARGO_TARGET_DIR/debug/parakit" doctor --verbose
+  "$CARGO_TARGET_DIR/debug/parakit" --config "$CONFIG_PATH" --models-dir "$MODELS_DIR" doctor --verbose
 env -u GGML_VK_VISIBLE_DEVICES CUDA_VISIBLE_DEVICES= \
-  "$CARGO_TARGET_DIR/debug/parakit" doctor --verbose
+  "$CARGO_TARGET_DIR/debug/parakit" --config "$CONFIG_PATH" --models-dir "$MODELS_DIR" doctor --verbose
 ```
 
 The first command exposes CUDA and hides Vulkan; the second hides CUDA and lets Vulkan select a discrete GPU. Check the device name in the native diagnostics. Use `GGML_VK_VISIBLE_DEVICES` to pin a Vulkan device when necessary, as described in [environment variables](../configuration.md#environment-variables). `--device gpu` alone does not distinguish CUDA from Vulkan in a build containing both.
@@ -103,11 +103,13 @@ Run the built [WAV helper](#wav-quality-target) and [real worker simulation](#pt
 ```bash
 CUDA_VISIBLE_DEVICES=0 GGML_VK_VISIBLE_DEVICES= \
   "$CARGO_TARGET_DIR/debug/examples/transcribe-file" \
+  --models-dir "$MODELS_DIR" \
   --model-preset qwen3-asr-0.6b --device gpu --threads 8 \
   --audio local-scratch/juniper-voicememo-DO_NOT_DELETE.wav \
   --warmup --repeat 2
 CUDA_VISIBLE_DEVICES=0 GGML_VK_VISIBLE_DEVICES= \
-  "$CARGO_TARGET_DIR/debug/parakit" start --verbose \
+  "$CARGO_TARGET_DIR/debug/parakit" --config "$CONFIG_PATH" --models-dir "$MODELS_DIR" \
+  start --verbose \
   --model-preset qwen3-asr-0.6b --device gpu --threads 8 --no-cleaning \
   --simulate-ptt-audio local-scratch/juniper-voicememo-DO_NOT_DELETE.wav \
   --model-idle-minutes 1 --simulate-ptt-repeat 2 --simulate-ptt-idle-seconds 63 \
@@ -154,7 +156,7 @@ cargo run --release --no-default-features --features bundled --example transcrib
 
 Use `--model /path/to/model.gguf` to compare a specific [local GGUF](../running.md#model-cache). The `device:` line reports the requested mode. Check the [native diagnostics](#gpu-feature-validation) to confirm which device ran inference before comparing timings.
 
-The example ignores the daemon's `config.toml`. It accepts the same [preset and precision](../running.md#model-presets), [source language](../configuration.md#source-language), [Qwen token budget](../models/qwen3-asr.md) and [Cohere transcript mode](../configuration.md#cohere-transcription) flags as `parakit start`.
+The example ignores the daemon's `config.toml`. It accepts the same [model cache](../running.md#model-cache), [preset and precision](../running.md#model-presets), [source language](../configuration.md#source-language), [Qwen token budget](../models/qwen3-asr.md) and [Cohere transcript mode](../configuration.md#cohere-transcription) flags as `parakit start`.
 
 ```bash
 cargo run --release --no-default-features --features bundled --example transcribe-file -- \
@@ -173,14 +175,14 @@ Run real inference through the daemon worker with a WAV file and an isolated con
 ```bash
 mkdir -p target/tmp/ptt-smoke
 touch target/tmp/ptt-smoke/config.toml
-export PARAKIT_CONFIG_PATH="$PWD/target/tmp/ptt-smoke/config.toml"
 model=models/parakeet-tdt-0.6b-v3-q8_0.gguf
 wav=local-scratch/juniper-voicememo-DO_NOT_DELETE.wav
-cargo run -- start -m "$model" --device cpu --threads 8 --no-cleaning \
+cargo run -- --config target/tmp/ptt-smoke/config.toml \
+  start -m "$model" --device cpu --threads 8 --no-cleaning \
   --simulate-ptt-audio "$wav"
 ```
 
-Set `model` and `wav` to your local fixture paths. The WAV goes through the shared resampler and worker start/stop events. Compare the raw transcript with the reference using task-appropriate tolerance. For another backend, use its build features and device flag. In PowerShell, create an empty configuration file, set `$env:PARAKIT_CONFIG_PATH`, and pass the Windows fixture paths.
+Set `model` and `wav` to your local fixture paths. The WAV goes through the shared resampler and worker start/stop events. Compare the raw transcript with the reference using task-appropriate tolerance. For another backend, use its build features and device flag. In PowerShell, create an empty file at the `--config` path and pass the Windows fixture paths.
 
 Simulation bypasses the daemon singleton and control endpoint and leaves an existing daemon running. Avoid concurrent inference when measuring timings.
 
@@ -190,7 +192,7 @@ Simulation uses the original shortcut's mode. Enable [Qwen context on that short
 
 ### Cleaned Worker Parity
 
-Use the same executable and isolated configuration for worker simulation, `config show`, and `rules test`. Start with defaults, then repeat with the aggressive profile, a custom number threshold, repetition exceptions, disabled numeric passes, and word replacements. The [cleaner unit tests](../../src/rules/tests.rs) and [pipeline regressions](../../tests/cleaning_regressions.rs) cover text-level boundaries.
+Use the same executable and `--config` path for worker simulation, `config show`, and `rules test`. Start with defaults, then repeat with the aggressive profile, a custom number threshold, repetition exceptions, disabled numeric passes, and word replacements. The [cleaner unit tests](../../src/rules/tests.rs) and [pipeline regressions](../../tests/cleaning_regressions.rs) cover text-level boundaries.
 
 Run the pinned WAV with `--no-cleaning` to check recognition, then with `--cleaning --log-dir PATH` to check post-processing. Feed that run's exact JSONL `raw` text to `rules test`. Compare `Clean:` with JSONL `cleaned` and check rule names and order. Match the worker's effective cleaning overrides in the preview. [Rule preview options](../cleaning-rules.md#inspect-and-test)
 
