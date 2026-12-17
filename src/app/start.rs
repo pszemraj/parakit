@@ -20,7 +20,6 @@ use crate::daemon::worker::{
     spawn_worker, WorkerCtx, WorkerEvent, WorkerSettings, WORKER_QUEUE_CAPACITY,
 };
 use anyhow::{Context, Result};
-use clap::Parser;
 use crossbeam_channel::{bounded, unbounded};
 use parakit::data_log::DataLogger;
 use parakit::fetch;
@@ -35,15 +34,15 @@ use std::time::Duration;
 
 /// Validate the replacement launch before the current daemon relinquishes its lock.
 ///
+/// # Arguments
+/// * `cli` - Original daemon arguments parsed by the replacement.
+///
 /// # Returns
 /// The original launch arguments and the config checked for this restart.
 ///
 /// # Errors
 /// Reports invalid arguments, configuration, or unavailable startup prerequisites.
-pub(super) fn check_restart() -> Result<(Cli, ConfigFile)> {
-    let cli = Cli::try_parse()
-        .map_err(parakit::models::ModelArgs::explain_error)
-        .context("parse replacement daemon arguments")?;
+pub(super) fn check_restart(cli: Cli) -> Result<(Cli, ConfigFile)> {
     let default_start = StartCli::default();
     let start = match &cli.command {
         Some(Commands::Start(start)) if start.simulate_ptt_audio.is_empty() => start,
@@ -89,7 +88,6 @@ pub(super) fn check_restart() -> Result<(Cli, ConfigFile)> {
 /// # Arguments
 /// * `cli` - Process-wide output options.
 /// * `start` - Daemon options or the defaults for a bare invocation.
-/// * `restarting` - Wait for the previous daemon to release its lock.
 /// * `checked_config` - Configuration already approved during replacement preflight.
 ///
 /// # Returns
@@ -102,9 +100,9 @@ pub(super) fn check_restart() -> Result<(Cli, ConfigFile)> {
 pub(super) fn run_daemon(
     cli: &Cli,
     start: &StartCli,
-    restarting: bool,
     checked_config: Option<ConfigFile>,
 ) -> Result<()> {
+    let restarting = checked_config.is_some();
     // The hidden audio simulation is a one-shot worker validation, not a
     // daemon instance, so it intentionally does not participate in the
     // singleton lock.

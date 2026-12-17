@@ -44,10 +44,6 @@ pub(crate) use client::daemon_responsive;
 pub(crate) use client::run_client;
 pub(crate) use client::run_history;
 pub(crate) use restart::report_preflight;
-/// Private marker that lets a replacement wait for the original daemon's lock.
-pub(crate) const RESTART_ENV: &str = "PARAKIT_RESTART_WAIT_FOR_LOCK";
-/// Marker value that requires a reply on the replacement's preflight pipe.
-pub(crate) const RESTART_PREFLIGHT: &str = "preflight";
 #[cfg(unix)]
 use unix_socket::send_command;
 #[cfg(unix)]

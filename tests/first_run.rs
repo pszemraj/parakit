@@ -36,6 +36,9 @@ fn replacement_attempts_a_desktop_notification_only_after_preflight_passes() {
         std::fs::write(&config, if valid { "" } else { "[daemon" }).unwrap();
         let (mut reply, writer) = std::io::pipe().unwrap();
         let mut cmd = fresh_parakit(&root);
+        if replacement {
+            cmd.arg("--restart-preflight");
+        }
         cmd.arg("start")
             .env("PARAKIT_CONFIG_PATH", &config)
             .env("XDG_SESSION_TYPE", "x11")
@@ -45,11 +48,7 @@ fn replacement_attempts_a_desktop_notification_only_after_preflight_passes() {
             .env("XDG_CACHE_HOME", root.join("blocked"))
             // Make delivery fail without contacting the user's desktop on Linux or macOS.
             .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null")
-            .env("PATH", &root)
-            .env_remove("PARAKIT_RESTART_WAIT_FOR_LOCK");
-        if replacement {
-            cmd.env("PARAKIT_RESTART_WAIT_FOR_LOCK", "preflight");
-        }
+            .env("PATH", &root);
         let output = cmd.stdin(writer).output().unwrap();
         drop(cmd); // Close the parent's copy of the preflight writer.
         let mut response = String::new();

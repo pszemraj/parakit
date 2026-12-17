@@ -1,6 +1,7 @@
 //! Startup model selection, worker settings and singleton behavior.
 
 use super::*;
+use clap::Parser;
 
 #[test]
 fn held_daemon_lock_requires_a_responsive_control_endpoint() {

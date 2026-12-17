@@ -210,9 +210,8 @@ fn status_distinguishes_cli_daemon_and_unreported_versions() {
                 differs,
                 "{text}"
             );
-            assert_eq!(text.contains("use `parakit restart`"), differs, "{text}");
             if differs {
-                assert!(text.contains("If Cargo replaced the binary at its original path"));
+                assert!(text.contains("Run `parakit stop` and start the new binary"));
                 assert!(text.contains("For Windows bundles, run `parakit stop` before installing"));
             }
         }
@@ -945,7 +944,7 @@ fn replacement_reports_startup_errors_through_preflight() {
         std::fs::write(root.join("config.toml"), config).unwrap();
         let (mut reader, writer) = std::io::pipe().unwrap();
         let output = command(session)
-            .env("PARAKIT_RESTART_WAIT_FOR_LOCK", "preflight")
+            .arg("--restart-preflight")
             .arg("start")
             .args(args)
             .stdin(writer)

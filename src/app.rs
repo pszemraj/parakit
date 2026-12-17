@@ -28,7 +28,6 @@ use crate::daemon::engine_runtime::check_device_request;
 #[cfg(not(target_os = "linux"))]
 use crate::daemon::hotkey::HotkeyBackend;
 use crate::daemon::notifications::Notifier;
-use crate::LaunchMode;
 
 const GGML_LOG_LEVEL_NONE: i32 = 0;
 const GGML_LOG_LEVEL_WARN: i32 = 3;
@@ -51,17 +50,22 @@ extern "C" {
 /// # Errors
 ///
 /// Returns an error when CLI command execution, model loading, audio setup, or daemon startup fails.
-pub(crate) fn run(launch: LaunchMode) -> Result<()> {
+pub(crate) fn run() -> Result<()> {
     #[cfg(target_os = "linux")]
     daemon::audio::alsa::install_error_silencer();
 
-    let (cli, checked_config) = if launch == LaunchMode::RestartWithPreflight {
-        let checked = start::check_restart();
+    let (restarting, args) = crate::launch_args();
+    let parsed = Cli::try_parse_from(std::env::args_os().take(1).chain(args))
+        .map_err(parakit::models::ModelArgs::explain_error);
+    let (cli, checked_config) = if restarting {
+        let checked = parsed
+            .context("parse replacement daemon arguments")
+            .and_then(start::check_restart);
         daemon::ipc::report_preflight(checked.as_ref().err())?;
         let (cli, config) = checked?;
         (cli, Some(config))
     } else {
-        match Cli::try_parse().map_err(parakit::models::ModelArgs::explain_error) {
+        match parsed {
             Ok(cli) => (cli, None),
             Err(err) if err.kind() == clap::error::ErrorKind::DisplayVersion => {
                 let short = Cli::command().render_version();
@@ -74,7 +78,6 @@ pub(crate) fn run(launch: LaunchMode) -> Result<()> {
             Err(err) => err.exit(),
         }
     };
-    let restarting = launch != LaunchMode::Initial;
     // Unconditional, CLI-only pass: keeps native ggml log filtering behavior
     // unchanged for the commands below that must not depend on config
     // parsing (see the load-order comment above the post-dispatch
@@ -84,7 +87,7 @@ pub(crate) fn run(launch: LaunchMode) -> Result<()> {
     configure_native_logging(cli.verbose);
 
     let launch_daemon = |start: &StartCli| {
-        let result = start::run_daemon(&cli, start, restarting, checked_config);
+        let result = start::run_daemon(&cli, start, checked_config);
         if restarting {
             result.inspect_err(Notifier::replacement_failed)
         } else {
