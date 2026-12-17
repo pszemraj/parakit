@@ -79,13 +79,13 @@ fn cached_fetch_confirms_success_and_prints_an_exact_start_command_offline() {
 
     let root = common::fixture_root_with_files(
         "first-run",
-        "cached-fetch",
+        "cached fetch",
         &["models/parakeet-tdt-0.6b-v3-Q8_0.gguf"],
     );
     let models = root.join("models");
     let start_command = |preset: &str| {
         format!(
-            "parakit start --model-preset {preset} --quantize q8_0 --models-dir '{}'",
+            "parakit start --model-preset {preset} --quantize q8_0 --models-dir='{}'",
             models.display()
         )
     };
@@ -98,6 +98,16 @@ fn cached_fetch_confirms_success_and_prints_an_exact_start_command_offline() {
         assert!(output.status.success(), "{output:?}");
         assert!(output.stderr.is_empty(), "{output:?}");
         let text = String::from_utf8(output.stdout).unwrap();
+        #[cfg(windows)]
+        {
+            assert_eq!(text.lines().count(), 3, "{text}");
+            assert!(text.contains("run in PowerShell:"), "{text}");
+            assert!(text.contains(&format!(
+                "run in Command Prompt: `parakit start --model-preset cohere-transcribe-2-nano --quantize q8_0 --models-dir=\"{}\"`",
+                models.display()
+            )), "{text}");
+        }
+        #[cfg(not(windows))]
         assert_eq!(text.lines().count(), 2, "{text}");
         assert!(text.contains("model ready: cohere-transcribe-2-nano-q8_0.gguf"));
         assert!(
