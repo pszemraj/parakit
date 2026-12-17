@@ -311,9 +311,9 @@ Run it again with `--profile aggressive` when changing an aggressive-only pass. 
 
 Use `--keep-trailing-period` for [prose-oriented output](../cleaning-rules.md#profiles) and `--number-threshold VALUE` to replay a different [number threshold](../cleaning-rules.md#threshold-and-adjacent-numbers).
 
-The audit applies built-in rules only and does not load `config.toml`, including `[[rules.user]]` and `[replacements]`. Pass profile, threshold, trailing-period, and disabled-rule choices explicitly. Use `parakit rules test` to validate configured personal replacements.
+`audit-cleaning` runs built-in rules without loading `config.toml`. Pass profile, threshold, trailing-period, and disabled-rule choices explicitly. To test `cleaning.repetition_exceptions`, `[[rules.user]]` or `[replacements]`, run `parakit --config PATH rules test "your transcript"` with the file used for dictation.
 
-The default `--max-examples 40` limits retained examples, not aggregate counts. Raise it to retain every changed row for review.
+The report retains up to `--max-examples` rows (default 40) where the replay differs from the historical `cleaned` text. Rows without that text count toward `missing_historical_cleaned` and never appear as examples. Set the limit to at least `differs_from_historical_cleaned` from the first run to review every difference. The limit leaves aggregate counts unchanged.
 
 Number-rule invariants and personal vocabulary handling are in [cleaning rules](../cleaning-rules.md#numbers). Cover both preservation and nearby exact counts in the existing regression matrix.
 
