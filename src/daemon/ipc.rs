@@ -140,7 +140,7 @@ impl IpcCommand {
             }
             // Replacement preflight plus process creation can outlast the usual
             // transport budget.
-            Self::Restart => IPC_INSERT_RESPONSE_TIMEOUT,
+            Self::Restart => restart::PREFLIGHT_TIMEOUT + Duration::from_secs(5),
             Self::Status | Self::Stop | Self::History { .. } | Self::HistoryText { .. } => {
                 IPC_TRANSPORT_TIMEOUT
             }

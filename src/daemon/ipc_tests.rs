@@ -10,8 +10,8 @@ fn ipc_command_response_timeout_matrix() {
         match command {
             IpcCommand::CopyLast { .. }
             | IpcCommand::CopyHistory { .. }
-            | IpcCommand::TestPaste { .. }
-            | IpcCommand::Restart => IPC_INSERT_RESPONSE_TIMEOUT,
+            | IpcCommand::TestPaste { .. } => IPC_INSERT_RESPONSE_TIMEOUT,
+            IpcCommand::Restart => restart::PREFLIGHT_TIMEOUT + Duration::from_secs(5),
             IpcCommand::Status
             | IpcCommand::Stop
             | IpcCommand::History { .. }

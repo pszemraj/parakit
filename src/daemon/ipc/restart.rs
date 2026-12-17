@@ -12,7 +12,13 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-const PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Maximum wait for replacement checks, including cold Metal shader compilation.
+pub(super) const PREFLIGHT_TIMEOUT: Duration =
+    Duration::from_secs(if cfg!(all(target_os = "macos", feature = "metal")) {
+        20
+    } else {
+        5
+    });
 // Allow for JSON escaping when including the diagnostic in the IPC response.
 const PREFLIGHT_ERROR_CHARS: usize = 4096;
 
@@ -271,6 +277,21 @@ fn replacement_command(args: impl IntoIterator<Item = std::ffi::OsString>) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(target_os = "macos", feature = "metal"))]
+    #[test]
+    fn preflight_accepts_a_reply_after_the_standard_timeout() {
+        let (reader, mut writer) = io::pipe().unwrap();
+        let reply = thread::spawn(move || {
+            thread::sleep(Duration::from_secs(6));
+            let mut encoded = serde_json::to_vec(&PreflightReply::Ready).unwrap();
+            encoded.push(b'\n');
+            writer.write_all(&encoded).unwrap();
+        });
+        let result = receive_preflight(reader);
+        reply.join().unwrap();
+        result.unwrap();
+    }
 
     #[test]
     fn replacement_uses_the_original_launch_context() {
