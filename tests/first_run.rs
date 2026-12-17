@@ -270,6 +270,16 @@ fn cache_list_follows_model_symlinks_and_ignores_dangling_links() {
     symlink("../../source", hub.join("linked-snapshot")).unwrap();
     symlink("missing", models.join("dangling-file.gguf")).unwrap();
     symlink("missing", hub.join("dangling-dir")).unwrap();
+    symlink(
+        "../source/model.gguf/missing",
+        models.join("dangling-through-file.gguf"),
+    )
+    .unwrap();
+    symlink(
+        "../../source/model.gguf/missing",
+        hub.join("dangling-through-file"),
+    )
+    .unwrap();
 
     let output = fresh_parakit(&root, &["cache", "list"]).output().unwrap();
     assert!(

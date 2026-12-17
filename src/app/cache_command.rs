@@ -75,7 +75,14 @@ fn cache_entries(dir: &Path) -> Result<Vec<PathBuf>> {
 fn cache_metadata(path: &Path) -> Result<Option<std::fs::Metadata>> {
     match path.metadata() {
         Ok(metadata) => Ok(Some(metadata)),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err)
+            if matches!(
+                err.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(None)
+        }
         Err(err) => Err(err)
             .with_context(|| format!("could not inspect model cache entry {}", path.display())),
     }
