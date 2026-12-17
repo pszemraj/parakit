@@ -218,6 +218,70 @@ fn cache_list_reports_a_file_in_place_of_the_cache_directory() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn cache_list_reports_a_readable_directory_without_search_permission() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = common::fixture_root_with_files(
+        "first-run",
+        "cache-directory-without-search",
+        &["models/hub/snapshot/model.gguf"],
+    );
+    let hub = root.join("models/hub");
+    let snapshot = hub.join("snapshot");
+    let permissions = fs::metadata(&hub).unwrap().permissions();
+    fs::set_permissions(&hub, fs::Permissions::from_mode(0o400)).unwrap();
+    let entry = fs::read_dir(&hub).and_then(|mut entries| entries.next().transpose());
+    let metadata = fs::metadata(&snapshot);
+    let output = fresh_parakit(&root, &["cache", "list"]).output();
+    fs::set_permissions(&hub, permissions).unwrap();
+
+    assert_eq!(entry.unwrap().unwrap().file_name(), "snapshot");
+    if metadata.is_ok() {
+        // A privileged test user can traverse despite the permission bits.
+        return;
+    }
+    assert_eq!(
+        metadata.unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    let output = output.unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains(&snapshot.display().to_string()), "{error}");
+    assert!(error.contains("Permission denied"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn cache_list_follows_model_symlinks_and_ignores_dangling_links() {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    let root =
+        common::fixture_root_with_files("first-run", "cache-symlinks", &["source/model.gguf"]);
+    let models = root.join("models");
+    let hub = models.join("hub");
+    fs::create_dir_all(&hub).unwrap();
+    symlink("../source/model.gguf", models.join("linked.gguf")).unwrap();
+    symlink("../../source", hub.join("linked-snapshot")).unwrap();
+    symlink("missing", models.join("dangling-file.gguf")).unwrap();
+    symlink("missing", hub.join("dangling-dir")).unwrap();
+
+    let output = fresh_parakit(&root, &["cache", "list"]).output().unwrap();
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("linked.gguf:"), "{text}");
+    assert!(text.contains("hub/linked-snapshot/model.gguf:"), "{text}");
+    assert!(!text.contains("dangling"), "{text}");
+}
+
 #[test]
 fn config_init_only_suggests_force_for_an_existing_file() {
     let root = common::fixture_root_with_files("first-run", "init-hint", &["existing.toml"]);

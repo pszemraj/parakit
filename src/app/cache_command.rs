@@ -34,7 +34,7 @@ fn print_cache_list(dir: &Path, quiet: bool) -> Result<()> {
     let mut custom = Vec::new();
     for source in ["hub", "url"] {
         for subdir in cache_entries(&dir.join(source))? {
-            if subdir.is_dir() {
+            if cache_metadata(&subdir)?.is_some_and(|metadata| metadata.is_dir()) {
                 custom.extend(list_gguf_files(&subdir)?);
             }
         }
@@ -71,15 +71,29 @@ fn cache_entries(dir: &Path) -> Result<Vec<PathBuf>> {
         .collect()
 }
 
+/// Follow cache symlinks and ignore entries that have no target.
+fn cache_metadata(path: &Path) -> Result<Option<std::fs::Metadata>> {
+    match path.metadata() {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err)
+            .with_context(|| format!("could not inspect model cache entry {}", path.display())),
+    }
+}
+
 /// List `.gguf` files directly inside `dir`.
 fn list_gguf_files(dir: &Path) -> Result<Vec<PathBuf>> {
-    let mut entries = cache_entries(dir)?;
-    entries.retain(|path| {
-        path.extension()
+    let mut files = Vec::new();
+    for path in cache_entries(dir)? {
+        if path
+            .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("gguf"))
-            && path.is_file()
-    });
-    Ok(entries)
+            && cache_metadata(&path)?.is_some_and(|metadata| metadata.is_file())
+        {
+            files.push(path);
+        }
+    }
+    Ok(files)
 }
 
 /// Join a relative path's components with `/`, regardless of platform.
