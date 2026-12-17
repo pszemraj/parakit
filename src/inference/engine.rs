@@ -29,8 +29,7 @@ pub struct Engine {
 impl Engine {
     /// Open a GGUF model with a requested CPU thread count and device mode.
     ///
-    /// Opens with default options through [`Self::open_with_options`], including
-    /// its Windows thread-environment defaults.
+    /// Opens with default options through [`Self::open_with_options`].
     ///
     /// # Arguments
     ///
@@ -59,15 +58,6 @@ impl Engine {
     }
 
     /// Open a GGUF model, applying the detected backend's inference controls.
-    ///
-    /// On Windows, this first fills three process-environment variables that are
-    /// still unset: `OMP_NUM_THREADS` to `threads`, `OPENBLAS_NUM_THREADS` to `1`,
-    /// and `OMP_WAIT_POLICY` to `PASSIVE`. Existing values, including empty ones,
-    /// are kept, and later opens in the same process keep the first values.
-    /// These are set only in the operating system's environment block, after the
-    /// native libraries have loaded, so whether a runtime that read its settings
-    /// earlier observes them has not been measured. Set them in the launch
-    /// environment to be certain.
     ///
     /// # Arguments
     ///
@@ -100,9 +90,6 @@ impl Engine {
         let path_str = path
             .to_str()
             .ok_or_else(|| anyhow::anyhow!("model path is not valid UTF-8"))?;
-
-        #[cfg(target_os = "windows")]
-        apply_windows_cpu_runtime_env_defaults(threads);
 
         let backend = detect_backend(path_str)?;
         let backend_family = BackendFamily::from_crispasr_str(&backend);
@@ -296,49 +283,6 @@ fn validate_detected_backend(backend: String) -> Result<String> {
         bail!("crispasr backend detection returned an empty backend");
     }
     Ok(backend.to_string())
-}
-
-// `std::env::set_var` is sound from any thread on Windows. It updates only the
-// operating system's environment block, not the C runtime's copy that `getenv`
-// reads. Whether the OpenMP and OpenBLAS runtimes observe values set this late
-// is unmeasured; see the Windows CPU benchmark item in docs/dev/README.md.
-#[cfg(target_os = "windows")]
-fn apply_windows_cpu_runtime_env_defaults(threads: usize) {
-    for default in windows_cpu_runtime_env_defaults(threads, |key| std::env::var_os(key).is_some())
-    {
-        std::env::set_var(default.key, default.value);
-    }
-}
-
-#[cfg(any(target_os = "windows", test))]
-#[derive(Debug, Eq, PartialEq)]
-struct RuntimeEnvDefault {
-    key: &'static str,
-    value: String,
-}
-
-#[cfg(any(target_os = "windows", test))]
-fn windows_cpu_runtime_env_defaults(
-    threads: usize,
-    mut is_set: impl FnMut(&str) -> bool,
-) -> Vec<RuntimeEnvDefault> {
-    [
-        RuntimeEnvDefault {
-            key: "OMP_NUM_THREADS",
-            value: threads.to_string(),
-        },
-        RuntimeEnvDefault {
-            key: "OPENBLAS_NUM_THREADS",
-            value: "1".to_string(),
-        },
-        RuntimeEnvDefault {
-            key: "OMP_WAIT_POLICY",
-            value: "PASSIVE".to_string(),
-        },
-    ]
-    .into_iter()
-    .filter(|default| !is_set(default.key))
-    .collect()
 }
 
 #[cfg(test)]

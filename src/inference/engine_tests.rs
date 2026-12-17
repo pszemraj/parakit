@@ -1,4 +1,4 @@
-//! Engine open failures, live-model regressions, and Windows runtime default fixtures.
+//! Engine open failures and live-model regressions.
 
 use super::*;
 use clap::ValueEnum;
@@ -195,25 +195,4 @@ fn empty_detected_backend_is_rejected() {
     assert!(err
         .to_string()
         .contains("backend detection returned an empty backend"));
-}
-
-#[test]
-fn runtime_env_defaults_only_fill_unset_variables() {
-    let existing = ["OPENBLAS_NUM_THREADS"];
-    let defaults =
-        windows_cpu_runtime_env_defaults(8, |key| existing.iter().any(|entry| entry == &key));
-
-    assert_eq!(
-        defaults,
-        vec![
-            RuntimeEnvDefault {
-                key: "OMP_NUM_THREADS",
-                value: "8".to_string(),
-            },
-            RuntimeEnvDefault {
-                key: "OMP_WAIT_POLICY",
-                value: "PASSIVE".to_string(),
-            },
-        ]
-    );
 }

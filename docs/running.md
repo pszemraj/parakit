@@ -28,7 +28,7 @@ parakit start --threads 8 --verbose
 
 `daemon.verbose` saves the startup and doctor preference. See [configuration options](config_reference.toml) for its scope and precedence.
 
-Inference uses the [configured or computed thread count](config_reference.toml). CPU quotas and affinity can reduce the available count, and an explicit `--threads` value can oversubscribe the machine. The [Windows runtime defaults](configuration.md#environment-variables) also use this count.
+Inference uses the [configured or computed thread count](config_reference.toml). CPU quotas and affinity can reduce the available count, and an explicit `--threads` value can oversubscribe the machine.
 
 A completed transcription in verbose mode reports `release_to_worker`, `infer`, `clean`, `insert`, `worker`, and `total` in milliseconds. `release_to_worker` covers audio finalization and queue wait. `worker` covers reload, inference, cleaning, logging, and insertion. `total` spans capture stop to worker completion, including blocked or copied-only insertion. The last two timings end at worker completion, regardless of when the receiving application displays the text.
 

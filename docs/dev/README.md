@@ -59,7 +59,7 @@ For both Cohere presets, check [alignment-head compatibility](architecture.md#mo
 - Add an X11 inter-key delay only if a target application misses the XTest paste chord. The smoke test covers event delivery.
 - Benchmark MSVC `/GL` and `/LTCG` against `/O2` for transcription speed, build time and packaging impact.
 - Verify transitive DLL dependencies in the Windows CPU bundle with a PE dependency walker.
-- Benchmark Windows CPU builds with and without OpenBLAS on the pinned voice memo. Vary the session thread count and record which library owns the OpenMP thread pool. Check whether the [Windows thread defaults](../configuration.md#omp_num_threads-openblas_num_threads-omp_wait_policy) take effect.
+- Benchmark Windows CPU builds with and without OpenBLAS on the pinned voice memo. Vary the session thread count and record which library owns the OpenMP thread pool.
   - Compare process thread counts after one transcription with `OPENBLAS_NUM_THREADS` unset, `1` and `16` at launch. On the ggml BLAS backend, `ggml_backend_blas_apply_n_threads` calls `openblas_set_num_threads` with the session count before BLAS calls, so the counts may match.
   - Compare CPU use just after dictation with `OMP_WAIT_POLICY` unset, `ACTIVE` and `PASSIVE`.
   - Measure the effect of `OMP_NUM_THREADS` on pool size and transcription time.
