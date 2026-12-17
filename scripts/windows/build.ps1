@@ -397,7 +397,7 @@ if ($NoSubmodules) {
 
 $savedEnvironment = @{}
 foreach ($name in @("PARAKIT_BLAS", "PARAKIT_OPENBLAS_ROOT", "PARAKIT_BUNDLE_CUDA_DLLS", "CRISPASR_LIB_DIR", "CMAKE_GENERATOR")) {
-    $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+    $savedEnvironment[$name] = Get-BuildEnvironmentValue $name
 }
 try {
     if (-not $QuantizerOnly) {
@@ -457,7 +457,13 @@ try {
     }
 } finally {
     foreach ($name in $savedEnvironment.Keys) {
-        Set-Item -LiteralPath "Env:\$name" -Value $savedEnvironment[$name]
+        $saved = $savedEnvironment[$name]
+        if ($saved -ceq (Get-BuildEnvironmentValue $name)) { continue }
+        Set-Item -LiteralPath "Env:\$name" -Value $saved
+        # Windows PowerShell removes empty values. Preserve the caller's BLAS-off selection.
+        if ($name -eq "PARAKIT_BLAS" -and $saved -ceq "" -and -not (Test-Path Env:\PARAKIT_BLAS)) {
+            $env:PARAKIT_BLAS = "off"
+        }
     }
 }
 
