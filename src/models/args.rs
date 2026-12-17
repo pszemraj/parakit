@@ -78,14 +78,6 @@ impl ModelArgs {
     }
 
     /// # Returns
-    /// Whether a local model needs a metadata probe for explicit inference controls.
-    pub fn has_inference_overrides(&self) -> bool {
-        self.language.is_some()
-            || self.qwen_max_new_tokens.is_some()
-            || self.cohere_transcript_mode.is_some()
-    }
-
-    /// # Returns
     /// The given defaults with explicit overrides, including a request for automatic detection.
     pub fn inference_options(&self, defaults: InferenceOptions) -> InferenceOptions {
         InferenceOptions {

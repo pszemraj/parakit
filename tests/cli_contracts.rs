@@ -827,6 +827,7 @@ fn replacement_reports_startup_errors_through_preflight() {
         std::env::consts::EXE_SUFFIX,
     );
     const GPU_CONFIG: &str = "[daemon]\ndevice = 'gpu'\n";
+    const INVALID_MODEL: &str = "[daemon]\nmodel = 'invalid.gguf'\n";
     #[cfg(feature = "bundled")]
     const NO_GPU: &str = "ggml reports no GPU or iGPU devices";
     let cases: &[(&str, &[&str], &str, &str)] = &[
@@ -843,9 +844,10 @@ fn replacement_reports_startup_errors_through_preflight() {
             "x11",
             "model path is not a file",
         ),
+        (INVALID_MODEL, &[], "x11", "failed to detect backend"),
         (
-            "[daemon]\nmodel = 'invalid.gguf'\n",
-            &["--language", "en"],
+            "[daemon]\n",
+            &["--model", "invalid.gguf", "--language", "en"],
             "x11",
             "failed to detect backend",
         ),
@@ -959,7 +961,7 @@ fn replacement_reports_startup_errors_through_preflight() {
         let reply: serde_json::Value = serde_json::from_str(&reply).unwrap();
         let failure = reply["Failed"].as_str().unwrap();
         assert!(failure.contains(expected), "{failure}");
-        if [Q6_CONFIG, GPU_CONFIG].contains(&config) {
+        if [Q6_CONFIG, GPU_CONFIG, INVALID_MODEL].contains(&config) {
             let doctor = command(session, false).arg("doctor").output().unwrap();
             assert_eq!(doctor.status.code(), Some(1), "{doctor:?}");
             let stdout = String::from_utf8_lossy(&doctor.stdout);

@@ -213,13 +213,8 @@ fn ensure_model_prerequisites(
 ) -> Result<()> {
     match start.checked_model_selection(config)? {
         ModelSelection::Local(path) => {
-            // A replacement must still catch unreadable metadata before the
-            // running daemon gives up its lock. Unsupported hints are harmless.
-            if start.model_args.has_inference_overrides() {
-                inspect_model_backend(&path)?;
-            } else {
-                parakit::models::cache::validate_model_file(&path)?;
-            }
+            // Catch unreadable metadata before the running daemon gives up its lock.
+            inspect_model_backend(&path)?;
         }
         ModelSelection::Preset(preset) => {
             let models_dir = parakit::models::cache::models_dir(cache_override)?;
