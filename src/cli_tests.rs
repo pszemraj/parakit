@@ -35,6 +35,34 @@ fn desktop_options(args: &[&str]) -> [DesktopOptions; 2] {
 fn bare_parakit_parses_with_no_command() {
     let cli = Cli::parse_from(["parakit"]);
     assert!(cli.command.is_none());
+    cli_from(&["--config", "work.toml", "--models-dir", "models"])
+        .check_path_overrides()
+        .unwrap();
+}
+
+#[test]
+fn path_overrides_are_only_accepted_by_commands_that_use_them() {
+    for (args, config, models) in [
+        (&["start"][..], true, true),
+        (&["doctor"], true, true),
+        (&["config", "path"], true, false),
+        (&["rules", "test", "hello"], true, false),
+        (&["fetch"], false, true),
+        (&["cache", "dir"], false, true),
+        (&["status"], false, false),
+        (&["stop"], false, false),
+        (&["restart"], false, false),
+        (&["copy-last"], false, false),
+        (&["history", "--plain"], false, false),
+        (&["test-paste", "hello"], false, false),
+        #[cfg(target_os = "linux")]
+        (&["ibus"], false, false),
+    ] {
+        let cli = cli_from(&[&["--config", "work.toml"], args].concat());
+        assert_eq!(cli.check_path_overrides().is_ok(), config, "{args:?}");
+        let cli = cli_from(&[args, &["--models-dir", "models"]].concat());
+        assert_eq!(cli.check_path_overrides().is_ok(), models, "{args:?}");
+    }
 }
 
 #[test]

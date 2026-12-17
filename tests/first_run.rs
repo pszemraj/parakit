@@ -8,10 +8,11 @@ mod common;
 
 fn fresh_parakit(root: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_parakit"));
+    command.args(args);
+    if args.first() != Some(&"config") {
+        command.arg("--models-dir").arg(root.join("models"));
+    }
     command
-        .args(args)
-        .arg("--models-dir")
-        .arg(root.join("models"))
         .env("XDG_CONFIG_HOME", root.join("config"))
         .env("XDG_CACHE_HOME", root.join("cache"))
         .env_remove("HF_TOKEN")

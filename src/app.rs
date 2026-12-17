@@ -78,6 +78,7 @@ pub(crate) fn run() -> Result<()> {
             Err(err) => err.exit(),
         }
     };
+    cli.check_path_overrides()?;
     // Unconditional, CLI-only pass: keeps native ggml log filtering behavior
     // unchanged for the commands below that must not depend on config
     // parsing (see the load-order comment above the post-dispatch
@@ -124,12 +125,6 @@ pub(crate) fn run() -> Result<()> {
             daemon::ipc::run_client(daemon::ipc::IpcCommand::Stop, cli.quiet, cli.verbose)
         }
         Some(Commands::Restart) => {
-            if cli.config.is_some() || cli.models_dir.is_some() {
-                anyhow::bail!(
-                    "`parakit restart` reuses the original paths. To change --config or \
-                     --models-dir, run `parakit stop`, then `parakit start` with the new options"
-                );
-            }
             daemon::ipc::run_client(daemon::ipc::IpcCommand::Restart, cli.quiet, cli.verbose)
         }
         Some(Commands::CopyLast(history_ref)) => {

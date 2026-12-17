@@ -337,47 +337,53 @@ fn simulated_ptt_validates_rule_names_before_audio_or_model_loading() {
 #[test]
 fn broken_config_does_not_block_documented_control_and_repair_commands() {
     let root = common::fixture_root("cli-contracts", "broken-config-control");
-    std::fs::create_dir_all(&root).expect("fixture root should be created");
-    let config = root.join("broken.toml");
+    std::fs::create_dir_all(root.join("parakit")).unwrap();
+    let root = root.canonicalize().unwrap();
+    let config = root.join("parakit/config.toml");
     std::fs::write(&config, "not = [valid").expect("broken config fixture should be written");
 
-    let commands: Vec<&[&str]> = vec![
+    let commands: &[&[&str]] = &[
         &["fetch", "not-a-repo-or-url"],
         &["cache", "dir"],
         &["cache", "list"],
         &["config", "path"],
         &["config", "init"],
         &["config", "edit"],
+        // Only Unix can isolate the user's control endpoint.
+        #[cfg(unix)]
+        &["status"],
+        #[cfg(unix)]
+        &["stop"],
+        #[cfg(unix)]
+        &["copy-last"],
+        #[cfg(unix)]
+        &["history"],
+        #[cfg(unix)]
+        &["test-paste", "test"],
     ];
-    // Unix daemon endpoints use the isolated runtime or cache directory.
-    // The Windows named pipe is keyed directly by the user's SID and has no test-path
-    // override, so these commands must not contact it from the test suite.
-    #[cfg(unix)]
-    let commands = [
-        commands,
-        vec![
-            &["status"][..],
-            &["stop"][..],
-            &["copy-last"][..],
-            &["history"][..],
-            &["test-paste", "test"][..],
-        ],
-    ]
-    .concat();
-    for args in commands {
-        let output = isolated_parakit(&root)
+    for &args in commands {
+        let mut command = isolated_parakit(&root);
+        match args[0] {
+            "config" => {
+                command.arg("--config").arg(&config);
+            }
+            "cache" | "fetch" => {
+                command.arg("--models-dir").arg(root.join("models"));
+            }
+            _ => {}
+        }
+        let output = command
             .args(args)
-            .arg("--config")
-            .arg(&config)
-            .arg("--models-dir")
-            .arg(root.join("models"))
+            .env("XDG_CONFIG_HOME", &root)
             .env_remove("VISUAL")
             .env_remove("EDITOR")
             .output()
             .expect("parakit should run");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
-            !stderr.contains("failed to parse config") && !stderr.contains("failed to read config"),
+            !stderr.contains("failed to parse config")
+                && !stderr.contains("failed to read config")
+                && !stderr.contains("only applies to"),
             "{args:?} unexpectedly loaded the broken config: {stderr}"
         );
     }
@@ -447,6 +453,8 @@ fn quiet_path_commands_still_report_resolution_and_parse_errors() {
         (["config", "path"], "--config", empty, "--config"),
         (["cache", "dir"], "--models-dir", empty, "--models-dir"),
         (["cache", "list"], "--models-dir", empty, "--models-dir"),
+        (["cache", "dir"], "--config", &broken_config, "only applies"),
+        (["rules", "list"], "--models-dir", &root, "only applies"),
         (
             ["config", "show"],
             "--config",
@@ -785,6 +793,7 @@ fn daemon_control_remains_available_during_model_download() {
 
 #[test]
 fn closed_stdout_ends_output_commands_quietly() {
+    let root = common::fixture_root_with_files("cli-contracts", "closed-stdout", &["config.toml"]);
     let commands: &[&[&str]] = &[
         &["config", "show"],
         &["cache", "list"],
@@ -796,7 +805,13 @@ fn closed_stdout_ends_output_commands_quietly() {
         // A reader that already went away, as after `parakit status | head -1`.
         let (reader, writer) = std::io::pipe().expect("pipe should open");
         drop(reader);
-        let output = isolated_parakit_with_empty_config("closed-stdout")
+        let mut command = isolated_parakit(&root);
+        if args[0] == "cache" {
+            command.arg("--models-dir").arg(root.join("models"));
+        } else if args[0] != "status" {
+            command.arg("--config").arg(root.join("config.toml"));
+        }
+        let output = command
             .args(*args)
             .stdout(writer)
             .output()

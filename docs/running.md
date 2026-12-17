@@ -82,7 +82,7 @@ Use the [control commands](#daemon-control) to restart or stop the background pr
 
 ## Daemon Control
 
-Control commands use the running daemon's [per-user socket or named pipe](configuration.md#xdg_runtime_dir). Neither `--config` nor `--models-dir` selects a different daemon.
+Control commands use the running daemon's [per-user socket or named pipe](configuration.md#xdg_runtime_dir) and reject `--config` and `--models-dir`. Pass those options to `start` when launching the daemon.
 
 ```text
 parakit status
@@ -102,7 +102,7 @@ Use `parakit status --verbose` to inspect the live PID, uptime, dictation count,
 
 `parakit stop` allows up to five seconds for worker and insertion cleanup and reports success once the startup lock is released. It cancels any Q6_K conversion started by the daemon and removes the unfinished output. If the endpoint is unavailable while the lock is held, `status` reports a daemon that may be starting or stopping. `stop` looks for the endpoint during startup and waits for the lock during shutdown. If it times out, identify the daemon with `pgrep -af parakit` on Unix-like systems or `Get-Process parakit` on Windows and end that process.
 
-`parakit restart` launches a replacement with the original arguments, working directory, and environment. It rejects `--config` and `--models-dir` on the restart command. The new process checks the configuration against those arguments and checks local model prerequisites before the original daemon shuts down. A failed check reports the error in the restart terminal and leaves the original daemon running. Once the checks pass, restart prints the replacement PID unless run with `--quiet`.
+`parakit restart` launches a replacement with the original arguments, working directory, and environment. The new process checks the configuration against those arguments and reads local model metadata before the original daemon shuts down. A failed check reports the error in the restart terminal and leaves the original daemon running. Once the checks pass, restart prints the replacement PID unless run with `--quiet`.
 
 The replacement uses the configuration it checked and starts a fresh in-memory history. Model downloads, model loading, and desktop initialization can continue after restart returns. If startup fails at this point, the replacement writes the error to its inherited stderr and attempts to show a desktop notification before exiting. Check `parakit status --verbose` for the new PID and readiness.
 

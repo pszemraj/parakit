@@ -32,11 +32,11 @@ pub(crate) struct Cli {
     #[command(subcommand)]
     pub(crate) command: Option<Commands>,
 
-    /// Read or manage this config file instead of the platform default.
+    /// Config file for start, doctor, rules and config.
     #[arg(long, global = true, value_name = "PATH")]
     pub(crate) config: Option<PathBuf>,
 
-    /// Use this model cache for downloads and presets.
+    /// Model cache for start, doctor, fetch and cache.
     #[arg(long, global = true, value_name = "DIR")]
     pub(crate) models_dir: Option<PathBuf>,
 
@@ -56,6 +56,35 @@ pub(crate) struct Cli {
 }
 
 impl Cli {
+    /// Global flags can appear on either side of the subcommand.
+    ///
+    /// # Returns
+    /// Success when the command accepts all supplied path options.
+    ///
+    /// # Errors
+    /// Reject paths the selected command cannot use before contacting the daemon.
+    pub(crate) fn check_path_overrides(&self) -> anyhow::Result<()> {
+        let (uses_config, uses_models) = match &self.command {
+            None | Some(Commands::Start(_) | Commands::Doctor(_)) => return Ok(()),
+            Some(Commands::Config(_) | Commands::Rules(_)) => (true, false),
+            Some(Commands::Cache(_) | Commands::Fetch(_)) => (false, true),
+            Some(Commands::Restart) if self.config.is_some() || self.models_dir.is_some() => {
+                anyhow::bail!(
+                    "`parakit restart` reuses the original paths. To change --config or \
+                     --models-dir, run `parakit stop`, then `parakit start` with the new options"
+                );
+            }
+            _ => (false, false),
+        };
+        if self.config.is_some() && !uses_config {
+            anyhow::bail!("--config only applies to start, doctor, rules and config");
+        }
+        if self.models_dir.is_some() && !uses_models {
+            anyhow::bail!("--models-dir only applies to start, doctor, fetch and cache");
+        }
+        Ok(())
+    }
+
     /// Return whether verbose diagnostics are enabled: not CLI `--quiet`,
     /// and either CLI `--verbose` OR config `daemon.verbose` (default false).
     ///
