@@ -269,7 +269,7 @@ parakit fetch https://example.com/models/parakeet-q8.gguf --sha256 '<64-hex-sha2
 
 Pass a Hugging Face repo (`owner/repo` or `owner/repo@revision`) or a direct HTTP or HTTPS URL. For a repo, automatic selection ignores `.imatrix.gguf` files and chooses the sole remaining GGUF, or the sole file whose name contains `q8_0` in any case. If several candidates remain, pass the exact name with `--file`. An explicit filename can also select a calibration file.
 
-Supply `--sha256` to check both cached and downloaded files against an expected hash. A cached mismatch triggers a download. A downloaded mismatch leaves the previous file in place. See [download recovery](#download-progress-and-recovery) for interrupted transfers.
+Supply `--sha256` to check both cached and downloaded files against an expected hash. A cached mismatch triggers a download. A downloaded mismatch leaves the previous file in place. If an HTTP/1 server sends neither a content length nor a chunked response, Parakit requires `--sha256` because an early disconnect looks like a completed download. See [download recovery](#download-progress-and-recovery) for interrupted transfers.
 
 Repo fetches store files under `<cache dir>/hub/<owner>--<repo>--<key>/<file>`. The key separates each repo, revision, and file path. URL fetches use `<cache dir>/url/<url-key>/<file>` and key on the exact source URL. To use a custom download by default, set `daemon.model` to the file path.
 

@@ -592,7 +592,8 @@ pub(crate) struct FetchCli {
 
     /// Verify a repository or URL download against a SHA-256 digest (64 hex digits).
     ///
-    /// Files are hashed only when this option is supplied.
+    /// Files are hashed only when this option is supplied. Required for HTTP/1
+    /// downloads without a content length or chunked transfer encoding.
     #[arg(
         help_heading = "Custom downloads",
         long,
