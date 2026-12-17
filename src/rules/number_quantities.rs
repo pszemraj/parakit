@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use super::number_words::{horizontal_gap, list_joiner, scale};
+use super::number_words::{horizontal_gap, is_unit, list_joiner, scale};
 use super::numbers::{identifier_stem, NumberKind, NumberSpan, NumberToken, Replacement};
 
 /// A parsed coefficient and its complete scale/suffix extent in original tokens.
@@ -15,9 +15,66 @@ struct Quantity<'a> {
     has_scale: bool,
 }
 
-fn has_identifier_plural(tokens: &[NumberToken<'_>], span: &NumberSpan) -> bool {
-    tokens.get(span.end).is_some_and(|token| token.text == "s")
+// A spoken hundred with an explicit single-digit coefficient can name a
+// series ("B three hundred cards"). Leave longer quantities and sizes alone.
+fn identifier_hundreds(tokens: &[NumberToken<'_>], span: &NumberSpan) -> bool {
+    span.end == span.start + 2
+        && (100.0..=900.0).contains(&span.value)
+        && matches!(
+            tokens[span.end - 1].lowercase.as_str(),
+            "hundred" | "hundreds"
+        )
+        && tokens.get(span.end).is_none_or(|next| {
+            next.lowercase != "of"
+                && !is_unit(next.text)
+                && scale(&next.lowercase).is_none()
+                && !matches!(next.text, "K" | "M" | "B")
+        })
+}
+
+// An attached plural is already inside the parsed span. A standalone "s"
+// occupies one more token.
+fn plural_end(tokens: &[NumberToken<'_>], span: &NumberSpan) -> Option<usize> {
+    if tokens[span.end - 1].lowercase == "hundreds" {
+        Some(span.end)
+    } else if tokens.get(span.end).is_some_and(|token| token.text == "s")
         && span.text.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        Some(span.end + 1)
+    } else {
+        None
+    }
+}
+
+/// # Arguments
+/// * `input` - Original transcript.
+/// * `tokens` - Words and punctuation with their byte offsets.
+/// * `spans` - Parsed numbers, including any count before the prefix.
+/// * `span` - Number following the possible prefix.
+///
+/// # Returns
+/// Whether a complete numeric span follows an identifier prefix. Check this
+/// before protecting plural magnitudes and again when rendering the identifier.
+///
+/// # Panics
+/// Panics if the supplied span does not index the original tokens.
+pub(super) fn identifier_prefix(
+    input: &str,
+    tokens: &[NumberToken<'_>],
+    spans: &[NumberSpan],
+    span: &NumberSpan,
+) -> bool {
+    if tokens[span.end - 1].lowercase == "hundreds" && !identifier_hundreds(tokens, span) {
+        return false;
+    }
+    // Restrict A to counted plurals so an article in "A 100 s timer" stays separate.
+    identifier_stem(input, tokens, span.start)
+        || (span.start >= 2
+            && tokens[span.start - 1].text == "A"
+            && plural_end(tokens, span).is_some()
+            && spans
+                .iter()
+                .any(|count| !count.ordinal && count.end == span.start - 1))
 }
 
 fn is_size_suffix(tokens: &[NumberToken<'_>], at: usize, next: Option<&NumberSpan>) -> bool {
@@ -30,7 +87,9 @@ fn is_size_suffix(tokens: &[NumberToken<'_>], at: usize, next: Option<&NumberSpa
         return true;
     };
     tokens[at - 1].end == letter.start
-        || (letter.end < tokens[next.start].start && !has_identifier_plural(tokens, next))
+        || (letter.end < tokens[next.start].start
+            && plural_end(tokens, next).is_none()
+            && !identifier_hundreds(tokens, next))
 }
 
 fn quantities<'a>(tokens: &[NumberToken<'_>], spans: &'a [NumberSpan]) -> Vec<Quantity<'a>> {
@@ -220,7 +279,7 @@ pub(super) fn classify(
             }
         }
         if rendered
-            && identifier_stem(input, tokens, span.start)
+            && identifier_prefix(input, tokens, spans, span)
             && !span.ordinal
             && !quantities.iter().any(|next| {
                 next.span.start == span.end
@@ -240,9 +299,9 @@ pub(super) fn classify(
             {
                 let mut text = format!("{}{}", stem.text, span.text);
                 let mut end = span.end;
-                if has_identifier_plural(tokens, span) {
+                if let Some(plural) = plural_end(tokens, span) {
                     text.push('s');
-                    end += 1;
+                    end = plural;
                 }
                 proposals.push(Replacement {
                     start: span.start - 1,
@@ -252,7 +311,8 @@ pub(super) fn classify(
                 });
             }
         }
-        if eligible {
+        // Only the identifier renderer retains the plural in "H one hundreds".
+        if eligible && tokens[span.end - 1].lowercase != "hundreds" {
             proposals.push(Replacement {
                 start,
                 end,

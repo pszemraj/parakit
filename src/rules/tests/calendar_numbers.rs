@@ -252,6 +252,10 @@ fn calendar_and_identifier_renderers_have_independent_controls() {
         cleaner.clean_text("Use eight B three hundred s."),
         "Use eight B three hundred s."
     );
+    assert_eq!(
+        cleaner.clean_text("Use eight B three hundreds."),
+        "Use eight B three hundreds."
+    );
 
     let disabled = HashSet::from(["numeric-identifiers".to_string()]);
     let cleaner = build_cleaner_for_test(CleaningProfile::Safe, false, &disabled, &[]);
@@ -262,6 +266,10 @@ fn calendar_and_identifier_renderers_have_independent_controls() {
     assert_eq!(
         cleaner.clean_text("Use eight B three hundred s."),
         "Use 8 B 300 s."
+    );
+    assert_eq!(
+        cleaner.clean_text("Use eight B three hundreds."),
+        "Use 8 B three hundreds."
     );
 
     let disabled = HashSet::from(["calendar-years".to_string()]);

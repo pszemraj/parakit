@@ -166,9 +166,11 @@ Version bases use ordinary cardinal parsing, preserving the boundary between adj
 
 Numeric prefixes use the same component parsing (`Version 2 point zero five` becomes `Version 2.05`). Before `hundred` or `thousand`, the last spaced digit of a digit-by-digit fraction starts a separate coefficient unless that digit or the first digit is zero (`2 point five two thousand` becomes `2.5 2000`, `one point two zero thousand` becomes `1.20 thousand`); before `million` and larger scales the fraction stays whole (`2 point five two million` becomes `2.52 million`). Standalone `V` or `v` joins a dotted version as lowercase `v`.
 
-`numeric-identifiers` joins an uppercase single letter other than `A` or `I`, or `SM`, to one complete numeric run. That run may be existing digits or output eligible for `spoken-numbers` or `spoken-versions`; there is no threshold bypass. At the default, `Q five` becomes `Q5`, while `Q two` and the adjacent group `SM eight nine` stay intact. Other two-letter stems do not join (`FP thirty two` becomes `FP 32`). A letter already bound to another conversion, such as a size suffix, is not reused. With `spoken-numbers` disabled, existing `Q 2` can still become `Q2`.
+`numeric-identifiers` joins an uppercase single letter or `SM` to one complete numeric run. It leaves `I` separate and joins `A` only in a counted plural. For example, `Two A 100 s` becomes `Two A100s`, while `A 100 s timer` keeps its spaces.
 
-A separate `K`, `M`, or `B` starts an identifier when it touches the following digits or the following integer has a plural `s`. For example, `eight B300 cards` becomes `8 B300 cards` and `eight B three hundred s` becomes `8 B300s`. The size in `an eight B model` still becomes `8B`.
+The numeric run may be existing digits or output eligible for `spoken-numbers` or `spoken-versions`. The normal threshold applies. At the default, `Q five` becomes `Q5`, while `Q two` and the adjacent group `SM eight nine` stay intact. Other two-letter stems do not join (`FP thirty two` becomes `FP 32`). With `spoken-numbers` disabled, existing `Q 2` can still become `Q2`.
+
+A separate `K`, `M`, or `B` can start an identifier after a count. Both `eight B three hundred s` and `eight B three hundreds` become `8 B300s`. A spoken whole hundred also works before a noun, so `eight B three hundred cards` becomes `8 B300 cards`. Attached digits in `eight B300 cards` give the same result. The size in `an eight B model` becomes `8B`, and the ambiguous `8 B 300` stays separate.
 
 #### Numeric Controls And Migration
 
