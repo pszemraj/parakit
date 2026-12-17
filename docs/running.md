@@ -152,7 +152,7 @@ For allocations that persist after offload, see [memory accounting](dev/memory.m
 
 ## Model Cache
 
-With no model selection, parakit uses Cohere Transcribe 2 Nano Q8_0. To keep using the former default, run `parakit start --model-preset parakeet-ultra` or set `daemon.model_preset = "parakeet-ultra"`. Startup acquires missing models automatically. Use `fetch` to download without starting the daemon. It prints the cached filename and a startup command. Use `--verbose` to see the full cache path.
+With no model selection, parakit uses Cohere Transcribe 2 Nano Q8_0. To keep using the former default, run `parakit start --model-preset parakeet-ultra` or set `daemon.model_preset = "parakeet-ultra"`. Startup acquires missing models automatically. Use `fetch` to download without starting the daemon. It prints the cached filename and a startup command. Use `--verbose` to see the path to the cached file.
 
 ```bash
 parakit fetch
@@ -164,7 +164,9 @@ parakit start -m /path/to/model.gguf
 
 `parakit cache` is shorthand for `parakit cache list`. The list shows each model's path, GGUF type, and size, and labels the default Nano Q8_0 artifact. `parakit cache dir` prints the cache root.
 
-Use `--models-dir DIR` to select a model cache for `fetch`, `cache`, `doctor`, preset startup and the `transcribe-file` example. Pass it on each invocation. Relative paths resolve against the working directory. By default, Linux and macOS use `$XDG_CACHE_HOME/parakit/models/` or `~/.cache/parakit/models/`, and Windows uses `%LOCALAPPDATA%\parakit\Cache\models\`.
+Use `--models-dir DIR` to select a model cache for `fetch`, `cache`, `doctor`, preset startup and the `transcribe-file` example. Pass it on each invocation. By default, Linux and macOS use `$XDG_CACHE_HOME/parakit/models/` or `~/.cache/parakit/models/`, and Windows uses `%LOCALAPPDATA%\parakit\Cache\models\`.
+
+For a preset, `fetch` includes `--models-dir` in the startup command if you supplied it. For a [custom download](#other-gguf-builds), it uses `--model` with the file path. Run the command from the same working directory if the path is relative. On Windows, copy the command for your shell. If the path contains `%` or `!`, `fetch` prints only the PowerShell command because Command Prompt can expand those characters.
 
 The cache override does not affect an explicit model path. For `-m` or `daemon.model`, startup checks that the path names a regular file, including a symlink to a file, before checking hotkeys or opening the microphone. It resolves an absolute path for idle reloads. The path must be valid UTF-8, and the model loader validates the contents. See [model selection and precedence](config_reference.toml).
 
@@ -269,7 +271,7 @@ Pass a Hugging Face repo (`owner/repo` or `owner/repo@revision`) or a direct HTT
 
 Supply `--sha256` to check both cached and downloaded files against an expected hash. A cached mismatch triggers a download. A downloaded mismatch leaves the previous file in place. See [download recovery](#download-progress-and-recovery) for interrupted transfers.
 
-Repo fetches store files under `<cache dir>/hub/<owner>--<repo>--<key>/<file>`. The key separates each repo, revision, and file path. URL fetches use `<cache dir>/url/<url-key>/<file>` and key on the exact source URL. To use a custom fetch, pass its printed path to `parakit start -m <path>` or set `daemon.model`.
+Repo fetches store files under `<cache dir>/hub/<owner>--<repo>--<key>/<file>`. The key separates each repo, revision, and file path. URL fetches use `<cache dir>/url/<url-key>/<file>` and key on the exact source URL. To use a custom download by default, set `daemon.model` to the file path.
 
 For mirrors, authentication, proxies, and TLS interception, see [corporate-network downloads](troubleshooting.md#downloads-behind-a-corporate-proxy).
 
