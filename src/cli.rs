@@ -227,7 +227,6 @@ impl DesktopOptions {
 
 /// Arguments for starting the push-to-talk daemon.
 #[derive(Args, Debug, Default, PartialEq)]
-#[command(mut_arg("model_preset", |arg| arg.visible_alias("preset")))]
 pub(crate) struct StartCli {
     /// Shared model selection and inference options.
     #[command(flatten)]
@@ -560,7 +559,7 @@ pub(crate) enum ConfigCommand {
 #[derive(Args, Debug)]
 pub(crate) struct FetchCli {
     /// Select a preset (default: cohere-transcribe-2-nano).
-    #[arg(long, value_enum, conflicts_with_all = ["source", "file", "sha256"])]
+    #[arg(long, visible_alias = "preset", value_enum, conflicts_with_all = ["source", "file", "sha256"])]
     pub(crate) model_preset: Option<ModelPreset>,
 
     /// Select preset precision (default: q8_0).

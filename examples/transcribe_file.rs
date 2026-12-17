@@ -159,6 +159,8 @@ mod tests {
     fn ordered_audio_uses_one_invocation_and_warmup_modes_are_exclusive() {
         let cli = Cli::try_parse_from([
             "transcribe-file",
+            "--preset",
+            "parakeet-ultra",
             "--audio",
             "short.wav",
             "--audio",
@@ -168,6 +170,10 @@ mod tests {
             "--warmup",
         ])
         .unwrap();
+        assert_eq!(
+            cli.model_args.model_preset,
+            Some(parakit::models::ModelPreset::ParakeetUltra)
+        );
         assert_eq!(
             cli.audio,
             [

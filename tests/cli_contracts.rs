@@ -29,26 +29,32 @@ fn isolated_parakit_with_empty_config(name: &str) -> Command {
 }
 
 #[test]
-fn start_help_groups_model_specific_controls_in_long_help() {
+fn model_help_shows_preset_alias_and_groups_start_controls_in_long_help() {
+    let root = common::fixture_root("cli-contracts", "model-help");
     for flag in ["-h", "--help"] {
-        let output = isolated_parakit_with_empty_config("start-help")
-            .args(["start", flag])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{flag}: {output:?}");
-        assert!(output.stderr.is_empty(), "{flag}: {output:?}");
-        let help = String::from_utf8_lossy(&output.stdout);
+        let model_help = |command: &str| {
+            let output = isolated_parakit(&root)
+                .args([command, flag])
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{command} {flag}: {output:?}");
+            assert!(output.stderr.is_empty(), "{command} {flag}: {output:?}");
+            let help = String::from_utf8(output.stdout).unwrap();
+            assert!(
+                help.contains("--model-preset <MODEL_PRESET>"),
+                "{command} {flag}: {help}"
+            );
+            assert!(help.contains("--preset"), "{command} {flag}: {help}");
+            help
+        };
+        model_help("fetch");
+        let help = model_help("start");
         assert!(help.contains("--no-sounds"), "{flag}: {help}");
         assert_eq!(
             help.contains("daemon.sounds = true"),
             flag == "--help",
             "{flag}: {help}"
         );
-        assert!(
-            help.contains("--model-preset <MODEL_PRESET>"),
-            "{flag}: {help}"
-        );
-        assert!(help.contains("--preset"), "{flag}: {help}");
         assert!(help.contains("--language <LANGUAGE>"), "{flag}: {help}");
         assert!(!help.contains("--qwen-language"), "{flag}: {help}");
         assert!(!help.contains("--cohere-language"), "{flag}: {help}");

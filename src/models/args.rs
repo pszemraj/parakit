@@ -23,7 +23,7 @@ pub struct ModelArgs {
     /// Select a model preset (default: cohere-transcribe-2-nano). See --help for model-specific options.
     ///
     /// Qwen is experimental. Parakeet Redux is for testing only.
-    #[arg(help_heading = "Model", long, value_enum)]
+    #[arg(help_heading = "Model", long, visible_alias = "preset", value_enum)]
     pub model_preset: Option<ModelPreset>,
 
     /// Preset precision (default: q8_0). Cohere downloads Q6_K directly. Other presets prepare it locally.

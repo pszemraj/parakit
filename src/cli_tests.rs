@@ -162,6 +162,7 @@ fn model_controls_prefer_cli_and_validate_before_acquisition() {
         vec!["start", "--qwen-max-new-tokens", "0"],
         vec!["start", "--qwen-max-new-tokens", "4097"],
         vec!["fetch", "--model-preset", "parakeet-ultra", "owner/repo"],
+        vec!["fetch", "--preset", "parakeet-ultra", "owner/repo"],
         vec!["fetch", "--checkpoint-dir", "checkpoint"],
         vec![
             "fetch",
@@ -220,18 +221,14 @@ fn only_inapplicable_explicit_flags_and_forced_language_warn_at_startup() {
 #[test]
 fn every_preset_accepts_explicit_source_rebuilding() {
     for preset in ModelPreset::value_variants() {
-        let cli = cli_from(&[
-            "fetch",
-            "--model-preset",
-            preset.id(),
-            "--from-source",
-            "--keep-f16",
-        ]);
-        let Some(Commands::Fetch(fetch)) = cli.command else {
-            panic!("expected fetch");
-        };
-        assert_eq!(fetch.model_preset, Some(*preset));
-        assert!(fetch.from_source && fetch.keep_f16);
+        for flag in ["--model-preset", "--preset"] {
+            let cli = cli_from(&["fetch", flag, preset.id(), "--from-source", "--keep-f16"]);
+            let Some(Commands::Fetch(fetch)) = cli.command else {
+                panic!("expected fetch");
+            };
+            assert_eq!(fetch.model_preset, Some(*preset));
+            assert!(fetch.from_source && fetch.keep_f16);
+        }
     }
     let cli = cli_from(&[
         "fetch",
