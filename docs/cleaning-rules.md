@@ -100,7 +100,7 @@ Any run of two or more standalone uppercase ASCII letters separated by exactly o
 
 English cardinal and ordinal recognition uses [`text2num`](https://crates.io/crates/text2num). Quantities, versions, years, identifiers, and sizes share one classification pass. Each [numeric control](#numeric-controls-and-migration) can be disabled individually.
 
-The numeric rules keep paths, URLs, email addresses and dotted names together. In `Email five@example.org about seven files`, only `seven` changes to `7`. [Sentence capitalization](#sentence-capitalization) runs separately.
+The numeric rules keep paths, URLs, email addresses and dotted names together. In `Email five@example.org about seven files`, only `seven` changes to `7`. A hyphen can connect a number to a compound unit, so `twenty five-MB/s` becomes `25-MB/s`. [Sentence capitalization](#sentence-capitalization) runs separately.
 
 #### Threshold And Adjacent Numbers
 
@@ -132,7 +132,9 @@ A matching scale and suffix drop the redundant scale (`2.5 million M` becomes `2
 
 #### Preserved Quantities And Times
 
-At every threshold and in both profiles, indefinite quantities preserve wording, capitalization, and adjacent punctuation. These include plural magnitudes (`tens` through `trillions`), qualified scale compounds such as `a few hundred-thousand`, and fractions with numerators, articles, `of`, or a mixed-number `and`: `nineteen hundreds`, `half a million`, `a third of a million`, and `two and a half million` stay words. A zero coefficient before a scale also remains words, including any additive remainder; a zero fraction digit is not a coefficient (`2 point five zero thousand` becomes `2.50 thousand`).
+At every threshold and in both profiles, indefinite quantities preserve wording, capitalization, and adjacent punctuation. These include plural magnitudes (`tens` through `trillions`) outside [identifiers](#versions-and-identifiers), as in `nineteen hundreds`, and qualified scale compounds such as `a few hundred-thousand`. Fractions with numerators, articles, `of`, or a mixed-number `and` also stay in words, as in `half a million`, `a third of a million`, and `two and a half million`.
+
+A zero coefficient before a scale also stays in words, including any additive remainder. A zero fraction digit is part of the decimal, so `2 point five zero thousand` becomes `2.50 thousand`.
 
 Fractions before ordinary nouns are protected too (`five hundredths of a second`), while genuine ordinals follow the threshold (`the five hundredth customer` becomes `the 500th customer`).
 
@@ -154,7 +156,7 @@ Hour/minute pairs follow the same adjacent-count protection as other groups: `at
 
 A pair needs at least one spoken component; existing `20 22` stays separate. Pairs inside longer adjacent numeric runs also stay separate. A preceding ordinal day or joined identifier starts a separate run.
 
-A following time, measurement, or currency unit, recognized unit abbreviation, meridiem, or uppercase `K`/`M`/`B` blocks joining; ordinary adjacent-count protection applies. Unrelated uppercase abbreviations (`TV`) and prose words do not block it. Each pair is classified independently, so `in twenty twenty five and twenty twenty` becomes `in 2025 and 2020`.
+A following time, measurement, or currency unit, recognized unit abbreviation, meridiem, or uppercase `K`/`M`/`B` blocks joining. This includes compound units and labels after a hyphen. For example, `twenty thirty kW.h` and `twenty twenty five-km/h` stay in words. Unrelated abbreviations such as `TV` and ordinary prose allow joining. Each pair is classified independently, so `in twenty twenty five and twenty twenty` becomes `in 2025 and 2020`.
 
 Date days, identifier counts, and scale-based years use the ordinary threshold: `April first, twenty twenty four` becomes `April first, 2024`, while `two thousand twenty two` becomes `2022` at the default.
 
@@ -168,9 +170,13 @@ Numeric prefixes use the same component parsing (`Version 2 point zero five` bec
 
 `numeric-identifiers` joins an uppercase single letter or `SM` to one complete numeric run. It leaves `I` separate and joins `A` only in a counted plural. For example, `Two A 100 s` becomes `Two A100s`, while `A 100 s timer` keeps its spaces.
 
+A letter attached to the preceding number stays there, as in `5H 100 s`. A spaced plural `s` must stand alone, so `H 100 s3` becomes `H100 s3`.
+
 The numeric run may be existing digits or output eligible for `spoken-numbers` or `spoken-versions`. The normal threshold applies. At the default, `Q five` becomes `Q5`, while `Q two` and the adjacent group `SM eight nine` stay intact. Other two-letter stems do not join (`FP thirty two` becomes `FP 32`). With `spoken-numbers` disabled, existing `Q 2` can still become `Q2`.
 
-A separate `K`, `M`, or `B` can start an identifier after a count. Both `eight B three hundred s` and `eight B three hundreds` become `8 B300s`. A spoken whole hundred also works before a noun, so `eight B three hundred cards` becomes `8 B300 cards`. Attached digits in `eight B300 cards` give the same result. The size in `an eight B model` becomes `8B`, and the ambiguous `8 B 300` stays separate.
+A separate `K`, `M`, or `B` can start an identifier after a count. Both `eight B three hundred s` and `eight B three hundreds` become `8 B300s`. A spoken whole hundred also works before a noun, so `eight B three hundred cards` becomes `8 B300 cards`. Attached digits in `eight B300 cards` give the same result. A following unit keeps `eight B three hundred-GB cards` intact. The size in `an eight B model` becomes `8B`, and the ambiguous `8 B 300` stays separate.
+
+In `H one hundred and five B300s`, `five` could be part of the first model number or a count of the second model. Parakit preserves the ambiguous wording. Writing the first number as digits makes the boundary clear, so `four H 100 and five B300s` becomes `4 H100 and 5 B300s`.
 
 #### Numeric Controls And Migration
 
