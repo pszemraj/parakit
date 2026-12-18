@@ -310,6 +310,30 @@ fn config_init_only_suggests_force_for_an_existing_file() {
 
 #[cfg(not(target_os = "windows"))]
 #[test]
+fn forced_init_does_not_redirect_a_retired_override_to_the_default() {
+    let root = common::fixture_root_with_files(
+        "first-run",
+        "legacy-override",
+        &["config/parakit/config.toml", "other.toml"],
+    );
+    let default = root.join("config/parakit/config.toml");
+    let other = root.join("other.toml");
+    std::fs::write(&default, "# personal").unwrap();
+    let mut init = fresh_parakit(&root, &["config", "init", "--force"]);
+    init.env("PARAKIT_CONFIG_PATH", &other);
+    let rejected = init.output().unwrap();
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("--config"));
+    assert!(std::fs::read(&other).unwrap().is_empty());
+
+    let explicit = init.arg("--config").arg(&other).output().unwrap();
+    assert!(explicit.status.success(), "{explicit:?}");
+    assert!(!std::fs::read(&other).unwrap().is_empty());
+    assert_eq!(std::fs::read_to_string(&default).unwrap(), "# personal");
+}
+
+#[cfg(not(target_os = "windows"))]
+#[test]
 fn missing_default_config_uses_defaults_until_the_user_creates_one() {
     let root = common::fixture_root_with_files("first-run", "absent-config", &[]);
     for args in [&["config", "show"][..], &["cache", "list"]] {

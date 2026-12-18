@@ -29,7 +29,14 @@ pub(super) fn run_config_command(cli: &Cli, config_cli: &ConfigCli) -> Result<()
                 outln!("{}", path.display())?;
             }
         }
-        ConfigCommand::Init { force } => init_config_file(&path, *force, quiet)?,
+        ConfigCommand::Init { force } => {
+            if *force && cli.config.is_none() && std::env::var_os("PARAKIT_CONFIG_PATH").is_some() {
+                anyhow::bail!(
+                    "PARAKIT_CONFIG_PATH was removed. Pass --config PATH or unset PARAKIT_CONFIG_PATH before using --force"
+                );
+            }
+            init_config_file(&path, *force, quiet)?;
+        }
         ConfigCommand::Show => {
             let config = config::load_from_path(&path, cli.config.is_some())?;
             print_config_show(&path, &config, quiet)?;
