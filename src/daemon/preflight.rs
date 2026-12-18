@@ -175,7 +175,7 @@ fn print_doctor_summary(
     print_model_device_status(model_device)?;
 
     if !ok {
-        outln!("  details:     parakit doctor --verbose")?;
+        outln!("  details:     rerun this command with --verbose")?;
     }
     Ok(())
 }
