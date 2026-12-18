@@ -8,14 +8,16 @@ The daemon runs in the foreground by default. Use `parakit start` when passing d
 parakit doctor
 ```
 
-`parakit doctor` checks hotkey access, the microphone, insertion support, and whether a daemon already holds the startup lock. It checks that a configured local model path names a file and tells you how to install the [quantizer](build.md#install-the-q6_k-quantizer) when an uncached preset needs local Q6_K preparation and the helper is missing. Bundled builds also check whether an explicitly requested GPU is visible. Doctor skips model downloads and loading. It exits `0` when checks pass and `1` when a check blocks startup. Run it from the desktop session set up for [Linux](linux-desktop.md), [macOS](macos-desktop.md), or [Windows](windows-desktop.md).
+Run `parakit doctor` from your [Linux](linux-desktop.md), [macOS](macos-desktop.md), or [Windows](windows-desktop.md) desktop session. It checks hotkey access, the microphone, insertion support, and whether a daemon already holds the startup lock. It exits `0` when checks pass and `1` when a check blocks startup.
+
+Doctor reads the GGUF backend metadata for a configured local model or a cached copy of the selected preset and precision. It skips downloads and weight loading. If an uncached preset needs local Q6_K preparation and the [quantizer](build.md#install-the-q6_k-quantizer) is missing, doctor tells you how to install it. Bundled builds also check whether an explicitly requested GPU is visible.
 
 ```bash
 parakit doctor --verbose
 parakit doctor --deep
 ```
 
-`--verbose` and `--quiet` work before or after the command. `parakit doctor --quiet` runs the same checks with the normal report suppressed. The deep insertion check depends on the desktop backend.
+If a check fails, rerun the same command with `--verbose`, keeping any path and backend options. Use either `--verbose` or `--quiet` before or after the command. `parakit doctor --quiet` runs the same checks with the normal report suppressed. The deep insertion check depends on the desktop backend.
 
 Startup takes the lock and checks the hotkey and insertion backends before opening the microphone or acquiring a model. The [control endpoint](#daemon-control) starts before model preparation and loading. The startup banner shows the daemon version, model, precision, file size and microphone. The ready line appears after the model warms.
 
@@ -102,7 +104,9 @@ Use `parakit status --verbose` to inspect the live PID, uptime, dictation count,
 
 `parakit stop` allows up to five seconds for worker and insertion cleanup and reports success once the startup lock is released. It cancels any Q6_K conversion started by the daemon and removes the unfinished output. If the endpoint is unavailable while the lock is held, `status` reports a daemon that may be starting or stopping. `stop` looks for the endpoint during startup and waits for the lock during shutdown. If it times out, identify the daemon with `pgrep -af parakit` on Unix-like systems or `Get-Process parakit` on Windows and end that process.
 
-`parakit restart` launches a replacement with the original arguments, working directory, and environment. The new process checks the configuration against those arguments and reads local model metadata before the original daemon shuts down. A failed check reports the error in the restart terminal and leaves the original daemon running. Once the checks pass, restart prints the replacement PID unless run with `--quiet`.
+`parakit restart` launches a replacement with the original arguments, working directory, and environment. The replacement checks the updated configuration against those arguments and runs the [same model checks as doctor](#first-run) before the original daemon shuts down. A failed check reports the error in the restart terminal and leaves the original daemon running. Once the checks pass, restart prints the replacement PID unless run with `--quiet`.
+
+The daemon allows five seconds for these checks, or 20 seconds on macOS with Metal to allow for shader compilation. On macOS, even a CPU-only client waits up to 25 seconds for the restart reply.
 
 The replacement uses the configuration it checked and starts a fresh in-memory history. Model downloads, model loading, and desktop initialization can continue after restart returns. If startup fails at this point, the replacement writes the error to its inherited stderr and attempts to show a desktop notification before exiting. Check `parakit status --verbose` for the new PID and readiness.
 
@@ -162,7 +166,7 @@ parakit cache dir
 parakit start -m /path/to/model.gguf
 ```
 
-`parakit cache` is shorthand for `parakit cache list`. The list shows each model's path, GGUF type, and size, and labels the default Nano Q8_0 artifact. `parakit cache dir` prints the cache root.
+`parakit cache` is shorthand for `parakit cache list`. It follows symlinks within the cache and skips dangling links. The list shows each model's path, GGUF type, and size, and labels the default Nano Q8_0 artifact. `parakit cache dir` prints the cache root.
 
 Use `--models-dir DIR` to select a model cache for `fetch`, `cache`, `doctor`, preset startup and the `transcribe-file` example. Pass it on each invocation. By default, Linux and macOS use `$XDG_CACHE_HOME/parakit/models/` or `~/.cache/parakit/models/`, and Windows uses `%LOCALAPPDATA%\parakit\Cache\models\`.
 
