@@ -389,6 +389,7 @@ fn identifier_formatting_uses_structural_rules_not_vocabulary_lists() {
                 "Delete 5 million.txt files.",
             ),
             ("Open Q 4.example.org.", "Open Q 4.example.org."),
+            ("Read docs/five.txt,seven.", "Read docs/five.txt,seven."),
             (r"Save C:\five\four.txt.", r"Save C:\five\four.txt."),
         ],
     );

@@ -73,6 +73,49 @@ pub(super) struct Replacement {
     pub(super) kind: NumberKind,
 }
 
+fn tokenize(input: &str) -> Vec<NumberToken<'_>> {
+    // Find opaque spans separately. Trying these alternatives at every ordinary
+    // token would repeatedly scan the rest of a space-free transcript.
+    // Dotted names need more than an initial on at least one side, leaving
+    // decimals, versions and p.m. to the number parser.
+    let opaque = regex_static!(
+        concat!(
+            r"[^\s,;/\\]*[/\\]\S*|",
+            r"[^\s,;/\\]*(?:@|\.[A-Za-z]{2}|[A-Za-z]{2}\.[A-Za-z])[^\s,;/\\]*"
+        ),
+        "numeric path, URL, email and dotted name regex"
+    );
+    let plain = regex_static!(
+        r"[A-Za-z]+|[0-9]+(?:\.[0-9]+)*|[^\t ]",
+        "numeric token regex"
+    );
+    let mut tokens = Vec::new();
+    let mut push = |start, end| {
+        let text: &str = &input[start..end];
+        tokens.push(NumberToken {
+            text,
+            lowercase: text.to_ascii_lowercase(),
+            start,
+            end,
+        });
+    };
+    let mut cursor = 0;
+    for span in opaque
+        .find_iter(input)
+        .map(|m| m.range())
+        .chain(std::iter::once(input.len()..input.len()))
+    {
+        for token in plain.find_iter(&input[cursor..span.start]) {
+            push(cursor + token.start(), cursor + token.end());
+        }
+        if !span.is_empty() {
+            push(span.start, span.end);
+        }
+        cursor = span.end;
+    }
+    tokens
+}
+
 /// Classify and render enabled numeric types without re-reading rendered text.
 ///
 /// # Arguments
@@ -90,26 +133,7 @@ pub(super) fn normalize<'a>(
     threshold: f64,
     enabled: &[NumberKind],
 ) -> (Cow<'a, str>, Vec<(NumberKind, usize)>) {
-    // Keep paths, URLs, email addresses and dotted names as single tokens.
-    // Dotted names need a letter after the dot and more than an initial
-    // on at least one side, leaving decimals, versions and p.m. to the parser.
-    let re = regex_static!(
-        concat!(
-            r"[^\s,;]*[/\\]\S*|",
-            r"[^\s,;]*(?:@|\.[A-Za-z]{2}|[A-Za-z]{2}\.[A-Za-z])[^\s,;]*|",
-            r"[A-Za-z]+|[0-9]+(?:\.[0-9]+)*|[^\t ]"
-        ),
-        "numeric token regex"
-    );
-    let tokens: Vec<_> = re
-        .find_iter(input)
-        .map(|found| NumberToken {
-            text: found.as_str(),
-            lowercase: found.as_str().to_ascii_lowercase(),
-            start: found.start(),
-            end: found.end(),
-        })
-        .collect();
+    let tokens = tokenize(input);
     if tokens.is_empty() {
         return (Cow::Borrowed(input), Vec::new());
     }
