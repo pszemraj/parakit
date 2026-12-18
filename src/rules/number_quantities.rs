@@ -3,7 +3,9 @@
 use std::ops::Range;
 
 use super::number_words::{horizontal_gap, is_unit, list_joiner, scale};
-use super::numbers::{identifier_stem, NumberKind, NumberSpan, NumberToken, Replacement};
+use super::numbers::{
+    identifier_boundary, identifier_stem, NumberKind, NumberSpan, NumberToken, Replacement,
+};
 
 /// A parsed coefficient and its complete scale/suffix extent in original tokens.
 struct Quantity<'a> {
@@ -69,6 +71,7 @@ pub(super) fn identifier_prefix(
         || (span.start >= 2
             && tokens[span.start - 1].text == "A"
             && plural_end(tokens, span).is_some()
+            && identifier_boundary(input, tokens, span.start)
             && spans
                 .iter()
                 .any(|count| !count.ordinal && count.end == span.start - 1))

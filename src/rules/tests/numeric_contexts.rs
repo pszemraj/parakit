@@ -313,6 +313,13 @@ fn identifier_stems_join_only_numbers_already_rendered_as_digits() {
             ("Use two H one hundred s.", "Use two H100s."),
             ("Wait three hundred s.", "Wait 300 s."),
             ("Use a one hundred s timer.", "Use a 100 s timer."),
+            ("Run a 5A 100 s pulse.", "Run a 5A 100 s pulse."),
+            ("Use 5A 100s.", "Use 5A 100s."),
+            ("Run a 5H 100 s pulse.", "Run a 5H 100 s pulse."),
+            ("Use 5H 1.2.", "Use 5H 1.2."),
+            ("Use 5H one point two.", "Use 5H 1.2."),
+            ("Use two A 100 s.", "Use two A100s."),
+            ("I have 8A100s.", "I have 8A100s."),
             ("The nineteen hundreds.", "The nineteen hundreds."),
             ("Plan B hundreds of times.", "Plan B hundreds of times."),
             (

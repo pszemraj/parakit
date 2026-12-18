@@ -397,9 +397,31 @@ pub(super) fn identifier_stem(input: &str, tokens: &[NumberToken<'_>], start: us
             || stem.text.len() == 1
                 && stem.text.bytes().all(|byte| byte.is_ascii_uppercase())
                 && !matches!(stem.text, "A" | "I"))
-            && stem.end <= tokens[start].start
-            && horizontal_gap(input, stem.end, tokens[start].start)
+            && identifier_boundary(input, tokens, start)
     }
+}
+
+/// Check the boundaries shared by ordinary stems and counted plural identifiers.
+///
+/// # Arguments
+/// * `input` - Original transcript text.
+/// * `tokens` - Original tokens and byte boundaries.
+/// * `start` - Index of the number after the possible stem.
+///
+/// # Returns
+/// Whether the prefix can join the following number without consuming an
+/// attached suffix of a preceding number, such as `5A` or `5H`.
+///
+/// # Panics
+/// Panics if `start` is zero or the token boundaries do not index the input.
+pub(super) fn identifier_boundary(input: &str, tokens: &[NumberToken<'_>], start: usize) -> bool {
+    let stem = &tokens[start - 1];
+    let attached_suffix = start >= 2
+        && tokens[start - 2].end == stem.start
+        && super::number_versions::literal(tokens[start - 2].text);
+    !attached_suffix
+        && stem.end <= tokens[start].start
+        && horizontal_gap(input, stem.end, tokens[start].start)
 }
 
 /// Parse a token range in pieces between protected ranges, so a greedy span
