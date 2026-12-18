@@ -18,16 +18,21 @@ fn quote_powershell_path(path: &std::path::Path) -> String {
 }
 
 #[cfg(windows)]
+fn powershell_command(script: &str) -> std::process::Command {
+    let mut command = std::process::Command::new("powershell");
+    command.current_dir(env!("CARGO_MANIFEST_DIR")).args([
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "RemoteSigned",
+        "-Command",
+        script,
+    ]);
+    command
+}
+
+#[cfg(windows)]
 fn run_powershell(script: &str) -> std::process::Output {
-    std::process::Command::new("powershell")
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .args([
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "RemoteSigned",
-            "-Command",
-            script,
-        ])
+    powershell_command(script)
         .output()
         .expect("PowerShell script should run")
 }
@@ -128,6 +133,78 @@ fn gpu_builds_replace_an_inherited_cmake_generator_with_ninja() {
         "GPU generator setup failed: {}{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn failed_bundle_build_restores_the_caller_environment() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let build = repo.join("scripts/windows/build.ps1");
+    let root = repo.join(common::fixture_root(
+        "windows-bundle-guard",
+        "build-environment",
+    ));
+    std::fs::create_dir_all(root.join("bin")).unwrap();
+    let output = powershell_command(&format!(
+        r#"
+$ErrorActionPreference = 'Stop'
+# Windows PowerShell can inherit an empty value but cannot set one itself.
+$initial = [Environment]::GetEnvironmentVariables()
+if ($initial['PARAKIT_BLAS'] -cne '') {{ throw 'Expected empty BLAS setting' }}
+$root = '{}'
+$env:CARGO_TARGET_DIR = Join-Path $root 'target'
+$env:CUDA_PATH = $root
+$env:Path = ''
+function rustc {{}}
+function cmake {{}}
+function cl.exe {{}}
+function link.exe {{}}
+function ninja {{}}
+function nvcc {{}}
+function cargo {{
+    if ($env:PARAKIT_BLAS -cne 'openblas' -or $env:PARAKIT_OPENBLAS_ROOT -cne $root -or
+        $env:PARAKIT_BUNDLE_CUDA_DLLS -cne '1' -or $null -ne $env:CRISPASR_LIB_DIR -or
+        $env:CMAKE_GENERATOR -cne 'Ninja') {{
+        throw 'Build did not apply the requested environment'
+    }}
+    $global:LASTEXITCODE = 73
+}}
+$caller = @{{
+    PARAKIT_BLAS = 'mkl'
+    PARAKIT_OPENBLAS_ROOT = 'original-openblas'
+    PARAKIT_BUNDLE_CUDA_DLLS = '0'
+    CRISPASR_LIB_DIR = 'original-crispasr'
+    CMAKE_GENERATOR = 'Visual Studio 17 2022'
+}}
+foreach ($mode in 'empty-blas', 'set', 'unset') {{
+    foreach ($name in $caller.Keys) {{
+        if ($mode -eq 'empty-blas' -and $name -eq 'PARAKIT_BLAS') {{ continue }}
+        $value = if ($mode -eq 'set') {{ $caller[$name] }}
+        Set-Item -LiteralPath "Env:\$name" -Value $value
+    }}
+    try {{
+        & '{}' --backend cuda --bundle-cuda-dlls --blas openblas --openblas-root $root --no-submodules --no-install
+        throw 'Build unexpectedly succeeded'
+    }} catch {{
+        if ($_.Exception.Message -cne 'cargo build failed with exit code 73') {{ throw }}
+    }}
+    foreach ($name in $caller.Keys) {{
+        $expected = if ($mode -eq 'set') {{ $caller[$name] }} elseif ($mode -eq 'empty-blas' -and $name -eq 'PARAKIT_BLAS') {{ 'off' }}
+        $actual = (Get-Item -LiteralPath "Env:\$name" -ErrorAction SilentlyContinue).Value
+        if ($expected -cne $actual) {{ throw "Build did not restore $name after failure ($mode)" }}
+    }}
+}}
+"#,
+        quote_powershell_path(&root),
+        quote_powershell_path(&build),
+    ))
+    .env("PARAKIT_BLAS", "")
+    .output()
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "bundle build probe failed: {output:?}"
     );
 }
 
@@ -531,11 +608,13 @@ Set-Location -LiteralPath '{}'
     assert!(String::from_utf8_lossy(&output.stdout).contains("obsolete backup"));
     assert!(root.join("install/parakit.exe").is_file());
     assert!(!root.join("install/old-only.txt").exists());
-    assert!(!root.read_dir().unwrap().any(|entry| entry
-        .unwrap()
-        .file_name()
-        .to_string_lossy()
-        .contains(".installing-")));
+    assert!(!root.read_dir().unwrap().any(|entry| {
+        entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .contains(".installing-")
+    }));
 }
 
 #[cfg(windows)]

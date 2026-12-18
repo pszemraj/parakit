@@ -2,9 +2,8 @@
 
 use clap::{Args, Parser, Subcommand};
 use parakit::inference::{DeviceMode, InferenceOptions};
-use parakit::models::cohere::{normalize_cohere_language, TranscriptMode};
 use parakit::models::{
-    resolve_model_selection, BackendFamily, ModelPreset, ModelQuantization, ModelSelection,
+    resolve_model_selection, ModelArgs, ModelPreset, ModelQuantization, ModelSelection,
 };
 use parakit::rules::CleaningProfile;
 use std::num::NonZeroUsize;
@@ -24,8 +23,8 @@ use crate::daemon::inject::PasteMode;
     name = "parakit",
     version = concat!(env!("CARGO_PKG_VERSION"), " (CLI binary)"),
     long_version = concat!(env!("CARGO_PKG_VERSION"), " (CLI binary)\nRun `parakit status` to compare with the running daemon."),
-    about = "Push-to-talk dictation daemon backed by CrispASR.",
-    long_about = "Local push-to-talk dictation. Hold the hotkey to record, then release to insert the transcript.\n\nRun `parakit` to start. The default model downloads automatically on first use. Run `parakit doctor` if setup is blocked, and `parakit stop` to stop a running instance. Use --verbose for diagnostics or --quiet for background use."
+    about = "Local push-to-talk dictation. Run `parakit` to start.",
+    long_about = "Local push-to-talk dictation. Hold the shortcut to record and release it to insert text.\n\nRun `parakit` to start. Missing preset models download automatically. Use `parakit start --help` for model and dictation options, or `parakit doctor` to check your setup."
 )]
 pub(crate) struct Cli {
     /// Subcommand to run. Defaults to starting the push-to-talk daemon (as
@@ -33,17 +32,59 @@ pub(crate) struct Cli {
     #[command(subcommand)]
     pub(crate) command: Option<Commands>,
 
-    /// Quiet mode: suppress stdout. Errors and warnings still go to stderr.
-    /// Suitable for backgrounding the daemon.
-    #[arg(long, short = 'q', global = true)]
+    /// Config file for start, doctor, rules and config.
+    #[arg(long, global = true, value_name = "PATH")]
+    pub(crate) config: Option<PathBuf>,
+
+    /// Model cache for start, doctor, fetch and cache.
+    #[arg(long, global = true, value_name = "DIR")]
+    pub(crate) models_dir: Option<PathBuf>,
+
+    /// Suppress stdout. Errors and warnings still go to stderr.
+    #[arg(long, short = 'q', global = true, display_order = 100)]
     pub(crate) quiet: bool,
 
-    /// Verbose diagnostics: paths, backend details, and timing lines.
-    #[arg(long, short = 'v', global = true, conflicts_with = "quiet")]
+    /// Show extra diagnostics where available.
+    #[arg(
+        long,
+        short = 'v',
+        global = true,
+        display_order = 100,
+        conflicts_with = "quiet"
+    )]
     pub(crate) verbose: bool,
 }
 
 impl Cli {
+    /// Global flags can appear on either side of the subcommand.
+    ///
+    /// # Returns
+    /// Success when the command accepts all supplied path options.
+    ///
+    /// # Errors
+    /// Reject paths the selected command cannot use before contacting the daemon.
+    pub(crate) fn check_path_overrides(&self) -> anyhow::Result<()> {
+        let (uses_config, uses_models) = match &self.command {
+            None | Some(Commands::Start(_) | Commands::Doctor(_)) => return Ok(()),
+            Some(Commands::Config(_) | Commands::Rules(_)) => (true, false),
+            Some(Commands::Cache(_) | Commands::Fetch(_)) => (false, true),
+            Some(Commands::Restart) if self.config.is_some() || self.models_dir.is_some() => {
+                anyhow::bail!(
+                    "`parakit restart` reuses the original paths. To change --config or \
+                     --models-dir, run `parakit stop`, then `parakit start` with the new options"
+                );
+            }
+            _ => (false, false),
+        };
+        if self.config.is_some() && !uses_config {
+            anyhow::bail!("--config only applies to start, doctor, rules and config");
+        }
+        if self.models_dir.is_some() && !uses_models {
+            anyhow::bail!("--models-dir only applies to start, doctor, fetch and cache");
+        }
+        Ok(())
+    }
+
     /// Return whether verbose diagnostics are enabled: not CLI `--quiet`,
     /// and either CLI `--verbose` OR config `daemon.verbose` (default false).
     ///
@@ -63,52 +104,88 @@ impl Cli {
 /// Top-level subcommands.
 #[derive(Subcommand, Debug)]
 pub(crate) enum Commands {
-    /// Start the push-to-talk daemon (default when no subcommand is given).
+    /// Start dictation (default).
+    ///
+    /// Use --verbose for paths, backend details and timings, or --quiet for background use.
     Start(StartCli),
-    /// Install or inspect the Linux input-method integration.
+    /// Manage the Linux IBus input source.
     #[cfg(target_os = "linux")]
     Ibus(crate::ibus_command::IbusCli),
-    /// Inspect and test the transcript cleaning rules.
+    /// List or test transcript cleaning rules.
+    ///
+    /// Both commands use the configured rules even when daemon cleaning is off.
     Rules(RulesCli),
-    /// Acquire a GGUF model from a named preset, a Hugging Face repo, or a direct URL.
+    /// Download or prepare a model for offline use.
+    ///
+    /// With no arguments, fetch prepares Cohere Transcribe 2 Nano Q8_0.
+    /// It ignores daemon settings and prints a start command without changing
+    /// the running model.
+    ///
+    /// Rerun the same command to resume an interrupted download when possible.
     #[command(
-        long_about = "Download a model without starting dictation.\n\nWith no arguments, downloads the default Parakeet Ultra Q8_0 model. Use --model-preset to select another model. With --quantize q6_k, Cohere presets download Q6_K directly and other presets prepare it locally. Run the same command again to resume an interrupted download.\n\nExamples:\n  parakit fetch\n  parakit fetch --model-preset qwen3-asr-1.7b --quantize q6_k\n  parakit fetch --model-preset cohere-transcribe-2-nano --quantize q6_k\n\nFetching does not change the running model. The command prints how to start with the downloaded model. Normal startup downloads missing models automatically, so a separate fetch is optional.\n\nAdvanced: pass a Hugging Face repo or direct GGUF URL as the source, or use --from-source to convert the original checkpoint locally."
+        after_long_help = "Examples:\n  parakit fetch\n  parakit fetch --model-preset parakeet-ultra\n  parakit fetch --model-preset qwen3-asr-1.7b --quantize q6_k"
     )]
     Fetch(FetchCli),
-    /// Inspect the parakit model cache.
+    /// List cached models or locate the cache.
     Cache(CacheCli),
-    /// Inspect or edit the parakit config file.
+    /// Inspect, create or edit the config file.
     Config(ConfigCli),
-    /// Check runtime prerequisites without starting. Exits 0 when ready, 1 when blocked.
+    /// Check whether dictation can start.
+    ///
+    /// Checks the desktop, microphone and model prerequisites without loading
+    /// a model. Exits 0 when ready or 1 when blocked.
     Doctor(DoctorCli),
-    /// Query a running daemon over the local control socket.
+    /// Show daemon status and versions.
+    ///
+    /// Use --verbose for the PID, active model, microphone and settings.
+    /// Reports a stopped daemon and exits successfully.
     Status,
-    /// Stop a running daemon over the local control socket.
+    /// Stop the daemon.
+    ///
+    /// Waits for shutdown. Succeeds if the daemon is already stopped.
     Stop,
-    /// Relaunch the running daemon with its original arguments.
+    /// Restart the daemon to apply config changes.
+    ///
+    /// Reuses the original arguments, working directory and environment.
+    /// To change --config or --models-dir, run `parakit stop` and then `parakit start`.
+    /// Restart clears transcript history. Check readiness with `parakit status --verbose`.
     Restart,
-    /// Copy a transcript remembered by the running daemon.
+    /// Copy a recent transcript to the clipboard.
+    ///
+    /// Run `parakit history --plain` to see the available transcript numbers.
     CopyLast(HistoryRefCli),
-    /// Browse remembered transcripts in a terminal, or print their listing in a pipe.
+    /// Browse or list recent transcripts.
+    ///
+    /// In a terminal, use Up/Down to select, Enter to copy and Esc to cancel.
+    /// Piping the output or passing --plain prints a newest-first list.
     History(HistoryCli),
-    /// Exercise clipboard staging and paste without recording microphone audio.
+    /// Test text insertion in the focused field.
+    ///
+    /// Sends text through the running daemon's configured insertion path without
+    /// recording audio. This inserts real text, so use an empty field.
     TestPaste(TestPasteCli),
 }
 
 /// Desktop options shared by daemon startup and prerequisite checks.
 #[derive(Args, Debug, Default, PartialEq)]
 pub(crate) struct DesktopOptions {
-    /// Batch insertion style. Defaults to terminal paste on Linux and standard paste elsewhere.
+    /// Choose how to paste or type text.
+    ///
+    /// Defaults to terminal paste on Linux and standard paste elsewhere.
     #[arg(long, value_enum)]
     paste_mode: Option<PasteMode>,
 
-    /// Linux insertion transport: follow the hotkey backend, require IBus PTT, or use X11.
+    /// Select the Linux insertion backend.
+    ///
+    /// Automatic selection follows the hotkey backend. IBus insertion requires IBus hotkeys.
     #[cfg(target_os = "linux")]
     #[arg(long, value_enum)]
     insertion_backend: Option<crate::daemon::desktop::linux_insertion::InsertionBackend>,
 
-    /// Linux hotkey backend. `auto` uses IBus on Wayland and registers Ctrl+Space on X11.
-    /// Defaults to `config.toml`'s `hotkey.backend`, then `auto`.
+    /// Select the Linux hotkey backend.
+    ///
+    /// Overrides `hotkey.backend`. The default, `auto`, uses IBus on Wayland
+    /// and registers Ctrl+Space on X11.
     #[cfg(target_os = "linux")]
     #[arg(long, value_enum)]
     hotkey_backend: Option<HotkeyBackend>,
@@ -151,94 +228,58 @@ impl DesktopOptions {
 /// Arguments for starting the push-to-talk daemon.
 #[derive(Args, Debug, Default, PartialEq)]
 pub(crate) struct StartCli {
-    /// Path to a GGUF model file. Overrides the cached Q8_0 model.
-    #[arg(
-        short = 'm',
-        long,
-        value_name = "PATH",
-        conflicts_with = "model_preset"
-    )]
-    pub(crate) model: Option<PathBuf>,
-
-    /// Select a model preset. Defaults to parakeet-ultra; Qwen is experimental and Redux is for testing only.
-    #[arg(long, value_enum)]
-    pub(crate) model_preset: Option<ModelPreset>,
-
-    /// Preset precision: q8_0 (default) or q6_k. Cohere downloads Q6_K directly; other presets use crispasr-quantize.
-    #[arg(long, value_enum, conflicts_with = "model")]
-    pub(crate) quantize: Option<ModelQuantization>,
-
-    /// Qwen source language code or name; auto detects the language (default).
-    #[arg(long, value_name = "LANGUAGE", value_parser = parse_qwen_language)]
-    pub(crate) qwen_language: Option<String>,
-
-    /// Qwen generation budget per native chunk (1 to 4096; default 512).
-    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=4096))]
-    pub(crate) qwen_max_new_tokens: Option<u32>,
-
-    /// Cohere source language code, or auto to detect the language (default).
-    #[arg(long, value_name = "LANGUAGE", value_parser = parse_cohere_language)]
-    pub(crate) cohere_language: Option<String>,
-
-    /// Cohere's native transcript style (default: clean), independent of Parakit's cleaning rules.
-    #[arg(long, value_enum)]
-    pub(crate) cohere_transcript_mode: Option<TranscriptMode>,
-
-    /// CPU inference threads. Defaults to half the logical CPUs, at least 2 (1 on a single-CPU machine).
-    #[arg(long, value_name = "N", value_parser = parse_thread_count)]
-    pub(crate) threads: Option<NonZeroUsize>,
+    /// Shared model selection and inference options.
+    #[command(flatten)]
+    pub(crate) model_args: ModelArgs,
 
     /// Unload the model after N idle minutes (default 10). Zero keeps it loaded.
     #[arg(long, value_name = "N")]
     pub(crate) model_idle_minutes: Option<u64>,
 
-    /// Runtime compute device. `auto` uses the best GPU when available and CPU otherwise.
-    /// Defaults to `config.toml`'s `daemon.device`, then `auto`.
-    #[arg(long, value_enum)]
-    pub(crate) device: Option<DeviceMode>,
-
     /// Desktop transport and hotkey options.
     #[command(flatten)]
     pub(crate) desktop: DesktopOptions,
 
-    /// Leave dictated text on the clipboard after paste instead of restoring
-    /// previous clipboard contents. Overrides a configured
-    /// `daemon.keep_transcript_clipboard = false`; conflicts with
-    /// `--no-keep-transcript-clipboard`.
+    /// Leave the transcript on the clipboard after pasting.
+    ///
+    /// Overrides `daemon.keep_transcript_clipboard = false`. Conflicts with `--no-keep-transcript-clipboard`.
     #[arg(long, conflicts_with = "no_keep_transcript_clipboard")]
     pub(crate) keep_transcript_clipboard: bool,
 
-    /// Restore the previous clipboard contents after paste instead of leaving
-    /// the transcript. Overrides a configured
-    /// `daemon.keep_transcript_clipboard = true`; conflicts with
-    /// `--keep-transcript-clipboard`.
+    /// Restore the previous clipboard contents after pasting (default).
+    ///
+    /// Overrides `daemon.keep_transcript_clipboard = true`. Conflicts with `--keep-transcript-clipboard`.
     #[arg(long, conflicts_with = "keep_transcript_clipboard")]
     pub(crate) no_keep_transcript_clipboard: bool,
 
-    /// Disable the audio cues (start / success / error tones). Overrides a
-    /// configured `daemon.sounds = true`; conflicts with `--sounds`.
+    /// Disable the start, success and error tones.
+    ///
+    /// Overrides `daemon.sounds = true`. Conflicts with `--sounds`.
     #[arg(long, conflicts_with = "sounds")]
     pub(crate) no_sounds: bool,
 
-    /// Enable the audio cues (start / success / error tones). Overrides a
-    /// configured `daemon.sounds = false`; conflicts with `--no-sounds`.
+    /// Enable the start, success and error tones (default).
+    ///
+    /// Overrides `daemon.sounds = false`. Conflicts with `--no-sounds`.
     #[arg(long, conflicts_with = "no_sounds")]
     pub(crate) sounds: bool,
 
-    /// Disable Parakit's text cleaning rules. Cohere's native transcript mode still applies.
-    /// Overrides a configured `cleaning.enabled = true`; conflicts with
-    /// `--cleaning`.
+    /// Disable Parakit's text cleaning. Cohere's native transcript mode still applies.
+    ///
+    /// Overrides `cleaning.enabled = true`. Conflicts with `--cleaning`.
     #[arg(long, conflicts_with = "cleaning")]
     pub(crate) no_cleaning: bool,
 
-    /// Enable Parakit's text cleaning (on by default).
-    /// Overrides a configured `cleaning.enabled = false`; conflicts with `--no-cleaning`.
+    /// Enable Parakit's text cleaning (default).
+    ///
+    /// Overrides `cleaning.enabled = false`. Conflicts with `--no-cleaning`.
     #[arg(long, conflicts_with = "no_cleaning")]
     pub(crate) cleaning: bool,
 
-    /// Cleanup behavior tier. `safe` keeps semantic discourse markers such as
-    /// comparative `like`; `aggressive` also deletes them. Defaults to
-    /// `config.toml`'s `cleaning.profile`, then `safe`. This does not enable cleaning.
+    /// Select safe (default) or aggressive cleanup. This does not enable cleaning.
+    ///
+    /// Overrides `cleaning.profile`. Aggressive cleanup can remove meaningful
+    /// words such as `like` in comparisons.
     #[arg(long, value_name = "PROFILE", value_parser = <CleaningProfile as std::str::FromStr>::from_str)]
     pub(crate) cleaning_profile: Option<CleaningProfile>,
 
@@ -282,7 +323,10 @@ impl StartCli {
     /// # Returns
     /// CLI precision, configured precision, or Q8_0.
     pub(crate) fn effective_quantization(&self, config: &ConfigFile) -> ModelQuantization {
-        self.quantize.or(config.daemon.quantize).unwrap_or_default()
+        self.model_args
+            .quantize
+            .or(config.daemon.quantize)
+            .unwrap_or_default()
     }
 
     /// Effective idle timeout in whole minutes; CLI overrides config and default.
@@ -306,8 +350,8 @@ impl StartCli {
         config: &ConfigFile,
     ) -> anyhow::Result<ModelSelection> {
         resolve_model_selection(
-            self.model.as_deref(),
-            self.model_preset,
+            self.model_args.model.as_deref(),
+            self.model_args.model_preset,
             config.daemon.model.as_deref(),
             config.daemon.model_preset,
         )
@@ -321,69 +365,25 @@ impl StartCli {
     ///
     /// # Errors
     ///
-    /// Reports conflicting model options or a preset incompatible with explicit backend controls.
+    /// Reports conflicting model paths, presets or precision options.
     pub(crate) fn checked_model_selection(
         &self,
         config: &ConfigFile,
     ) -> anyhow::Result<ModelSelection> {
         let selection = self.effective_model_selection(config)?;
-        if matches!(selection, ModelSelection::Local(_)) && self.quantize.is_some() {
+        if matches!(selection, ModelSelection::Local(_)) && self.model_args.quantize.is_some() {
             anyhow::bail!(
                 "--quantize selects a preset's precision; use --model-preset to override daemon.model"
             );
         }
-        if let ModelSelection::Preset(preset) = &selection {
-            BackendFamily::check_controls(
-                &self.requested_control_families(),
-                Some(preset.backend()),
-                None,
-            )?;
-        }
         Ok(selection)
     }
 
-    /// Resolve and validate inference controls before model acquisition.
-    ///
     /// # Returns
-    /// The effective inference options.
-    ///
-    /// # Errors
-    /// Returns an error for an unsupported language or token budget.
-    pub(crate) fn effective_inference_options(
-        &self,
-        config: &ConfigFile,
-    ) -> anyhow::Result<InferenceOptions> {
-        let mut options = config.inference_options();
-        if let Some(language) = &self.qwen_language {
-            options.qwen.language = Some(language.clone());
-        }
-        if let Some(max_new_tokens) = self.qwen_max_new_tokens {
-            options.qwen.max_new_tokens = max_new_tokens as usize;
-        }
-        if let Some(language) = &self.cohere_language {
-            options.cohere.language = Some(language.clone());
-        }
-        if let Some(mode) = self.cohere_transcript_mode {
-            options.cohere.transcript_mode = mode;
-        }
-        options.qwen.validate().map_err(anyhow::Error::msg)?;
-        options.cohere.validate().map_err(anyhow::Error::msg)?;
-        Ok(options)
-    }
-
-    /// List the backend families whose model-specific flags were explicitly supplied.
-    ///
-    /// # Returns
-    /// Qwen before Cohere, matching the order mismatches are reported in.
-    pub(crate) fn requested_control_families(&self) -> Vec<BackendFamily> {
-        let mut requested = Vec::new();
-        if self.qwen_language.is_some() || self.qwen_max_new_tokens.is_some() {
-            requested.push(BackendFamily::Qwen3);
-        }
-        if self.cohere_language.is_some() || self.cohere_transcript_mode.is_some() {
-            requested.push(BackendFamily::CohereV2);
-        }
-        requested
+    /// Inference controls with explicit command-line values taking precedence.
+    pub(crate) fn effective_inference_options(&self, config: &ConfigFile) -> InferenceOptions {
+        self.model_args
+            .inference_options(config.inference_options())
     }
 
     /// Return the selected compute device: CLI `--device`, then config
@@ -393,7 +393,8 @@ impl StartCli {
     ///
     /// The effective device mode.
     pub(crate) fn effective_device(&self, config: &ConfigFile) -> DeviceMode {
-        self.device
+        self.model_args
+            .device
             .unwrap_or_else(|| config.daemon.effective_device())
     }
 
@@ -404,7 +405,7 @@ impl StartCli {
     ///
     /// The effective thread count override, if any.
     pub(crate) fn effective_threads(&self, config: &ConfigFile) -> Option<NonZeroUsize> {
-        self.threads.or(config.daemon.threads)
+        self.model_args.threads.or(config.daemon.threads)
     }
 
     /// Return the selected transcription log directory: CLI `--log-dir`,
@@ -484,21 +485,22 @@ impl StartCli {
 /// Arguments for `copy-last`.
 #[derive(Args, Debug)]
 pub(crate) struct HistoryRefCli {
-    /// Which remembered transcript to use, counting back from the most
-    /// recent. 1 is the latest.
+    /// Transcript number. Defaults to 1, the newest entry.
     pub(crate) index: Option<usize>,
 }
 
 /// Arguments for browsing or printing remembered transcripts.
 #[derive(Args, Debug)]
 pub(crate) struct HistoryCli {
-    /// Show at most this many entries.
-    #[arg(long)]
+    /// Show at most N entries, newest first (N must be at least 1).
+    #[arg(long, value_name = "N")]
     pub(crate) limit: Option<usize>,
-    /// Print the history listing instead of opening the terminal picker.
+    /// Print the list even in an interactive terminal.
     #[arg(long, conflicts_with = "text")]
     pub(crate) plain: bool,
-    /// Print the full text of transcript N, counting from the latest as 1.
+    /// Print one full transcript. The newest is 1.
+    ///
+    /// Leaves the clipboard unchanged. Conflicts with --plain and --limit.
     #[arg(long, value_name = "N", conflicts_with = "limit")]
     pub(crate) text: Option<NonZeroUsize>,
 }
@@ -514,7 +516,7 @@ pub(crate) struct CacheCli {
 /// Model cache inspection actions.
 #[derive(Subcommand, Debug)]
 pub(crate) enum CacheCommand {
-    /// List cached model artifacts.
+    /// List model paths, precision and file sizes (default).
     List,
     /// Print the model cache directory.
     Dir,
@@ -531,44 +533,56 @@ pub(crate) struct ConfigCli {
 /// Config file actions.
 #[derive(Subcommand, Debug)]
 pub(crate) enum ConfigCommand {
-    /// Print the resolved config file path.
+    /// Print the config path without reading the file.
+    ///
+    /// Use `parakit config init` to create the file there.
     Path,
-    /// Write a commented template config file.
+    /// Create a commented config template.
     Init {
-        /// Overwrite an existing config file.
+        /// Replace an existing config file with the template.
         #[arg(long)]
         force: bool,
     },
-    /// Print the resolved config path and effective merged values.
+    /// Validate the file and show resolved settings (default).
+    ///
+    /// Includes built-in defaults. Use `parakit status --verbose` to inspect
+    /// the running daemon. Use --quiet to show only warnings and errors.
     Show,
-    /// Open the config file in $VISUAL or $EDITOR, creating it from the
-    /// template first if it does not exist yet.
+    /// Open the config file in your editor.
+    ///
+    /// Creates a missing file from the template. Uses $VISUAL, then $EDITOR.
+    /// Run `parakit restart` to apply changes to a running daemon.
     Edit,
 }
 
 /// Arguments controlling model acquisition for `parakit fetch`.
 #[derive(Args, Debug)]
 pub(crate) struct FetchCli {
-    /// Select a named model preset, or rebuild it with --from-source.
-    #[arg(long, value_enum, conflicts_with_all = ["source", "file", "sha256"])]
+    /// Select a preset (default: cohere-transcribe-2-nano).
+    #[arg(long, visible_alias = "preset", value_enum, conflicts_with_all = ["source", "file", "sha256"])]
     pub(crate) model_preset: Option<ModelPreset>,
 
-    /// Preset precision: q8_0 (default) or q6_k. Cohere downloads Q6_K directly; other presets use crispasr-quantize.
+    /// Select preset precision (default: q8_0).
+    ///
+    /// Cohere downloads Q6_K directly. Other presets use crispasr-quantize to
+    /// prepare missing Q6_K files. Cannot be combined with --from-source.
     #[arg(
         long,
         value_enum,
         conflicts_with_all = ["from_source", "source", "file", "sha256"]
     )]
     pub(crate) quantize: Option<ModelQuantization>,
-    /// Model source: a Hugging Face repo (`owner/repo` or
-    /// `owner/repo@revision`) or a direct `http://`/`https://` URL to a
-    /// `.gguf` file. Omit to fetch the default hosted Q8_0 GGUF.
+    /// Hugging Face owner/repo[@revision] or a direct GGUF URL.
+    ///
+    /// Use an HTTP or HTTPS URL to a .gguf file. Omit this argument to use a preset.
     #[arg(value_name = "REPO_OR_URL", conflicts_with = "from_source")]
     pub(crate) source: Option<String>,
 
-    /// Select a specific `.gguf` file inside a Hugging Face repo `source`.
-    /// Requires `source`; rejected at run time when `source` is a URL.
+    /// Select a .gguf file in a Hugging Face repository.
+    ///
+    /// Requires a repository name. Omit this option for a direct URL.
     #[arg(
+        help_heading = "Custom downloads",
         long,
         value_name = "NAME",
         requires = "source",
@@ -576,9 +590,12 @@ pub(crate) struct FetchCli {
     )]
     pub(crate) file: Option<String>,
 
-    /// Expected SHA256 of the fetched file (64 hex characters). Files are
-    /// hashed only when this option is supplied.
+    /// Verify a repository or URL download against a SHA-256 digest (64 hex digits).
+    ///
+    /// Files are hashed only when this option is supplied. Required for HTTP/1
+    /// downloads without a content length or chunked transfer encoding.
     #[arg(
+        help_heading = "Custom downloads",
         long,
         value_name = "HEX",
         requires = "source",
@@ -587,42 +604,32 @@ pub(crate) struct FetchCli {
     )]
     pub(crate) sha256: Option<String>,
 
-    /// Ignore cached artifacts and download or rebuild again.
+    /// Download or rebuild even if the model is cached.
+    ///
+    /// Discards partial downloads instead of resuming them.
     #[arg(long)]
     pub(crate) force: bool,
 
-    /// Convert the selected model's original checkpoint to F16, then quantize to Q8_0.
-    #[arg(long, conflicts_with_all = ["source", "file", "sha256"])]
+    /// Convert a preset's original checkpoint to F16, then quantize to Q8_0.
+    #[arg(long, help_heading = "Source rebuilds", conflicts_with_all = ["source", "file", "sha256"])]
     pub(crate) from_source: bool,
 
-    /// Use a local Hugging Face checkpoint directory for a Qwen, Cohere, or Moondream rebuild.
-    #[arg(long, value_name = "PATH", requires = "from_source")]
+    /// Use a local Qwen, Cohere or Moondream checkpoint with --from-source.
+    #[arg(
+        long,
+        help_heading = "Source rebuilds",
+        value_name = "PATH",
+        requires = "from_source"
+    )]
     pub(crate) checkpoint_dir: Option<PathBuf>,
 
-    /// Keep the downloaded .nemo checkpoint after a parakeet-v3 source rebuild.
-    #[arg(long, requires = "from_source")]
+    /// Keep the parakeet-v3 .nemo checkpoint after --from-source.
+    #[arg(long, help_heading = "Source rebuilds", requires = "from_source")]
     pub(crate) keep_nemo: bool,
 
-    /// Keep the intermediate F16 GGUF after source rebuild.
-    #[arg(long, requires = "from_source")]
+    /// Keep the intermediate F16 GGUF after --from-source.
+    #[arg(long, help_heading = "Source rebuilds", requires = "from_source")]
     pub(crate) keep_f16: bool,
-}
-
-/// Normalize a Qwen CLI language to its canonical model name.
-///
-/// # Errors
-/// Returns a message for an unsupported language.
-fn parse_qwen_language(value: &str) -> Result<String, String> {
-    parakit::models::qwen::normalize_qwen_language(value)
-        .map(|language| language.unwrap_or_else(|| "auto".to_owned()))
-}
-
-/// Normalize a Cohere CLI language to an ISO code or `auto`.
-///
-/// # Errors
-/// Returns the supported language codes for an invalid value.
-fn parse_cohere_language(value: &str) -> Result<String, String> {
-    normalize_cohere_language(value).map(|language| language.unwrap_or_else(|| "auto".to_owned()))
 }
 
 /// Validate a `--sha256` CLI value: exactly 64 hexadecimal characters.
@@ -645,42 +652,17 @@ fn parse_sha256_arg(value: &str) -> Result<String, String> {
     }
 }
 
-/// Parse `--threads` with the same bounds config load applies to `daemon.threads`.
-///
-/// # Arguments
-///
-/// * `value` - Raw flag value.
-///
-/// # Returns
-///
-/// The thread count.
-///
-/// # Errors
-///
-/// Returns a message when `value` is not a positive integer or exceeds [`parakit::inference::MAX_THREADS`].
-fn parse_thread_count(value: &str) -> Result<NonZeroUsize, String> {
-    let threads: NonZeroUsize = value.parse().map_err(|err| format!("{err}"))?;
-    if threads.get() > parakit::inference::MAX_THREADS {
-        return Err(format!(
-            "must be at most {}",
-            parakit::inference::MAX_THREADS
-        ));
-    }
-    Ok(threads)
-}
-
 /// Arguments for runtime prerequisite checks.
 #[derive(Args, Debug)]
 pub(crate) struct DoctorCli {
     /// Desktop options to check without changing a running or future daemon.
     #[command(flatten)]
     pub(crate) desktop: DesktopOptions,
-    /// Run active smoke tests in addition to passive preflight checks.
+    /// Test insertion where supported. A temporary window may take focus.
     ///
-    /// Opens a throwaway probe window and takes focus for a moment:
-    /// Linux/X11 checks that the configured paste shortcut reaches it, macOS
-    /// and Windows run a full paste round trip and read the result back. The
-    /// probe window closes itself.
+    /// X11 checks the paste shortcut. Windows and macOS read back inserted text.
+    /// IBus checks connection and registration only. Direct typing skips the
+    /// window test outside macOS.
     #[arg(long)]
     pub(crate) deep: bool,
 }
@@ -688,7 +670,7 @@ pub(crate) struct DoctorCli {
 /// Arguments for testing the daemon paste path.
 #[derive(Args, Debug)]
 pub(crate) struct TestPasteCli {
-    /// Text to insert through the running daemon's paste path.
+    /// Text to insert. Quote phrases containing spaces.
     pub(crate) text: String,
 }
 
@@ -703,11 +685,12 @@ pub(crate) struct RulesCli {
 /// Cleaning-rule inspection and testing actions.
 #[derive(Subcommand, Debug)]
 pub(crate) enum RulesCommand {
-    /// Print all available cleaning rules.
+    /// List rules and show which are enabled (default).
     List(RulesArgs),
-    /// Run the rule pipeline against a string. No audio capture.
+    /// Preview cleaning and show which rules changed the text.
     Test {
-        /// Text to run through the rule pipeline.
+        /// Text to clean. Quote phrases containing spaces.
+        #[arg(value_name = "TEXT")]
         input: String,
         #[command(flatten)]
         args: RulesArgs,
@@ -722,9 +705,10 @@ pub(crate) enum RulesCommand {
 /// cleaning off is meaningless.
 #[derive(Args, Debug, Default)]
 pub(crate) struct RulesArgs {
-    /// Cleanup behavior tier. `safe` keeps semantic discourse markers such as
-    /// comparative `like`; `aggressive` also deletes them. Defaults to
-    /// `config.toml`'s `cleaning.profile`, then `safe`.
+    /// Select safe (default) or aggressive cleanup.
+    ///
+    /// Overrides `cleaning.profile`. Aggressive cleanup can remove meaningful
+    /// words such as `like` in comparisons.
     #[arg(long, value_name = "PROFILE", value_parser = <CleaningProfile as std::str::FromStr>::from_str)]
     pub(crate) profile: Option<CleaningProfile>,
 
@@ -736,19 +720,21 @@ pub(crate) struct RulesArgs {
 /// Common rule-disable and terminal-period flags for `start` and `rules`.
 #[derive(Args, Debug, Default, PartialEq)]
 pub(crate) struct CleaningOverrides {
-    /// Keep the single terminal period that messaging-style cleanup removes by
-    /// default. Overrides a configured `cleaning.keep_trailing_period = false`;
-    /// conflicts with `--no-keep-trailing-period`.
+    /// Keep a single trailing period.
+    ///
+    /// Overrides `cleaning.keep_trailing_period = false`. Conflicts with `--no-keep-trailing-period`.
     #[arg(long, conflicts_with = "no_keep_trailing_period")]
     pub(crate) keep_trailing_period: bool,
 
-    /// Drop the single terminal period even when configured to keep it.
-    /// Overrides a configured `cleaning.keep_trailing_period = true`;
-    /// conflicts with `--keep-trailing-period`.
+    /// Drop a single trailing period (default).
+    ///
+    /// Overrides `cleaning.keep_trailing_period = true`. Conflicts with `--keep-trailing-period`.
     #[arg(long, conflicts_with = "keep_trailing_period")]
     pub(crate) no_keep_trailing_period: bool,
 
-    /// Disable a specific rule by name. Repeatable: `--disable-rule a --disable-rule b`.
+    /// Disable a rule by name. Repeat for multiple rules.
+    ///
+    /// Use `parakit rules list` to find rule names.
     #[arg(long, value_name = "NAME")]
     pub(crate) disable_rule: Vec<String>,
 }

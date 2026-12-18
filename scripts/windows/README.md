@@ -79,7 +79,7 @@ Use `--bundle-cuda-dlls` when the destination lacks the CUDA runtime DLLs. The `
 
 For CUDA architecture selection, see [`PARAKIT_CUDA_ARCHS`](../../docs/build.md#crispasr-and-backends). For model conversion tools, see [source rebuild](../../docs/dev/README.md#source-rebuild).
 
-GPU builds select Ninja and reuse or activate an amd64 Visual Studio developer environment before Cargo runs. Ninja selects the toolkit through `nvcc` and `CUDA_PATH`. If a direct Cargo build reports an empty CUDA Toolkit directory from MSBuild, use the [bundle script](#backend-selection). The script restores the inherited CMake generator afterward.
+GPU builds select Ninja and reuse or activate an amd64 Visual Studio developer environment before Cargo runs. Ninja selects the toolkit through `nvcc` and `CUDA_PATH`. If a direct Cargo build reports an empty CUDA Toolkit directory from MSBuild, use the [bundle script](#backend-selection).
 
 Build directories are separate by backend under `CARGO_TARGET_DIR` or the repository's `target`. For a deep checkout, the Vulkan build falls back to `$env:USERPROFILE\parakit-target\vulkan` to keep shader generator paths short. A custom `CARGO_TARGET_DIR` that exceeds the limit fails before CMake starts.
 
@@ -94,7 +94,11 @@ If the shader generator reports `linking multiple files is not supported yet`, c
 
 ## Build Process
 
-`build.ps1` invokes `cargo build --locked` with the selected profile and accelerator feature. It clears `CRISPASR_LIB_DIR` during the build so the app links the bundled runtime, then restores the inherited value. The app directory contains the [manifest and runtime files](#runtime-manifest), `LICENSE`, and `README.md`. Each build replaces the bundle directory for that backend, even when you switch Cargo profiles. Copy any bundle you want to keep before rebuilding.
+`build.ps1` invokes `cargo build --locked` with the selected profile and accelerator feature. It clears `CRISPASR_LIB_DIR` during the build so the app links the bundled runtime.
+
+After a successful or failed build, the script restores the caller's settings for `CRISPASR_LIB_DIR`, `CMAKE_GENERATOR`, `PARAKIT_BLAS`, `PARAKIT_OPENBLAS_ROOT` and `PARAKIT_BUNDLE_CUDA_DLLS`. If the build overrides an empty `PARAKIT_BLAS`, Windows PowerShell 5.1 restores the equivalent [`off` setting](../../docs/build.md#blas-and-mkl).
+
+The app directory contains the [manifest and runtime files](#runtime-manifest), `LICENSE`, and `README.md`. Each build replaces the bundle directory for that backend, even when you switch Cargo profiles. Copy any bundle you want to keep before rebuilding.
 
 The script uses the populated CrispASR checkout as-is, including a different local revision. Otherwise it initializes the submodule non-interactively. On a firewalled machine, start with a checkout or archive containing `vendor\CrispASR` and use `--no-submodules` to skip the Git attempt.
 

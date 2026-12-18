@@ -60,7 +60,8 @@ pub enum ModelPreset {
     #[value(name = "qwen3-asr-1.7b")]
     #[serde(rename = "qwen3-asr-1.7b")]
     Qwen3Asr17b,
-    /// Cohere Transcribe 2 Nano with 450 million parameters.
+    /// The default preset, Cohere Transcribe 2 Nano (450 million parameters).
+    #[default]
     #[value(name = "cohere-transcribe-2-nano")]
     #[serde(rename = "cohere-transcribe-2-nano")]
     CohereTranscribe2Nano,
@@ -68,8 +69,7 @@ pub enum ModelPreset {
     #[value(name = "cohere-transcribe-2")]
     #[serde(rename = "cohere-transcribe-2")]
     CohereTranscribe2,
-    /// Moondream's post-trained Parakeet v3 model and application default.
-    #[default]
+    /// Moondream's post-trained Parakeet v3 model.
     #[value(name = "parakeet-ultra")]
     #[serde(rename = "parakeet-ultra")]
     ParakeetUltra,
@@ -343,7 +343,7 @@ pub enum ModelSelection {
 ///
 /// # Returns
 ///
-/// The CLI selection, otherwise the configured selection, otherwise Parakeet Ultra.
+/// The CLI selection, otherwise the configured selection, otherwise the default preset.
 ///
 /// # Errors
 ///
@@ -464,12 +464,12 @@ mod tests {
     }
 
     #[test]
-    fn selection_uses_cli_then_config_then_ultra_default() {
+    fn selection_uses_cli_then_config_then_cohere_nano_default() {
         let cli_path = Path::new("cli.gguf");
         let config_path = Path::new("config.gguf");
         assert_eq!(
             resolve_model_selection(None, None, None, None).unwrap(),
-            ModelSelection::Preset(ModelPreset::ParakeetUltra)
+            ModelSelection::Preset(ModelPreset::CohereTranscribe2Nano)
         );
         assert_eq!(
             resolve_model_selection(None, None, Some(config_path), None).unwrap(),

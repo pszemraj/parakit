@@ -20,7 +20,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
 #[cfg(any(unix, target_os = "windows"))]
-use super::preflight;
+use super::instance;
 #[cfg(any(unix, target_os = "windows"))]
 use super::{
     inject::{FocusSource, PasteMode},
@@ -44,10 +44,6 @@ pub(crate) use client::daemon_responsive;
 pub(crate) use client::run_client;
 pub(crate) use client::run_history;
 pub(crate) use restart::report_preflight;
-/// Private marker that lets a replacement wait for the original daemon's lock.
-pub(crate) const RESTART_ENV: &str = "PARAKIT_RESTART_WAIT_FOR_LOCK";
-/// Marker value that requires a reply on the replacement's preflight pipe.
-pub(crate) const RESTART_PREFLIGHT: &str = "preflight";
 #[cfg(unix)]
 use unix_socket::send_command;
 #[cfg(unix)]
@@ -144,7 +140,7 @@ impl IpcCommand {
             }
             // Replacement preflight plus process creation can outlast the usual
             // transport budget.
-            Self::Restart => IPC_INSERT_RESPONSE_TIMEOUT,
+            Self::Restart => restart::MAX_PREFLIGHT_TIMEOUT + Duration::from_secs(5),
             Self::Status | Self::Stop | Self::History { .. } | Self::HistoryText { .. } => {
                 IPC_TRANSPORT_TIMEOUT
             }
@@ -231,6 +227,19 @@ pub(crate) struct HistoryReference {
     entry: u64,
 }
 
+/// Describe an out-of-range selection for both `copy-last` and `history --text`.
+fn history_index_error(count: usize) -> anyhow::Error {
+    if count == 0 {
+        return anyhow::anyhow!("no transcript has been captured in this daemon session");
+    }
+    let noun = if count == 1 {
+        "transcript"
+    } else {
+        "transcripts"
+    };
+    anyhow::anyhow!("only {count} {noun} remembered in this daemon session")
+}
+
 /// Extended daemon runtime detail returned by `Status` when
 /// [`SharedState::set_info`] has run.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -254,18 +263,9 @@ pub(crate) struct StatusDetail {
     /// Explicit preset selection, absent for a local model path.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) model_preset: Option<String>,
-    /// Effective canonical Qwen language, including `auto`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) qwen_language: Option<String>,
-    /// Effective per-chunk Qwen generation budget.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) qwen_max_new_tokens: Option<usize>,
-    /// Effective Cohere language code, including `auto`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) cohere_language: Option<String>,
-    /// Effective Cohere transcript style, `clean` or `verbatim`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) cohere_transcript_mode: Option<String>,
+    /// Native settings applied to the active backend.
+    #[serde(flatten)]
+    pub(crate) controls: parakit::inference::InferenceControls,
     /// Model dtype/size label.
     pub(crate) dtype: String,
     /// Resolved runtime compute device summary.
@@ -304,14 +304,8 @@ pub(crate) struct DaemonInfo {
     pub(crate) model_name: String,
     /// Explicit preset selection, absent for a local model path.
     pub(crate) model_preset: Option<String>,
-    /// Effective canonical Qwen language, including `auto`.
-    pub(crate) qwen_language: Option<String>,
-    /// Effective per-chunk Qwen generation budget.
-    pub(crate) qwen_max_new_tokens: Option<usize>,
-    /// Effective Cohere language code, including `auto`.
-    pub(crate) cohere_language: Option<String>,
-    /// Effective Cohere transcript style, `clean` or `verbatim`.
-    pub(crate) cohere_transcript_mode: Option<&'static str>,
+    /// Native settings applied to the active backend.
+    pub(crate) controls: parakit::inference::InferenceControls,
     /// Model dtype/size label.
     pub(crate) dtype: String,
     /// Selected microphone summary.
@@ -582,10 +576,7 @@ impl SharedState {
                 mic: info.mic_summary.clone(),
                 model: info.model_name.clone(),
                 model_preset: info.model_preset.clone(),
-                qwen_language: info.qwen_language.clone(),
-                qwen_max_new_tokens: info.qwen_max_new_tokens,
-                cohere_language: info.cohere_language.clone(),
-                cohere_transcript_mode: info.cohere_transcript_mode.map(str::to_owned),
+                controls: info.controls.clone(),
                 dtype: info.dtype.clone(),
                 device: info.device.clone(),
                 backend: info.backend.clone(),
@@ -657,19 +648,11 @@ impl SharedState {
     pub(crate) fn resolve_transcript(&self, index: usize) -> Result<String> {
         self.ensure_history_enabled()?;
         let inner = self.inner.lock();
-        let count = inner.history.len();
-        if count == 0 {
-            bail!("no transcript has been captured in this daemon session");
-        }
-        if index >= count {
-            let noun = if count == 1 {
-                "transcript"
-            } else {
-                "transcripts"
-            };
-            bail!("only {count} {noun} remembered in this daemon session");
-        }
-        Ok(inner.history[index].text.clone())
+        inner
+            .history
+            .get(index)
+            .map(|entry| entry.text.clone())
+            .ok_or_else(|| history_index_error(inner.history.len()))
     }
 
     /// Snapshot remembered transcripts, newest first, for the `History`

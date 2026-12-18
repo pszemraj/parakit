@@ -4,7 +4,7 @@
 const REGISTERED_LINUX_FIX: &str = "fix:
   - Use an X11 session; Wayland is intentionally rejected.
   - Disable any desktop shortcut, input method, or remapper that already owns Ctrl+Space.
-  - Qwen context also uses Ctrl+Alt+Space (press Left Alt); if that optional chord is busy, Ctrl+Space remains available.
+  - The optional chord for Qwen context or hotkey.context_fallback is Ctrl+Left Alt+Space. If it is busy, Ctrl+Space remains available.
   - On GNOME/Ubuntu, check Settings > Keyboard > Keyboard Shortcuts > Typing/Input Sources, or run:
       gsettings get org.gnome.desktop.wm.keybindings switch-input-source
       gsettings get org.gnome.desktop.wm.keybindings switch-input-source-backward
@@ -129,7 +129,7 @@ pub(crate) const MACOS_EVENT_TAP_FIX: &str = "fix:
   - Check Accessibility for the app that launches parakit in System Settings > Privacy & Security > Accessibility.
   - If already enabled, fully quit and reopen that app, especially after a terminal update; an enabled switch can coexist with a denied running process.
   - After granting Accessibility, retry startup. If the daemon is running, use parakit restart to recreate the event tap.
-  - For Qwen context, disable any input-source shortcut using Left Control+Left Option+Space.
+  - If you use Qwen context or hotkey.context_fallback, disable any input-source shortcut using Left Control+Left Option+Space.
   - Re-run: parakit doctor";
 
 #[cfg(target_os = "macos")]
@@ -158,8 +158,8 @@ pub(crate) fn macos_failure_help() -> String {
 #[cfg(target_os = "windows")]
 const WINDOWS_HOTKEY_FIX: &str = "fix:
   - Close any application that already owns Ctrl+Space.
-  - Qwen context also uses Ctrl+Alt+Space (press Left Alt; Ctrl+Right Alt+Space is consumed without recording); if that optional chord is busy, Ctrl+Space remains available.
-  - On AltGr layouts, that registration also consumes AltGr+Space. To preserve it, set qwen.context_on_default_hotkey=true (context on Ctrl+Space) or qwen.context_dictations=0. If the daemon is running, use parakit restart to apply the setting.
+  - The optional chord for Qwen context or hotkey.context_fallback is Ctrl+Left Alt+Space. If it is busy, Ctrl+Space remains available.
+  - Registering the optional chord consumes Ctrl+Right Alt+Space and AltGr+Space without recording. To preserve AltGr+Space with Qwen, set qwen.context_on_default_hotkey=true or qwen.context_dictations=0. For other models, set hotkey.context_fallback=false. If the daemon is running, use parakit restart to apply the setting.
   - Re-run: parakit doctor
   - Elevated target apps may still reject paste input from a normal user process.";
 

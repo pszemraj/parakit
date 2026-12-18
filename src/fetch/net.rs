@@ -16,11 +16,11 @@ use indicatif::{HumanBytes, ProgressBar, ProgressDrawTarget, ProgressState, Prog
 use reqwest::blocking::{Client, RequestBuilder};
 use reqwest::header::{
     HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_RANGE, ETAG, IF_RANGE, LAST_MODIFIED, RANGE,
-    USER_AGENT,
+    TRANSFER_ENCODING, USER_AGENT,
 };
-use reqwest::StatusCode;
+use reqwest::{StatusCode, Version};
 use std::fs::{File, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 /// Environment variable overriding the Hugging Face Hub endpoint used by
@@ -218,6 +218,7 @@ fn chain_looks_like_cert_failure(err: &anyhow::Error) -> bool {
 /// * `url` - URL to download.
 /// * `path` - Destination file; appended to if it already exists.
 /// * `bearer` - Bearer token to attach, if any (see [`bearer_for`]).
+/// * `expected_sha` - Digest the caller will verify before publishing the file.
 /// * `quiet` - Hide the terminal download progress bar.
 ///
 /// # Returns
@@ -234,9 +235,17 @@ pub(super) fn download_with_resume(
     url: &str,
     path: &Path,
     bearer: Option<&str>,
+    expected_sha: Option<&str>,
     quiet: bool,
 ) -> Result<()> {
-    with_cert_hint(download_with_resume_inner(client, url, path, bearer, quiet))
+    with_cert_hint(download_with_resume_inner(
+        client,
+        url,
+        path,
+        bearer,
+        expected_sha,
+        quiet,
+    ))
 }
 
 fn download_with_resume_inner(
@@ -244,31 +253,30 @@ fn download_with_resume_inner(
     url: &str,
     path: &Path,
     bearer: Option<&str>,
+    expected_sha: Option<&str>,
     quiet: bool,
 ) -> Result<()> {
     let (mut start, request) = prepare_download_request(client, url, path, bearer)?;
 
     let mut response = request.send().with_context(|| format!("GET {url}"))?;
-    let mut restart = false;
-    match response.status() {
+    let mut resumed = None;
+    let restart = match response.status() {
         StatusCode::OK => {
-            if start > 0 {
-                start = 0;
-            }
+            start = 0;
+            false
         }
         StatusCode::PARTIAL_CONTENT if start > 0 => {
-            restart = content_range_start(response.headers()) != Some(start);
+            resumed = resume_lengths(response.headers(), start);
+            resumed.is_none()
         }
         StatusCode::PARTIAL_CONTENT => {
             bail!("download returned partial content without a range request")
         }
-        StatusCode::RANGE_NOT_SATISFIABLE => {
-            restart = true;
-        }
+        StatusCode::RANGE_NOT_SATISFIABLE => true,
         status => {
             bail!("download failed with HTTP status {status}");
         }
-    }
+    };
     if restart {
         super::remove_if_exists(path)?;
         let _ = super::remove_if_exists(&resume_validator_path(path));
@@ -284,6 +292,27 @@ fn download_with_resume_inner(
         start = 0;
     }
 
+    let total = resumed
+        .map(|(_, total)| total)
+        .or_else(|| response.content_length());
+    // On a close-delimited HTTP/1 response an interrupted transfer looks
+    // exactly like success. Chunked bodies have an explicit end marker.
+    if total.is_none() && expected_sha.is_none() && response.version() < Version::HTTP_2 {
+        let chunked = response
+            .headers()
+            .get_all(TRANSFER_ENCODING)
+            .iter()
+            .next_back()
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.rsplit(',').next())
+            .is_some_and(|coding| coding.trim().eq_ignore_ascii_case("chunked"));
+        anyhow::ensure!(
+            chunked,
+            "cannot verify download completion without Content-Length or chunked transfer encoding. \
+             For a custom URL or repository, supply --sha256"
+        );
+    }
+
     let validator_path = resume_validator_path(path);
     if start == 0 {
         save_resume_validator(&validator_path, response.headers());
@@ -297,9 +326,24 @@ fn download_with_resume_inner(
             .open(path)
             .with_context(|| format!("open {}", path.display()))?
     };
-    let progress = download_progress(start, response.content_length(), quiet);
-    let result =
-        std::io::copy(&mut progress.wrap_read(&mut response), &mut file).and_then(|_| file.flush());
+    let progress = download_progress(start, total, quiet);
+    let mut body = progress.wrap_read(response);
+    let result = (|| -> Result<()> {
+        if let Some((length, total)) = resumed {
+            // A server may cap the requested range. Keep only the bytes it
+            // advertised and leave the validator in place until the final byte.
+            let written = std::io::copy(&mut body.by_ref().take(length), &mut file)?;
+            anyhow::ensure!(
+                written == length && body.read(&mut [0])? == 0,
+                "response body length disagrees with Content-Range"
+            );
+            anyhow::ensure!(start + written == total, "model download incomplete");
+        } else {
+            std::io::copy(&mut body, &mut file)?;
+        }
+        file.flush()?;
+        Ok(())
+    })();
     match result {
         Ok(()) => progress.finish(),
         Err(error) => {
@@ -311,8 +355,7 @@ fn download_with_resume_inner(
     Ok(())
 }
 
-fn download_progress(start: u64, remaining: Option<u64>, quiet: bool) -> ProgressBar {
-    let total = remaining.and_then(|remaining| start.checked_add(remaining));
+fn download_progress(start: u64, total: Option<u64>, quiet: bool) -> ProgressBar {
     let target = if quiet {
         ProgressDrawTarget::hidden()
     } else {
@@ -349,15 +392,22 @@ fn download_progress(start: u64, remaining: Option<u64>, quiet: bool) -> Progres
     progress
 }
 
-fn content_range_start(headers: &HeaderMap) -> Option<u64> {
+// Return the response length and full artifact length for a contiguous resume.
+fn resume_lengths(headers: &HeaderMap, offset: u64) -> Option<(u64, u64)> {
     let value = headers.get(CONTENT_RANGE)?.to_str().ok()?;
     let (unit, range) = value.split_once(' ')?;
     if !unit.eq_ignore_ascii_case("bytes") {
         return None;
     }
-    let (range, _) = range.split_once('/')?;
-    let (start, _) = range.split_once('-')?;
-    start.parse().ok()
+    let (range, total) = range.split_once('/')?;
+    let (first, last) = range.split_once('-')?;
+    let first = first.parse::<u64>().ok()?;
+    let last = last.parse::<u64>().ok()?;
+    let total = total.parse::<u64>().ok()?;
+    if first != offset || first > last || last >= total {
+        return None;
+    }
+    Some((last - first + 1, total))
 }
 
 fn prepare_download_request(
@@ -549,6 +599,9 @@ mod tests {
         for (name, content_range) in [
             ("missing-content-range", None),
             ("mismatched-content-range", Some("bytes 1-3/8")),
+            ("reversed-content-range", Some("bytes 3-2/8")),
+            ("out-of-bounds-content-range", Some("bytes 3-8/8")),
+            ("unknown-content-total", Some("bytes 3-5/*")),
         ] {
             let dir = crate::test_support::fixture_root("parakit-fetch-tests", name);
             std::fs::create_dir_all(&dir).unwrap();
@@ -580,7 +633,7 @@ mod tests {
             });
 
             let client = Client::builder().no_proxy().build().unwrap();
-            download_with_resume(&client, &url, &partial, None, true).unwrap();
+            download_with_resume(&client, &url, &partial, None, None, true).unwrap();
             server.join().unwrap();
 
             assert_eq!(std::fs::read(&partial).unwrap(), b"complete", "{name}");
@@ -596,6 +649,27 @@ mod tests {
                 "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 6-9/10\r\nContent-Length: 4\r\nConnection: close\r\n\r\ntail",
                 b"prefixtail".as_slice(),
                 true,
+            ),
+            (
+                "capped-resume",
+                b"prefix".as_slice(),
+                "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 6-7/10\r\nContent-Length: 2\r\nConnection: close\r\n\r\nta",
+                b"prefixta".as_slice(),
+                false,
+            ),
+            (
+                "short-resume",
+                b"prefix".as_slice(),
+                "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 6-9/10\r\nContent-Length: 2\r\nConnection: close\r\n\r\nta",
+                b"prefixta".as_slice(),
+                false,
+            ),
+            (
+                "overlong-resume",
+                b"prefix".as_slice(),
+                "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 6-7/10\r\nContent-Length: 4\r\nConnection: close\r\n\r\ntail",
+                b"prefixta".as_slice(),
+                false,
             ),
             (
                 "unknown-length-progress",
@@ -633,7 +707,7 @@ mod tests {
             });
 
             let client = Client::builder().no_proxy().build().unwrap();
-            let result = download_with_resume(&client, &url, &partial, None, false);
+            let result = download_with_resume(&client, &url, &partial, None, None, false);
             server.join().unwrap();
             assert_eq!(result.is_ok(), succeeds, "{name}: {result:?}");
             assert_eq!(std::fs::read(&partial).unwrap(), expected, "{name}");

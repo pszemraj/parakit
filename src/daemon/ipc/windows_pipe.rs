@@ -518,15 +518,10 @@ fn read_overlapped_result(
     overlapped: &mut RawOverlapped,
     wait: i32,
 ) -> std::result::Result<PipeReadChunk, u32> {
-    let mut transferred = 0_u32;
-    if unsafe { GetOverlappedResult(pipe.0, overlapped.as_mut_ptr(), &mut transferred, wait) } != 0
-    {
-        return Ok(PipeReadChunk::Complete(transferred as usize));
-    }
-
-    match unsafe { GetLastError() } {
-        ERROR_MORE_DATA => Ok(PipeReadChunk::MoreData(transferred as usize)),
-        err => Err(err),
+    match raw_overlapped_result(pipe, overlapped, wait) {
+        Ok(transferred) => Ok(PipeReadChunk::Complete(transferred as usize)),
+        Err((ERROR_MORE_DATA, transferred)) => Ok(PipeReadChunk::MoreData(transferred as usize)),
+        Err((error, _)) => Err(error),
     }
 }
 
@@ -562,13 +557,22 @@ fn overlapped_result(
     overlapped: &mut RawOverlapped,
     wait: i32,
 ) -> std::result::Result<u32, u32> {
+    raw_overlapped_result(pipe, overlapped, wait).map_err(|(error, _)| error)
+}
+
+// Partial message reads report an error code and a valid transferred byte count.
+fn raw_overlapped_result(
+    pipe: &PipeHandle,
+    overlapped: &mut RawOverlapped,
+    wait: i32,
+) -> std::result::Result<u32, (u32, u32)> {
     let mut transferred = 0_u32;
     if unsafe { GetOverlappedResult(pipe.0, overlapped.as_mut_ptr(), &mut transferred, wait) } != 0
     {
         return Ok(transferred);
     }
 
-    Err(unsafe { GetLastError() })
+    Err((unsafe { GetLastError() }, transferred))
 }
 
 #[repr(C)]

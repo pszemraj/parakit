@@ -47,6 +47,10 @@ fn century_pairs_form_years_without_context_or_threshold_bypasses() {
                     "In 2026 a new era began.",
                 ),
                 ("In twenty twenty six am I ready?", "In 2026 am I ready?"),
+                (
+                    "In twenty twenty six /work/five/files.",
+                    "In 2026 /work/five/files.",
+                ),
                 ("In twenty twenty six us too.", "In 2026 us too."),
                 ("May twenty sixth twenty twenty six.", "May 26th 2026."),
                 (
@@ -107,7 +111,14 @@ fn following_time_and_measurement_units_block_year_joining() {
         "Until nineteen thirty PM.",
         "Until nineteen thirty p.m.",
         "Until nineteen thirty AM.",
+        "Until nineteen thirty AM/PM.",
+        "Until nineteen thirty p.m./UTC.",
         "Use twenty twenty six GB.",
+        "Use twenty twenty six GB/s.",
+        "The speed was twenty twenty five km/h.",
+        "The speed was twenty twenty five-km/h.",
+        "Use twenty twenty five kW.h.",
+        "Use twenty thirty ft.lbs.",
         "Use twenty twenty six MB.",
         "Use twenty twenty six Hz.",
         "Use twenty twenty six gigabytes.",
@@ -135,8 +146,15 @@ fn following_time_and_measurement_units_block_year_joining() {
         let input = format!("In twenty twenty six {noun}.");
         assert_eq!(cleaner.clean_text(&input), format!("In 2026 {noun}."));
     }
-    // Abbreviations that double as names, honorifics, or initialisms are not units.
     for (input, expected) in [
+        ("We need twenty five-MB/s links.", "We need 25-MB/s links."),
+        (
+            "Set a one hundred twenty-km/h limit.",
+            "Set a 120-km/h limit.",
+        ),
+        ("Open archive-five-MB/s.", "Open archive-five-MB/s."),
+        ("In twenty twenty five ft.com grew.", "In 2025 ft.com grew."),
+        // Abbreviations that double as names, honorifics, or initialisms are not units.
         (
             "In twenty nineteen Ma moved in with us.",
             "In 2019 Ma moved in with us.",
@@ -184,6 +202,14 @@ fn dates_and_identifier_words_follow_the_number_threshold() {
                 },
             ),
             ("Q five.", if threshold <= 5.0 { "Q5." } else { "Q five." }),
+            (
+                "I have eight B three hundred s.",
+                if threshold <= 8.0 {
+                    "I have 8 B300s."
+                } else {
+                    "I have eight B300s."
+                },
+            ),
             (
                 "April first, twenty twenty four.",
                 if threshold <= 1.0 {
@@ -239,12 +265,29 @@ fn calendar_and_identifier_renderers_have_independent_controls() {
         cleaner.clean_text("Q 5 of twenty twenty six."),
         "Q5 of 2026."
     );
+    assert_eq!(cleaner.clean_text("Use 8 B 300 s."), "Use 8 B300s.");
+    assert_eq!(
+        cleaner.clean_text("Use eight B three hundred s."),
+        "Use eight B three hundred s."
+    );
+    assert_eq!(
+        cleaner.clean_text("Use eight B three hundreds."),
+        "Use eight B three hundreds."
+    );
 
     let disabled = HashSet::from(["numeric-identifiers".to_string()]);
     let cleaner = build_cleaner_for_test(CleaningProfile::Safe, false, &disabled, &[]);
     assert_eq!(
         cleaner.clean_text("Q five of twenty twenty six."),
         "Q 5 of 2026."
+    );
+    assert_eq!(
+        cleaner.clean_text("Use eight B three hundred s."),
+        "Use 8 B 300 s."
+    );
+    assert_eq!(
+        cleaner.clean_text("Use eight B three hundreds."),
+        "Use 8 B three hundreds."
     );
 
     let disabled = HashSet::from(["calendar-years".to_string()]);

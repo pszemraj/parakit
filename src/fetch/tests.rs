@@ -525,6 +525,13 @@ fn read_request_headers(stream: &mut impl Read) -> Vec<u8> {
 }
 
 fn serve_model_once(body: &'static [u8]) -> (String, std::thread::JoinHandle<String>) {
+    serve_model_response(body, true)
+}
+
+fn serve_model_response(
+    body: &'static [u8],
+    send_length: bool,
+) -> (String, std::thread::JoinHandle<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let handle = std::thread::spawn(move || {
@@ -535,13 +542,17 @@ fn serve_model_once(body: &'static [u8]) -> (String, std::thread::JoinHandle<Str
         } else {
             "200 OK"
         };
-        write!(
-            stream,
-            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nETag: \"revision-2\"\r\nConnection: close\r\n\r\n",
-            body.len()
+        let length = if send_length {
+            format!("Content-Length: {}\r\n", body.len())
+        } else {
+            String::new()
+        };
+        let mut response = format!(
+            "HTTP/1.1 {status}\r\n{length}ETag: \"revision-2\"\r\nConnection: close\r\n\r\n"
         )
-        .unwrap();
-        stream.write_all(body).unwrap();
+        .into_bytes();
+        response.extend_from_slice(body);
+        stream.write_all(&response).unwrap();
         request_text
     });
     (format!("http://{address}/model.gguf"), handle)
@@ -747,28 +758,39 @@ fn source_rebuild_waits_for_destination_transaction_and_rechecks_cache() {
 }
 
 #[test]
-fn explicit_checksum_mismatch_fails_after_one_download() {
-    let dir = crate::test_support::fixture_root("parakit-fetch-tests", "sha-mismatch");
+fn only_publish_complete_downloads_or_a_verified_close_delimited_body() {
+    let dir = crate::test_support::fixture_root("parakit-fetch-tests", "download-completion");
     let dest = dir.join("model.gguf");
-    let (url, server) = serve_model_once(b"changed-model");
-    let options = FetchOptions {
-        force: false,
-        quiet: true,
-        verbose: false,
-        source: FetchSource::Url {
-            url: url.clone(),
-            sha256: Some("0".repeat(64)),
-        },
-    };
     let client = Client::builder().no_proxy().build().unwrap();
-
-    let error = download_and_verify(&options, &client, &url, &dest, None, Some(&"0".repeat(64)))
-        .unwrap_err();
-    let request = server.join().unwrap();
-
-    assert!(error.to_string().contains("checksum mismatch"));
-    assert!(request.starts_with("GET "));
-    assert!(!dest.exists());
+    let body = b"changed-model";
+    let digest = crate::checksum::hex_digest(&Sha256::digest(body));
+    for (send_length, sha256, error) in [
+        (true, Some("0".repeat(64)), Some("checksum mismatch")),
+        (false, None, Some("--sha256")),
+        (false, Some("0".repeat(64)), Some("checksum mismatch")),
+        (false, Some(digest), None),
+    ] {
+        let (url, server) = serve_model_response(body, send_length);
+        let options = FetchOptions {
+            force: false,
+            quiet: true,
+            verbose: false,
+            source: FetchSource::Url {
+                url: url.clone(),
+                sha256: sha256.clone(),
+            },
+        };
+        let result = download_and_verify(&options, &client, &url, &dest, None, sha256.as_deref());
+        assert!(server.join().unwrap().starts_with("GET "));
+        if let Some(message) = error {
+            let err = result.unwrap_err();
+            assert!(err.to_string().contains(message), "{err:#}");
+            assert!(!dest.exists());
+        } else {
+            result.unwrap();
+            assert_eq!(std::fs::read(&dest).unwrap(), body);
+        }
+    }
 }
 
 #[test]

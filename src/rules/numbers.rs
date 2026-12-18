@@ -1,6 +1,6 @@
 //! Parse original numeric spans, classify them, then render without re-reading output.
 
-use super::number_words::{horizontal_gap, number_word, scale, zero_alias};
+use super::number_words::{horizontal_gap, is_compound_unit, number_word, scale, zero_alias};
 use std::borrow::Cow;
 use std::ops::Range;
 use text2num::{find_numbers, Language, Token};
@@ -73,6 +73,63 @@ pub(super) struct Replacement {
     pub(super) kind: NumberKind,
 }
 
+fn tokenize(input: &str) -> Vec<NumberToken<'_>> {
+    // Find opaque spans separately. Trying these alternatives at every ordinary
+    // token would repeatedly scan the rest of a space-free transcript.
+    // Dotted names need more than an initial on at least one side, leaving
+    // decimals, versions and p.m. to the number parser.
+    let opaque = regex_static!(
+        concat!(
+            r"[^\s,;/\\]*[/\\]\S*|",
+            r"[^\s,;/\\]*(?:@|\.[A-Za-z]{2}|[A-Za-z]{2}\.[A-Za-z])[^\s,;/\\]*"
+        ),
+        "numeric path, URL, email and dotted name regex"
+    );
+    let plain = regex_static!(
+        r"[A-Za-z]+|[0-9]+(?:\.[0-9]+)*|[^\t ]",
+        "numeric token regex"
+    );
+    let mut tokens = Vec::new();
+    let mut push = |start, end| {
+        let text: &str = &input[start..end];
+        tokens.push(NumberToken {
+            text,
+            lowercase: text.to_ascii_lowercase(),
+            start,
+            end,
+        });
+    };
+    let mut cursor = 0;
+    for mut span in opaque
+        .find_iter(input)
+        .map(|m| m.range())
+        .chain(std::iter::once(input.len()..input.len()))
+    {
+        // In "twenty five-MB/s" only the unit belongs to the opaque span.
+        // Require a numeric prefix so paths like "archive-five-MB/s" stay whole.
+        if let Some((amount, unit)) = input[span.clone()].rsplit_once('-') {
+            if is_compound_unit(unit)
+                && amount
+                    .trim_start_matches(['(', '[', '"'])
+                    .split('-')
+                    .all(|part| {
+                        number_word(&part.to_ascii_lowercase()) || part.parse::<f64>().is_ok()
+                    })
+            {
+                span.start += amount.len() + 1;
+            }
+        }
+        for token in plain.find_iter(&input[cursor..span.start]) {
+            push(cursor + token.start(), cursor + token.end());
+        }
+        if !span.is_empty() {
+            push(span.start, span.end);
+        }
+        cursor = span.end;
+    }
+    tokens
+}
+
 /// Classify and render enabled numeric types without re-reading rendered text.
 ///
 /// # Arguments
@@ -90,19 +147,7 @@ pub(super) fn normalize<'a>(
     threshold: f64,
     enabled: &[NumberKind],
 ) -> (Cow<'a, str>, Vec<(NumberKind, usize)>) {
-    let re = regex_static!(
-        r"[A-Za-z]+|[0-9]+(?:\.[0-9]+)*|[^\t ]",
-        "numeric token regex"
-    );
-    let tokens: Vec<_> = re
-        .find_iter(input)
-        .map(|found| NumberToken {
-            text: found.as_str(),
-            lowercase: found.as_str().to_ascii_lowercase(),
-            start: found.start(),
-            end: found.end(),
-        })
-        .collect();
+    let tokens = tokenize(input);
     if tokens.is_empty() {
         return (Cow::Borrowed(input), Vec::new());
     }
@@ -297,8 +342,8 @@ pub(super) fn normalize<'a>(
     // Literal dotted versions need no f64 value to compact a prefix.
     for (at, token) in tokens.iter().enumerate().skip(1) {
         let stem = &tokens[at - 1];
-        if token.text.starts_with(|ch: char| ch.is_ascii_digit())
-            && token.text.contains('.')
+        if token.text.contains('.')
+            && super::number_versions::literal(token.text)
             && !spans
                 .iter()
                 .any(|next| next.start == at + 1 && !next.ordinal)
@@ -390,9 +435,31 @@ pub(super) fn identifier_stem(input: &str, tokens: &[NumberToken<'_>], start: us
             || stem.text.len() == 1
                 && stem.text.bytes().all(|byte| byte.is_ascii_uppercase())
                 && !matches!(stem.text, "A" | "I"))
-            && stem.end <= tokens[start].start
-            && horizontal_gap(input, stem.end, tokens[start].start)
+            && identifier_boundary(input, tokens, start)
     }
+}
+
+/// Check the boundaries shared by ordinary stems and counted plural identifiers.
+///
+/// # Arguments
+/// * `input` - Original transcript text.
+/// * `tokens` - Original tokens and byte boundaries.
+/// * `start` - Index of the number after the possible stem.
+///
+/// # Returns
+/// Whether the prefix can join the following number without consuming an
+/// attached suffix of a preceding number, such as `5A` or `5H`.
+///
+/// # Panics
+/// Panics if `start` is zero or the token boundaries do not index the input.
+pub(super) fn identifier_boundary(input: &str, tokens: &[NumberToken<'_>], start: usize) -> bool {
+    let stem = &tokens[start - 1];
+    let attached_suffix = start >= 2
+        && tokens[start - 2].end == stem.start
+        && super::number_versions::literal(tokens[start - 2].text);
+    !attached_suffix
+        && stem.end <= tokens[start].start
+        && horizontal_gap(input, stem.end, tokens[start].start)
 }
 
 /// Parse a token range in pieces between protected ranges, so a greedy span

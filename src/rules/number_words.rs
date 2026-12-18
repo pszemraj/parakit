@@ -45,15 +45,39 @@ pub(super) fn list_joiner(tokens: &[NumberToken<'_>], start: usize, end: usize) 
     }
 }
 
+/// # Arguments
+/// * `tokens` - Original numeric tokens.
+/// * `end` - Exclusive end of the quantity.
+///
 /// # Returns
-/// Whether a word names a time, measurement, or currency unit.
+/// Index of the label after a quantity and its optional connecting hyphen.
+pub(super) fn suffix_start(tokens: &[NumberToken<'_>], end: usize) -> usize {
+    end + usize::from(tokens.get(end).is_some_and(|token| token.text == "-"))
+}
+
+/// # Returns
+/// Whether the leading label names a time, measurement, currency, or size unit.
 ///
 /// # Panics
 /// Panics only if the built-in unit regex cannot compile.
 pub(super) fn is_unit(word: &str) -> bool {
+    let word = word.split_once('/').map_or(word, |(label, _)| label);
+    unit_name(word) || is_compound_unit(word)
+}
+
+/// # Returns
+/// Whether both parts of an opaque label name a measurement, as in MB/s or kW.h.
+pub(super) fn is_compound_unit(word: &str) -> bool {
+    let word = word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '"']);
+    word.split_once(['/', '.']).is_some_and(|(left, right)| {
+        unit_name(left) && (matches!(right, "s" | "h" | "m" | "m2" | "m3") || unit_name(right))
+    })
+}
+
+fn unit_name(word: &str) -> bool {
     // Single letters also name identifiers, so this vocabulary requires
-    // explicit unit words or multi-letter abbreviations. K/M/B sizes have
-    // their own classification. Abbreviations that are also everyday words
+    // explicit unit words or multi-letter abbreviations, besides K/M/B sizes.
+    // Abbreviations that are also everyday words
     // or initialisms (ma, MA, PB, MV, KV) are left out so they cannot block a year.
     let unit = regex_static!(
         concat!(
@@ -64,7 +88,9 @@ pub(super) fn is_unit(word: &str) -> bool {
         ),
         "numeric unit regex must compile"
     );
-    unit.is_match(word) || is_calendar_unit(&word.to_ascii_lowercase())
+    matches!(word, "K" | "M" | "B")
+        || unit.is_match(word)
+        || is_calendar_unit(&word.to_ascii_lowercase())
 }
 
 /// # Returns

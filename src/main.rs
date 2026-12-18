@@ -31,12 +31,13 @@ use std::ffi::OsString;
 use std::io::Write as _;
 use std::sync::OnceLock;
 
-/// Startup behavior selected by the internal restart marker.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LaunchMode {
-    Initial,
-    Restart,
-    RestartWithPreflight,
+const RESTART_PREFLIGHT: &str = "--restart-preflight";
+
+/// Strip the private prefix before parsing or replaying the original arguments.
+fn launch_args() -> (bool, impl Iterator<Item = OsString>) {
+    let mut args = std::env::args_os().skip(1).peekable();
+    let restarting = args.next_if(|arg| arg == RESTART_PREFLIGHT).is_some();
+    (restarting, args)
 }
 
 fn launch_environment() -> &'static [(OsString, OsString)] {
@@ -55,19 +56,10 @@ fn main() {
         unsafe { SetErrorMode(THREAD_ERROR_MODE(GetErrorMode()) | SEM_FAILCRITICALERRORS) };
     }
 
-    let launch = match std::env::var_os(daemon::ipc::RESTART_ENV) {
-        None => LaunchMode::Initial,
-        Some(value) if value == daemon::ipc::RESTART_PREFLIGHT => LaunchMode::RestartWithPreflight,
-        Some(_) => LaunchMode::Restart,
-    };
-    if launch != LaunchMode::Initial {
-        // No threads have started yet. Keep the marker local to this launch.
-        std::env::remove_var(daemon::ipc::RESTART_ENV);
-    }
     // Capture the environment before applying native defaults or starting threads.
     let _ = launch_environment();
     unsafe { parakit::inference::initialize_crispasr_runtime_defaults() };
-    if let Err(err) = app::run(launch) {
+    if let Err(err) = app::run() {
         // A reader that stops early, as in `parakit status | head -1`, ends the
         // command normally.
         if err.is::<parakit::output::StdoutClosed>() {

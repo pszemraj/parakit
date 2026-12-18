@@ -5,9 +5,7 @@
 /// # Panics
 /// Reports a build error when IBus development files or a C compiler are missing.
 pub(crate) fn build() {
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux")
-        || std::env::var_os("CARGO_FEATURE_IBUS").is_none()
-    {
+    if !super::target_is_linux() || std::env::var_os("CARGO_FEATURE_IBUS").is_none() {
         return;
     }
     let library = pkg_config::Config::new().probe("ibus-1.0").expect(

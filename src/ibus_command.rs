@@ -19,28 +19,30 @@ pub(crate) struct IbusCli {
 /// Registration and inspection operations for the IBus-managed engine.
 #[derive(Subcommand, Debug)]
 enum IbusCommand {
-    /// Install Parakit's component XML; the system directory needs administrator privileges.
+    /// Register Parakit's IBus component.
+    ///
+    /// Writes parakit.xml. The system directory requires administrator privileges.
     Install {
         /// Directory scanned by ibus-daemon for component XML files.
-        #[arg(long, default_value = DEFAULT_COMPONENT_DIR)]
+        #[arg(long, value_name = "DIR", default_value = DEFAULT_COMPONENT_DIR)]
         component_dir: PathBuf,
         /// XKB keyboard layout used while the Parakit input source is selected.
         #[arg(long, default_value = "us")]
         layout: String,
         /// Optional XKB variant of the selected keyboard layout.
-        #[arg(long, default_value = "")]
+        #[arg(long, default_value = "", hide_default_value = true)]
         variant: String,
     },
     /// Remove only Parakit's component XML.
     Uninstall {
         /// Directory containing Parakit's component XML.
-        #[arg(long, default_value = DEFAULT_COMPONENT_DIR)]
+        #[arg(long, value_name = "DIR", default_value = DEFAULT_COMPONENT_DIR)]
         component_dir: PathBuf,
     },
-    /// Report component registration and the current IBus connection and input source.
+    /// Show registration, connection and input source (default).
     Status {
         /// Directory containing Parakit's component XML.
-        #[arg(long, default_value = DEFAULT_COMPONENT_DIR)]
+        #[arg(long, value_name = "DIR", default_value = DEFAULT_COMPONENT_DIR)]
         component_dir: PathBuf,
     },
 }

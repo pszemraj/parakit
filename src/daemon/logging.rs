@@ -103,34 +103,36 @@ impl Logger {
             return;
         }
 
-        let _ = writeln!(anstream::stdout(), "{}", paint("parakit", AnsiColor::Cyan));
+        let mut out = anstream::stdout();
+        let _ = writeln!(
+            out,
+            "{} {}",
+            paint("parakit", AnsiColor::Cyan),
+            build_info::PACKAGE_VERSION
+        );
+        let width = if self.is_verbose() { 8 } else { 6 };
+        let mut field = |label: &str, value: &str| {
+            let _ = writeln!(out, "  {label:<width$} {value}");
+        };
         let daemon = info.daemon;
-        let _ = writeln!(anstream::stdout(), "  model: {}", daemon.model_name);
-        let _ = writeln!(anstream::stdout(), "  dtype: {}", daemon.dtype);
-        let _ = writeln!(anstream::stdout(), "  mic:   {}", info.mic.name);
+        field("model:", &daemon.model_name);
+        field("dtype:", &daemon.dtype);
+        field("mic:", &info.mic.name);
         if self.is_verbose() {
             for line in info.mic.detail_lines() {
-                let _ = writeln!(anstream::stdout(), "  audio: {line}");
+                field("audio:", &line);
             }
-            let _ = writeln!(anstream::stdout(), "  path:  {}", info.model_path.display());
-            let _ = writeln!(anstream::stdout(), "  rules: {}", daemon.cleaning_summary);
-            let _ = writeln!(
-                anstream::stdout(),
-                "  sounds: {}",
-                if daemon.sounds_on { "on" } else { "off" }
-            );
-            let _ = writeln!(
-                anstream::stdout(),
-                "  logging: {}",
-                daemon.log_summary.as_deref().unwrap_or("off")
-            );
-            let _ = writeln!(anstream::stdout(), "  insert: {}", info.insertion);
-            let _ = writeln!(anstream::stdout(), "  threads: {}", daemon.threads);
-            let _ = writeln!(anstream::stdout(), "  backend: {}", daemon.backend);
-            let _ = writeln!(anstream::stdout(), "  device: {}", daemon.device);
-            let _ = writeln!(anstream::stdout(), "  build:");
+            field("path:", &info.model_path.to_string_lossy());
+            field("rules:", &daemon.cleaning_summary);
+            field("sounds:", if daemon.sounds_on { "on" } else { "off" });
+            field("logging:", daemon.log_summary.as_deref().unwrap_or("off"));
+            field("insert:", &info.insertion);
+            field("threads:", &daemon.threads.to_string());
+            field("backend:", &daemon.backend);
+            field("device:", &daemon.device);
+            let _ = writeln!(out, "  build:");
             for line in build_info::diagnostic_lines() {
-                let _ = writeln!(anstream::stdout(), "    {line}");
+                let _ = writeln!(out, "    {line}");
             }
         }
     }
@@ -237,79 +239,4 @@ fn paint(text: impl Display, color: AnsiColor) -> String {
 
 #[cfg(test)]
 #[path = "logging_tests.rs"]
-mod feedback_tests;
-
-#[cfg(all(test, target_os = "linux"))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn closed_terminal_does_not_stop_runtime_logging() {
-        const CHILD: &str = "PARAKIT_CLOSED_TERMINAL_LOGGER_CHILD";
-        if std::env::var_os(CHILD).is_some() {
-            crate::test_support::disconnect_test_terminal();
-            std::thread::spawn(|| {
-                let mic = MicInfo {
-                    name: "test microphone".into(),
-                    input_rate: 16_000,
-                    channels: 1,
-                    sample_format: "f32".into(),
-                    source_id: None,
-                    resampling: false,
-                    config_note: None,
-                };
-                let daemon = DaemonInfo {
-                    pid: std::process::id(),
-                    model_name: "test.gguf".into(),
-                    model_preset: None,
-                    qwen_language: None,
-                    qwen_max_new_tokens: None,
-                    cohere_language: None,
-                    cohere_transcript_mode: None,
-                    dtype: "Q8_0".into(),
-                    mic_summary: mic.summary(),
-                    cleaning_summary: "off".into(),
-                    sounds_on: false,
-                    log_summary: None,
-                    threads: 1,
-                    backend: "test".into(),
-                    device: "cpu".into(),
-                    paste_mode: "standard",
-                    hotkey_backend_label: None,
-                };
-                for level in [LogLevel::Quiet, LogLevel::Normal, LogLevel::Verbose] {
-                    let log = Logger::new(level);
-                    log.warn("focus changed before insertion");
-                    log.error("model reload failed");
-                    log.line("continuing dictation");
-                    log.verbose("diagnostic");
-                    log.banner(BannerInfo {
-                        daemon: &daemon,
-                        model_path: Path::new("target/tmp/test.gguf"),
-                        mic: &mic,
-                        insertion: "off".into(),
-                    });
-                    log.ready(false);
-                    log.mic_changed(&mic);
-                    log.transcribing(1.0, 1.0);
-                    log.transcript("first", "First", Duration::ZERO);
-                    log.transcript("next dictation", "next dictation", Duration::ZERO);
-                }
-            })
-            .join()
-            .expect("terminal write failures must not kill the worker");
-            // The test harness itself prints through panicking std macros.
-            std::process::exit(0);
-        }
-
-        let status = crate::test_support::exact_test_command(
-            "daemon::logging::tests::closed_terminal_does_not_stop_runtime_logging",
-        )
-        .arg("--quiet")
-        .env(CHILD, "1")
-        .output()
-        .unwrap()
-        .status;
-        assert!(status.success(), "closed-terminal worker exited: {status}");
-    }
-}
+mod tests;

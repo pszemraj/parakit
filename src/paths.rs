@@ -1,8 +1,6 @@
-//! Environment-driven path helpers shared by the config, cache, and daemon paths.
+//! XDG base directories shared by the config, cache and daemon paths.
 
-#[cfg(not(target_os = "windows"))]
-use anyhow::Context;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::path::PathBuf;
 
 /// Return the XDG-style cache base used by Unix-like parakit paths.
@@ -14,18 +12,12 @@ use std::path::PathBuf;
 /// # Errors
 ///
 /// Returns an error if no usable home directory is available.
-#[cfg(not(target_os = "windows"))]
 pub fn xdg_cache_base() -> Result<PathBuf> {
     xdg_base("XDG_CACHE_HOME", ".cache")
 }
 
 /// Resolve an XDG-style base directory: the named environment variable when
 /// set and non-empty, otherwise `$HOME/<fallback_subdir>`.
-///
-/// Shared by [`xdg_cache_base`] and the config-path resolution in
-/// `config.rs` (`config_path_with_override`, which calls
-/// `xdg_base("XDG_CONFIG_HOME", ".config")`), which are otherwise identical
-/// apart from the variable name and fallback subdirectory.
 ///
 /// # Arguments
 ///
@@ -41,7 +33,6 @@ pub fn xdg_cache_base() -> Result<PathBuf> {
 /// # Errors
 ///
 /// Returns an error if `env_var` does not supply the base and `HOME` is unset or empty.
-#[cfg(not(target_os = "windows"))]
 pub fn xdg_base(env_var: &str, fallback_subdir: &str) -> Result<PathBuf> {
     resolve_xdg_base(
         std::env::var_os(env_var),
@@ -68,7 +59,6 @@ pub fn xdg_base(env_var: &str, fallback_subdir: &str) -> Result<PathBuf> {
 /// # Errors
 ///
 /// Returns an error if `xdg` is unset or empty and `home` is unset or empty.
-#[cfg(not(target_os = "windows"))]
 fn resolve_xdg_base(
     xdg: Option<std::ffi::OsString>,
     home: Option<std::ffi::OsString>,
@@ -84,34 +74,7 @@ fn resolve_xdg_base(
     Ok(PathBuf::from(home).join(fallback_subdir))
 }
 
-/// Resolve an optional explicit path override without reading the environment.
-///
-/// # Arguments
-///
-/// * `var_name` - Environment variable named in an empty-value error.
-/// * `raw` - Already-read variable value; non-Unicode paths are preserved.
-///
-/// # Returns
-///
-/// The configured path, or `None` when the variable is unset.
-///
-/// # Errors
-///
-/// Returns an error when the variable is set to an empty value.
-pub fn non_empty_env_path(
-    var_name: &str,
-    raw: Option<std::ffi::OsString>,
-) -> Result<Option<PathBuf>> {
-    let Some(raw) = raw else {
-        return Ok(None);
-    };
-    if raw.is_empty() {
-        anyhow::bail!("{var_name} is set but empty");
-    }
-    Ok(Some(PathBuf::from(raw)))
-}
-
-#[cfg(all(test, not(target_os = "windows")))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::ffi::OsString;

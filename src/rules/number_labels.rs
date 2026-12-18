@@ -1,6 +1,6 @@
 //! Century-pair years over the original numeric spans.
 
-use super::number_words::{horizontal_gap, is_unit, zero_alias};
+use super::number_words::{horizontal_gap, is_unit, suffix_start, zero_alias};
 use super::numbers::{NumberKind, NumberSpan, NumberToken, Replacement};
 
 /// Propose century-pair years independently of surrounding prose or thresholds.
@@ -51,9 +51,11 @@ pub(super) fn classify(
                 && tail.text.len() == 1
                 && horizontal_gap(input, tokens[century.end - 1].end, between[0].start)
                 && horizontal_gap(input, between[0].end, tokens[tail.start].start);
-            let suffix =
-                tail.end + usize::from(tokens.get(tail.end).is_some_and(|token| token.text == "-"));
-            if (!plain && !zero) || unit_after(tokens, tail.end) || meridiem_after(tokens, suffix) {
+            let suffix = suffix_start(tokens, tail.end);
+            if (!plain && !zero)
+                || tokens.get(suffix).is_some_and(|next| is_unit(next.text))
+                || meridiem_after(tokens, suffix)
+            {
                 return None;
             }
             Some(Replacement {
@@ -73,17 +75,17 @@ fn integer(number: &NumberSpan) -> bool {
         && number.text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-fn unit_after(tokens: &[NumberToken<'_>], end: usize) -> bool {
-    let end = end + usize::from(tokens.get(end).is_some_and(|token| token.text == "-"));
-    tokens
-        .get(end)
-        .is_some_and(|next| is_unit(next.text) || matches!(next.text, "K" | "M" | "B"))
-}
-
 fn meridiem_after(tokens: &[NumberToken<'_>], end: usize) -> bool {
     tokens.get(end).is_some_and(|next| {
-        next.text == "AM"
-            || next.lowercase == "pm"
+        let label = next
+            .text
+            .split_once('/')
+            .map_or(next.text, |(label, _)| label);
+        let dotted = label.trim_end_matches('.');
+        label == "AM"
+            || label.eq_ignore_ascii_case("pm")
+            || dotted.eq_ignore_ascii_case("a.m")
+            || dotted.eq_ignore_ascii_case("p.m")
             || matches!(next.lowercase.as_str(), "a" | "p")
                 && tokens.get(end + 1).is_some_and(|token| token.text == ".")
                 && tokens

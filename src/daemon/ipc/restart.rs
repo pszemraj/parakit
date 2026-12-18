@@ -1,6 +1,7 @@
 //! Serialize stop and restart requests and relaunch from the daemon's original command line.
 
-use super::{CommandOutcome, IpcResponse, IPC_MAX_MESSAGE_SIZE, RESTART_ENV, RESTART_PREFLIGHT};
+use super::{CommandOutcome, IpcResponse, IPC_MAX_MESSAGE_SIZE};
+use crate::RESTART_PREFLIGHT;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::env;
@@ -11,7 +12,19 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-const PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(5);
+const STANDARD_PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(5);
+/// A macOS client can be talking to a Metal daemon even in a CPU-only build.
+pub(super) const MAX_PREFLIGHT_TIMEOUT: Duration = if cfg!(target_os = "macos") {
+    Duration::from_secs(20)
+} else {
+    STANDARD_PREFLIGHT_TIMEOUT
+};
+// Only a Metal daemon needs extra time for cold shader compilation.
+const PREFLIGHT_TIMEOUT: Duration = if cfg!(feature = "metal") {
+    MAX_PREFLIGHT_TIMEOUT
+} else {
+    STANDARD_PREFLIGHT_TIMEOUT
+};
 // Allow for JSON escaping when including the diagnostic in the IPC response.
 const PREFLIGHT_ERROR_CHARS: usize = 4096;
 
@@ -42,8 +55,9 @@ impl ProcessControl {
     ///
     /// Process control state with no pending shutdown.
     pub(super) fn new() -> Self {
+        let (_, args) = crate::launch_args();
         Self {
-            launch: replacement_command(),
+            launch: replacement_command(std::iter::once(RESTART_PREFLIGHT.into()).chain(args)),
             pending: None,
             quantizing: false,
         }
@@ -222,7 +236,7 @@ pub(crate) fn report_preflight(error: Option<&anyhow::Error>) -> Result<()> {
         .context("send replacement daemon preflight")
 }
 
-fn replacement_command() -> Result<Command> {
+fn replacement_command(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Command> {
     // Resolve the path before an upgrade can replace the executable on disk.
     let exe = env::current_exe().context("locate the original daemon executable")?;
     let cwd = env::current_dir().context("read the original daemon working directory")?;
@@ -240,7 +254,7 @@ fn replacement_command() -> Result<Command> {
     };
     let mut command = Command::new(exe);
     command
-        .args(env::args_os().skip(1))
+        .args(args)
         .current_dir(cwd)
         .env_clear()
         .envs(
@@ -248,7 +262,6 @@ fn replacement_command() -> Result<Command> {
                 .iter()
                 .map(|(key, value)| (key, value)),
         )
-        .env(RESTART_ENV, RESTART_PREFLIGHT)
         .stderr(stderr.map(Stdio::from).unwrap_or_else(|_| Stdio::inherit()))
         .stdin(Stdio::null());
 
@@ -271,6 +284,21 @@ fn replacement_command() -> Result<Command> {
 mod tests {
     use super::*;
 
+    #[cfg(all(target_os = "macos", feature = "metal"))]
+    #[test]
+    fn preflight_accepts_a_reply_after_the_standard_timeout() {
+        let (reader, mut writer) = io::pipe().unwrap();
+        let reply = thread::spawn(move || {
+            thread::sleep(Duration::from_secs(6));
+            let mut encoded = serde_json::to_vec(&PreflightReply::Ready).unwrap();
+            encoded.push(b'\n');
+            writer.write_all(&encoded).unwrap();
+        });
+        let result = receive_preflight(reader);
+        reply.join().unwrap();
+        result.unwrap();
+    }
+
     #[test]
     fn replacement_uses_the_original_launch_context() {
         const ROLE: &str = "PARAKIT_TEST_RESTART_LAUNCH";
@@ -280,7 +308,6 @@ mod tests {
                 writeln!(io::stderr(), "replacement diagnostics").unwrap();
                 assert_eq!(env::var("OMP_NUM_THREADS").as_deref(), Ok("2"));
                 assert!(env::var_os("OMP_WAIT_POLICY").is_none());
-                assert_eq!(env::var(RESTART_ENV).as_deref(), Ok(RESTART_PREFLIGHT));
                 let expected = std::path::PathBuf::from(env::var_os(DIRECTORY).unwrap());
                 assert_eq!(
                     env::current_dir().unwrap().canonicalize().unwrap(),
@@ -298,14 +325,12 @@ mod tests {
                     env::set_var("OMP_NUM_THREADS", "8");
                     env::set_var("OMP_WAIT_POLICY", "PASSIVE");
                 }
-                let mut command = replacement_command().unwrap();
-                assert_eq!(
-                    command
-                        .get_args()
-                        .map(std::ffi::OsStr::to_os_string)
-                        .collect::<Vec<_>>(),
-                    env::args_os().skip(1).collect::<Vec<_>>()
-                );
+                let launch = ProcessControl::new().launch.unwrap();
+                let mut args = launch.get_args();
+                assert_eq!(args.next().unwrap(), RESTART_PREFLIGHT);
+                assert!(args.eq(env::args_os().skip(1)));
+                // The test harness stands in for the daemon and accepts only its own arguments.
+                let mut command = replacement_command(env::args_os().skip(1)).unwrap();
                 assert!(command
                     .get_envs()
                     .any(|(key, value)| key == "OMP_NUM_THREADS"

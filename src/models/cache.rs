@@ -7,9 +7,6 @@ use anyhow::Result;
 use directories::BaseDirs;
 use std::path::{Path, PathBuf};
 
-/// Environment variable that overrides the platform model cache directory.
-pub const MODELS_DIR_ENV: &str = "PARAKIT_MODELS_DIR";
-
 /// Verify that a model path names a regular file.
 ///
 /// This check is shared by `parakit start`, which must reject an explicit bad
@@ -31,7 +28,10 @@ pub fn validate_model_file(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Return the platform cache directory that holds parakit model files.
+/// Resolve the selected model cache directory.
+///
+/// # Arguments
+/// * `override_dir` - Explicit cache root, or `None` for the platform default.
 ///
 /// # Returns
 ///
@@ -41,11 +41,9 @@ pub fn validate_model_file(path: &Path) -> Result<()> {
 ///
 /// Returns an error if the operating system does not expose a usable user
 /// cache or local-data directory.
-pub fn models_dir() -> Result<PathBuf> {
-    if let Some(path) =
-        crate::paths::non_empty_env_path(MODELS_DIR_ENV, std::env::var_os(MODELS_DIR_ENV))?
-    {
-        return Ok(path);
+pub fn models_dir(override_dir: Option<&Path>) -> Result<PathBuf> {
+    if let Some(dir) = override_dir {
+        return Ok(dir.to_owned());
     }
 
     #[cfg(target_os = "windows")]

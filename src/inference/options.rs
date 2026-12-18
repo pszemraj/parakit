@@ -1,90 +1,119 @@
 //! Backend-specific inference controls and readiness option restoration.
 
 use super::session::OwnedSession;
-use crate::models::cohere::CohereOptions;
-use crate::models::qwen::{QwenOptions, DEFAULT_MAX_NEW_TOKENS};
-use crate::models::BackendFamily;
+use crate::models::cohere::TranscriptMode;
+use crate::models::{BackendFamily, Language};
 use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
 
-/// Inference controls grouped by the backend that consumes them.
-#[derive(Clone, Debug, Default, PartialEq)]
+const DEFAULT_MAX_NEW_TOKENS: usize = 512;
+
+/// Requested inference controls. Only the active backend's controls reach CrispASR.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct InferenceOptions {
-    /// Qwen language and generation controls, ignored by other families.
-    pub qwen: QwenOptions,
-    /// Cohere language and transcript style, ignored by other families.
-    pub cohere: CohereOptions,
+    /// Shared source-language hint or automatic detection.
+    pub language: Language,
+    /// Generated-token budget per Qwen chunk, from 1 through 4096.
+    pub qwen_max_new_tokens: usize,
+    /// Cohere's transcript style before application-level cleaning.
+    pub cohere_transcript_mode: TranscriptMode,
 }
 
-impl InferenceOptions {
-    /// Validate only the controls the detected backend family consumes.
-    ///
-    /// # Arguments
-    ///
-    /// * `family` - Detected backend family, or `None` for another local CrispASR backend.
-    ///
-    /// # Returns
-    ///
-    /// Success when the family's controls are valid or the family consumes none.
-    ///
-    /// # Errors
-    ///
-    /// Reports the Qwen or Cohere validation message for an invalid control of that family.
-    pub(super) fn validate_for_backend(&self, family: Option<BackendFamily>) -> Result<(), String> {
-        match family {
-            Some(BackendFamily::Qwen3) => self.qwen.validate(),
-            Some(BackendFamily::CohereV2) => self.cohere.validate(),
-            Some(BackendFamily::Parakeet) | None => Ok(()),
+impl Default for InferenceOptions {
+    fn default() -> Self {
+        Self {
+            language: Language::default(),
+            qwen_max_new_tokens: DEFAULT_MAX_NEW_TOKENS,
+            cohere_transcript_mode: TranscriptMode::default(),
         }
     }
 }
 
-/// Apply only the detected family's native controls.
+/// Effective native controls shared by IPC status and transcription logs.
+/// Keep the original flat wire keys so older clients can read these reports.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct InferenceControls {
+    /// Canonical English name or automatic detection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qwen_language: Option<String>,
+    /// Qwen generation budget per native chunk.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qwen_max_new_tokens: Option<usize>,
+    /// Canonical language code or automatic detection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cohere_language: Option<String>,
+    /// Native Cohere transcript style.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cohere_transcript_mode: Option<String>,
+}
+
+impl InferenceOptions {
+    /// Check the Qwen generation budget before acquisition or native conversion.
+    ///
+    /// # Returns
+    /// Success for a budget between 1 and 4096 inclusive.
+    ///
+    /// # Errors
+    /// Returns the accepted range for an invalid budget.
+    pub fn validate(&self) -> Result<()> {
+        anyhow::ensure!(
+            (1..=4096).contains(&self.qwen_max_new_tokens),
+            "Qwen max_new_tokens must be between 1 and 4096"
+        );
+        Ok(())
+    }
+
+    /// # Returns
+    /// Only the controls applicable to the detected backend.
+    pub(super) fn controls_for(self, family: Option<BackendFamily>) -> InferenceControls {
+        let language = self.language.hint_for(family).unwrap_or("auto");
+        match family {
+            Some(BackendFamily::Qwen3) => InferenceControls {
+                qwen_language: Some(language.into()),
+                qwen_max_new_tokens: Some(self.qwen_max_new_tokens),
+                ..Default::default()
+            },
+            Some(BackendFamily::CohereV2) => InferenceControls {
+                cohere_language: Some(language.into()),
+                cohere_transcript_mode: Some(self.cohere_transcript_mode.as_str().into()),
+                ..Default::default()
+            },
+            Some(BackendFamily::Parakeet) | None => InferenceControls::default(),
+        }
+    }
+}
+
+/// Apply the detected family's native controls.
 ///
 /// # Arguments
-///
-/// * `session` - Native session that receives the controls.
-/// * `family` - Detected backend family, or `None` for another local CrispASR backend.
-/// * `options` - Controls; only the detected family's are read.
+/// * `session` - Native session to configure.
+/// * `family` - Detected backend, or `None` for an unrecognized model.
+/// * `options` - Validated preferences for this launch.
 ///
 /// # Returns
-///
-/// Success once the family's controls are applied; other families need none.
+/// Success after applying supported settings.
 ///
 /// # Errors
-///
-/// Reports an invalid language or a native setter failure for Qwen or Cohere.
+/// Reports a failed native setter.
 pub(super) fn configure_inference(
     session: &impl InferenceOptionSession,
     family: Option<BackendFamily>,
     options: &InferenceOptions,
 ) -> Result<()> {
+    let language = options.language.hint_for(family).unwrap_or("");
     match family {
         Some(BackendFamily::Qwen3) => {
-            let language = options
-                .qwen
-                .normalized_language()
-                .map_err(anyhow::Error::msg)?;
-            configure_qwen(
-                session,
-                language.as_deref().unwrap_or(""),
-                options.qwen.max_new_tokens as i32,
-            )
-            .map_err(anyhow::Error::msg)
-            .context("could not configure Qwen inference")
+            configure_qwen(session, language, options.qwen_max_new_tokens as i32)
+                .map_err(anyhow::Error::msg)
+                .context("could not configure Qwen inference")
         }
-        Some(BackendFamily::CohereV2) => {
-            let language = options
-                .cohere
-                .normalized_language()
-                .map_err(anyhow::Error::msg)?;
-            (|| {
-                session.set_word_timestamps(false)?;
-                session.set_source_language(language.as_deref().unwrap_or(""))?;
-                session.set_transcript_mode(options.cohere.transcript_mode.as_str())
-            })()
-            .map_err(anyhow::Error::msg)
-            .context("could not configure Cohere inference")
-        }
+        Some(BackendFamily::CohereV2) => (|| {
+            session.set_word_timestamps(false)?;
+            session.set_source_language(language)?;
+            session.set_transcript_mode(options.cohere_transcript_mode.as_str())
+        })()
+        .map_err(anyhow::Error::msg)
+        .context("could not configure Cohere inference"),
         Some(BackendFamily::Parakeet) | None => Ok(()),
     }
 }
@@ -163,20 +192,20 @@ impl InferenceOptionSession for OwnedSession {
 ///
 /// # Errors
 ///
-/// Reports an invalid user language, a failure to apply the readiness controls, the
+/// Reports a failure to apply the readiness controls, the
 /// error from `infer`, or a failure to restore the user's controls.
 pub(super) fn with_readiness_options(
     session: &impl InferenceOptionSession,
-    options: &QwenOptions,
+    options: &InferenceOptions,
     infer: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     let restore = QwenOptionRestore {
         session,
         language: options
-            .normalized_language()
-            .map_err(anyhow::Error::msg)?
-            .unwrap_or_default(),
-        budget: options.max_new_tokens as i32,
+            .language
+            .hint_for(Some(BackendFamily::Qwen3))
+            .unwrap_or(""),
+        budget: options.qwen_max_new_tokens as i32,
         active: true,
     };
     // The probe deliberately uses the default budget, whatever the user's setting.
@@ -191,7 +220,7 @@ pub(super) fn with_readiness_options(
 
 struct QwenOptionRestore<'a, S: InferenceOptionSession> {
     session: &'a S,
-    language: String,
+    language: &'static str,
     budget: i32,
     active: bool,
 }
@@ -199,14 +228,14 @@ struct QwenOptionRestore<'a, S: InferenceOptionSession> {
 impl<S: InferenceOptionSession> QwenOptionRestore<'_, S> {
     fn restore(mut self) -> Result<()> {
         self.active = false;
-        configure_qwen(self.session, &self.language, self.budget).map_err(anyhow::Error::msg)
+        configure_qwen(self.session, self.language, self.budget).map_err(anyhow::Error::msg)
     }
 }
 
 impl<S: InferenceOptionSession> Drop for QwenOptionRestore<'_, S> {
     fn drop(&mut self) {
         if self.active {
-            let _ = configure_qwen(self.session, &self.language, self.budget);
+            let _ = configure_qwen(self.session, self.language, self.budget);
         }
     }
 }

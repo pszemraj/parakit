@@ -652,10 +652,11 @@ fn inference_metadata_preserves_requested_policy_across_cpu_reload() {
                     session_device,
                     confirmed_device: (session_device == crate::inference::DeviceMode::Cpu)
                         .then(|| "cpu".into()),
-                    qwen_language: Some("Cantonese".into()),
-                    qwen_max_new_tokens: Some(4096),
-                    cohere_language: None,
-                    cohere_transcript_mode: None,
+                    controls: crate::inference::InferenceControls {
+                        qwen_language: Some("Cantonese".into()),
+                        qwen_max_new_tokens: Some(4096),
+                        ..Default::default()
+                    },
                     context_mode: None,
                     context_chars: None,
                     context_retried: None,
@@ -707,10 +708,11 @@ fn cohere_inference_fields_are_logged_only_for_cohere() {
                     requested_device: crate::inference::DeviceMode::Auto,
                     session_device: crate::inference::DeviceMode::Auto,
                     confirmed_device: None,
-                    qwen_language: None,
-                    qwen_max_new_tokens: None,
-                    cohere_language: Some("fr".into()),
-                    cohere_transcript_mode: Some(mode.as_str()),
+                    controls: crate::inference::InferenceControls {
+                        cohere_language: Some("fr".into()),
+                        cohere_transcript_mode: Some(mode.as_str().into()),
+                        ..Default::default()
+                    },
                     context_mode: None,
                     context_chars: None,
                     context_retried: None,

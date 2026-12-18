@@ -135,7 +135,9 @@ sudo apt install libopenblas-dev
 PARAKIT_BLAS=openblas cargo install --locked --path .
 ```
 
-Set `PARAKIT_OPENBLAS_ROOT` to point at a custom OpenBLAS prefix. Linux and Windows also check `OPENBLAS_ROOT`, `OpenBLAS_ROOT`, `OPENBLAS_HOME`, `CMAKE_PREFIX_PATH`, `CONDA_PREFIX`, and vcpkg prefixes. Linux checks `HOMEBREW_PREFIX` and standard system prefixes. Set both `BLAS_INCLUDE_DIRS` and `BLAS_LIBRARIES` to supply paths manually. See [the list of conventional prefixes](../build/openblas_roots.rs).
+Set `PARAKIT_OPENBLAS_ROOT` to point at a custom OpenBLAS prefix. Linux and Windows also check `OPENBLAS_ROOT`, `OpenBLAS_ROOT`, `OPENBLAS_HOME`, `CMAKE_PREFIX_PATH`, `CONDA_PREFIX`, and vcpkg prefixes. Linux checks `HOMEBREW_PREFIX` and standard system prefixes. See [the list of conventional prefixes](../build/openblas_roots.rs).
+
+To supply OpenBLAS paths manually, set `PARAKIT_BLAS=openblas` along with `BLAS_INCLUDE_DIRS` and `BLAS_LIBRARIES`. In `auto` mode, the build selects a provider before applying these paths. If discovery finds no provider, BLAS stays off.
 
 When `PARAKIT_BLAS` is set, Cargo reports the requested and selected modes. The `cpu:` line in `parakit doctor --verbose` reports the selected mode.
 
@@ -143,7 +145,11 @@ When `PARAKIT_BLAS` is set, Cargo reports the requested and selected modes. The 
 
 Parakit's [build script](../build.rs) obtains archives and runtime dependencies from CMake's File API. The [CrispASR submodule](../vendor/CrispASR) is pinned to v0.8.58.
 
-The [native build hook](../build/native_correctness.cmake) substitutes patched session and backend sources generated under Cargo's `OUT_DIR`. The patches discard partial transcripts on chunk failure, require Qwen and Cohere Transcribe 2 to reach the end-of-sequence token for every transcribed chunk, restrict language-metadata parsing to the output header, and retain recoverable quiet clauses around louder speech. Gap recovery stays quiet while native warnings such as the streamed-encoding fallback remain visible. Cohere applies the requested CPU thread count to mel processing, encoding, and decoding, including automatic CPU fallback. The optional encoder BLAS backend is used only with providers that can enforce the limit. With an unidentified BLAS provider or Apple Accelerate, the encoder uses ggml CPU kernels instead. The pinned CrispASR loader handles UTF-8 Windows paths for both memory-mapped and streamed GGUF weights.
+The [native build hook](../build/native_correctness.cmake) substitutes patched session and backend sources generated under Cargo's `OUT_DIR`. The patches discard partial transcripts on chunk failure, require Qwen and Cohere Transcribe 2 to reach the end-of-sequence token for every transcribed chunk, restrict language-metadata parsing to the output header, and change [how Qwen filters quiet chunks](models/qwen3-asr.md#long-audio-and-inference). Parakeet suppresses successful gap recovery messages but still reports warnings such as a fallback to streamed encoding.
+
+Cohere applies the requested CPU thread count to mel processing, encoding, and decoding, including automatic CPU fallback. The optional encoder BLAS backend is used only with providers that can enforce the limit. With an unidentified BLAS provider or Apple Accelerate, the encoder uses ggml CPU kernels instead.
+
+The pinned CrispASR loader handles UTF-8 Windows paths for both memory-mapped and streamed GGUF weights.
 
 `CRISPASR_LIB_DIR` selects prebuilt shared libraries and skips the bundled source patches. Match the pinned C ABI, including `crispasr_session_open_with_params`, `crispasr_session_set_transcript_mode`, and `crispasr_session_set_word_timestamps`. With `bundled` enabled, supply matching ggml headers and shared libraries exporting the device registry used by `doctor` and GPU preflight.
 

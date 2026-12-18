@@ -1,7 +1,7 @@
 //! Concise acquisition feedback, with native tool diagnostics behind verbose mode.
 
 use super::{toml_path_literal, FetchOptions, FetchSource, OFFICIAL_NEMO_PRESET};
-use crate::models::{ModelPreset, ModelQuantization};
+use crate::models::ModelQuantization;
 use crate::output::ProgressStage;
 use anyhow::{bail, Context, Result};
 use std::io::{Read as _, Write as _};
@@ -35,7 +35,11 @@ impl FetchOptions {
     }
 
     /// Confirm an explicit fetch and show a command that selects that artifact.
-    pub(super) fn ready(&self, path: &Path) {
+    ///
+    /// # Arguments
+    /// * `path` - Acquired model file.
+    /// * `cache_override` - Explicit cache directory to reuse at startup.
+    pub(super) fn ready(&self, path: &Path, cache_override: Option<&Path>) {
         let name = path
             .file_name()
             .unwrap_or(path.as_os_str())
@@ -43,7 +47,6 @@ impl FetchOptions {
         self.status(format_args!("parakit: model ready: {name}"));
         self.verbose_status(format_args!("parakit: saved to {}", path.display()));
         let preset = match &self.source {
-            FetchSource::HostedQ8 => Some(ModelPreset::default()),
             FetchSource::OfficialNemo { .. } => Some(OFFICIAL_NEMO_PRESET),
             FetchSource::Preset(preset)
             | FetchSource::PresetQ6(preset)
@@ -56,33 +59,45 @@ impl FetchOptions {
             } else {
                 ModelQuantization::Q8
             };
-            self.status(format_args!(
-                "parakit: run `parakit start --model-preset {preset} --quantize {}`",
-                quant.as_str()
-            ));
-        } else {
-            #[cfg(target_os = "windows")]
-            {
-                self.status(format_args!(
-                    "parakit: run in PowerShell: `parakit start -m {}`",
-                    command_path(path)
-                ));
-                if let Some(path) = command_prompt_path(path) {
-                    self.status(format_args!(
-                        "parakit: run in Command Prompt: `parakit start -m {path}`"
-                    ));
-                }
+            let args = format!("--model-preset {preset} --quantize {}", quant.as_str());
+            if let Some(dir) = cache_override {
+                self.start_with_path(&format!("{args} --models-dir"), dir);
+            } else {
+                self.status(format_args!("parakit: run `parakit start {args}`"));
             }
-            #[cfg(not(target_os = "windows"))]
-            self.status(format_args!(
-                "parakit: run `parakit start -m {}`",
-                command_path(path)
-            ));
+        } else {
+            self.start_with_path("--model", path);
             self.verbose_status(format_args!(
                 "parakit: config: daemon.model = {}",
                 toml_path_literal(path)
             ));
         }
+    }
+
+    fn start_with_path(&self, args: &str, path: &Path) {
+        // Keep a leading dash in the value. A final backslash can escape the
+        // closing quote in cmd.exe and Windows PowerShell's native arguments.
+        let mut path = path.to_string_lossy();
+        if cfg!(windows) && path.ends_with('\\') {
+            path.to_mut().push('.');
+        }
+        #[cfg(windows)]
+        {
+            self.status(format_args!(
+                "parakit: run in PowerShell: `parakit start {args}={}`",
+                command_path(&path)
+            ));
+            if let Some(quoted) = command_prompt_path(&path) {
+                self.status(format_args!(
+                    "parakit: run in Command Prompt: `parakit start {args}={quoted}`"
+                ));
+            }
+        }
+        #[cfg(not(windows))]
+        self.status(format_args!(
+            "parakit: run `parakit start {args}={}`",
+            command_path(&path)
+        ));
     }
 
     /// Run a conversion tool with activity feedback and bounded failure diagnostics.
@@ -273,11 +288,19 @@ fn failure_summary(stderr: &str) -> String {
     last.chars().take(200).collect()
 }
 
-fn command_path(path: &Path) -> String {
-    let path = path.to_string_lossy();
+fn command_path(path: &str) -> String {
     #[cfg(target_os = "windows")]
     {
-        format!("'{}'", path.replace('\'', "''"))
+        // PowerShell also accepts typographic single quotes as delimiters.
+        let mut quoted = String::from("'");
+        for ch in path.chars() {
+            if matches!(ch, '\'' | '\u{2018}'..='\u{201b}') {
+                quoted.push(ch);
+            }
+            quoted.push(ch);
+        }
+        quoted.push('\'');
+        quoted
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -286,8 +309,7 @@ fn command_path(path: &Path) -> String {
 }
 
 #[cfg(target_os = "windows")]
-fn command_prompt_path(path: &Path) -> Option<String> {
-    let path = path.to_string_lossy();
+fn command_prompt_path(path: &str) -> Option<String> {
     // cmd expands variables even inside quotes; the PowerShell hint remains literal.
     (!path.contains(['%', '!'])).then(|| format!("\"{path}\""))
 }
@@ -295,6 +317,7 @@ fn command_prompt_path(path: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::ModelPreset;
 
     #[cfg(windows)]
     #[test]
@@ -311,7 +334,7 @@ mod tests {
                 force: false,
                 quiet: false,
                 verbose,
-                source: FetchSource::HostedQ8,
+                source: FetchSource::Preset(ModelPreset::default()),
             };
             let error = options
                 .run_command(&mut Command::new(&missing_dll), "preparing model")
@@ -336,11 +359,15 @@ mod tests {
     #[test]
     fn custom_model_start_command_preserves_shell_metacharacters() {
         #[cfg(not(target_os = "windows"))]
-        for name in ["target/a model.gguf", "target/a'$model`name`.gguf"] {
-            let command = format!("parakit start -m {}", command_path(Path::new(name)));
+        for name in [
+            "target/a model.gguf",
+            "target/a'$model`name`.gguf",
+            "-cache/model.gguf",
+        ] {
+            let command = format!("parakit start --model={}", command_path(name));
             assert_eq!(
                 shlex::split(&command).unwrap(),
-                ["parakit", "start", "-m", name]
+                ["parakit", "start", &format!("--model={name}")]
             );
         }
         #[cfg(target_os = "windows")]
@@ -349,6 +376,7 @@ mod tests {
             let root = crate::test_support::fixture_root("parakit-fetch-tests", "shell quoting");
             for name in [
                 "a model.gguf",
+                "Peter\u{2019}s model.gguf",
                 "a'$model`name` & (one).gguf",
                 "a%PATH%!model.gguf",
             ] {
@@ -356,16 +384,17 @@ mod tests {
                 std::fs::write(&path, b"model").unwrap();
                 for (candidate, exists) in [(&path, true), (&path.with_extension("missing"), false)]
                 {
+                    let candidate = candidate.to_string_lossy();
                     let script = format!(
                         "if (Test-Path -LiteralPath {}) {{ exit 0 }} else {{ exit 1 }}",
-                        command_path(candidate)
+                        command_path(&candidate)
                     );
                     let output = Command::new("powershell.exe")
                         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
                         .output()
                         .unwrap();
                     assert_eq!(output.status.success(), exists, "{script}: {output:?}");
-                    if let Some(quoted) = command_prompt_path(candidate) {
+                    if let Some(quoted) = command_prompt_path(&candidate) {
                         let script = format!("if exist {quoted} (exit 0) else (exit 1)");
                         let output = Command::new("cmd.exe")
                             .args(["/D", "/V:OFF", "/C"])
@@ -403,7 +432,7 @@ mod tests {
                 force: false,
                 quiet: mode == "quiet",
                 verbose: mode == "verbose",
-                source: FetchSource::HostedQ8,
+                source: FetchSource::Preset(ModelPreset::default()),
             };
             let mut command = crate::test_support::exact_test_command(test);
             command.env(ROLE, "tool");

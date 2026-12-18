@@ -3,28 +3,28 @@
 use super::*;
 
 #[test]
-fn cohere_options_validate_on_load() {
+fn shared_language_and_cohere_mode_resolve_on_load() {
     let path = write_fixture(
         "cohere",
-        "[cohere]\nlanguage = ' JA '\ntranscript_mode = 'verbatim'\n",
+        "[daemon]\nlanguage = ' Japanese '\n[cohere]\ntranscript_mode = 'verbatim'\n",
     );
-    let config = load_from_path(&path).unwrap();
-    let options = config.inference_options().cohere;
+    let config = load(Some(&path)).unwrap();
+    let options = config.inference_options();
+    assert_eq!(options.language.code(), "ja");
+    assert_eq!(options.cohere_transcript_mode, TranscriptMode::Verbatim);
     assert_eq!(
-        options.normalized_language().unwrap().as_deref(),
-        Some("ja")
+        config.cohere.transcript_mode,
+        Some(TranscriptMode::Verbatim)
     );
-    assert_eq!(options.transcript_mode, TranscriptMode::Verbatim);
 
     for (text, expected) in [
-        (
-            "[cohere]\nlanguage = 'en-US'\n",
-            "unsupported Cohere language",
-        ),
+        ("[daemon]\nlanguage = 'en-US'\n", "unknown language"),
+        ("[daemon]\nlanguage = ''\n", "unknown language"),
+        ("[daemon]\nlanguage = 4\n", "invalid type"),
         ("[cohere]\ntranscript_mode = 'raw'\n", "transcript_mode"),
     ] {
-        let path = write_fixture("bad-cohere", text);
-        let error = format!("{:#}", load_from_path(&path).unwrap_err());
+        let path = write_fixture("bad-inference-option", text);
+        let error = format!("{:#}", load(Some(&path)).unwrap_err());
         assert!(error.contains(expected), "{error}");
         assert!(error.contains(&path.display().to_string()), "{error}");
     }
@@ -32,25 +32,40 @@ fn cohere_options_validate_on_load() {
 
 #[test]
 fn model_alternatives_and_qwen_controls_are_validated_on_load() {
-    let path = write_fixture("qwen", "[daemon]\nmodel_preset = 'qwen3-asr-0.6b'\n[qwen]\nlanguage = 'yue'\nmax_new_tokens = 4096\n[cleaning]\nenabled = false\n");
-    let config = load_from_path(&path).unwrap();
+    let path = write_fixture("qwen", "[daemon]\nmodel_preset = 'qwen3-asr-0.6b'\nlanguage = 'yue'\n[qwen]\nmax_new_tokens = 4096\n[cleaning]\nenabled = false\n");
+    let config = load(Some(&path)).unwrap();
     assert_eq!(config.daemon.model_preset, Some(ModelPreset::Qwen3Asr06b));
-    assert_eq!(
-        config.qwen.options().normalized_language().unwrap(),
-        Some("Cantonese".to_owned())
-    );
+    let options = config.inference_options();
+    assert_eq!(options.language.code(), "yue");
+    assert_eq!(options.qwen_max_new_tokens, 4096);
     assert!(!config.cleaning.enabled());
     for text in [
         "[daemon]\nmodel = 'a'\nmodel_preset = 'parakeet-v3'\n",
         "[daemon]\nmodel_preset = 'unknown'\n",
         "[daemon]\nmodel = 'a'\nquantize = 'q6_k'\n",
         "[daemon]\nquantize = 'q4_k'\n",
-        "[qwen]\nlanguage = 'unsupported'\n",
         "[qwen]\nmax_new_tokens = 0\n",
         "[qwen]\nmax_new_tokens = 4097\n",
     ] {
         let path = write_fixture("bad-qwen", text);
-        assert!(load_from_path(&path).is_err(), "{text}");
+        assert!(load(Some(&path)).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn migrated_language_keys_report_where_to_move_them() {
+    for section in ["qwen", "cohere"] {
+        let path = write_fixture(
+            section,
+            &format!("[daemon]\nlanguage = 'auto'\n[{section}]\nlanguage = 'en'\n"),
+        );
+        let error = format!("{:#}", load(Some(&path)).unwrap_err());
+        assert!(
+            error.contains("move the language setting to [daemon] (daemon.language)"),
+            "{error}"
+        );
+        assert!(error.contains("unknown field `language`"), "{error}");
+        assert!(error.contains(&path.display().to_string()), "{error}");
     }
 }
 
@@ -98,7 +113,7 @@ fn invalid_word_replacements_fail_load_even_when_cleaning_is_disabled() {
             name,
             &format!("[cleaning]\nenabled = false\n[replacements]\n{text}\n"),
         );
-        let error = format!("{:#}", load_from_path(&path).unwrap_err());
+        let error = format!("{:#}", load(Some(&path)).unwrap_err());
         assert!(error.contains(expected), "{error}");
         assert!(error.contains(&path.display().to_string()), "{error}");
     }
@@ -125,11 +140,24 @@ fn config_defaults_from_missing_empty_or_template_file() {
             }
             Some(contents) => write_fixture(slug, contents),
         };
-        let config = load_from_path(&path)
+        let config = load_from_path(&path, false)
             .unwrap_or_else(|e| panic!("{label}: config file should parse: {e:#}"));
 
         assert!(config.daemon.model.is_none(), "{label}: daemon.model");
         assert!(config.daemon.device.is_none(), "{label}: daemon.device");
+        assert_eq!(
+            config.inference_options(),
+            InferenceOptions::default(),
+            "{label}"
+        );
+        assert_eq!(
+            config.qwen.max_new_tokens, None,
+            "{label}: qwen.max_new_tokens"
+        );
+        assert_eq!(
+            config.cohere.transcript_mode, None,
+            "{label}: cohere.transcript_mode"
+        );
         assert!(config.rules.user.is_empty(), "{label}: rules.user");
         assert!(
             config.cleaning.disabled_rules.is_empty(),
@@ -182,7 +210,7 @@ replacement = "hello"
 position = "first"
 "#;
     let path = write_fixture("full", toml);
-    let config = load_from_path(&path).expect("fully populated config should parse");
+    let config = load(Some(&path)).expect("fully populated config should parse");
 
     assert_eq!(
         config.daemon.model,
@@ -232,7 +260,7 @@ fn transcript_history_above_transport_safe_limit_is_rejected() {
         crate::daemon::ipc::MAX_TRANSCRIPT_HISTORY + 1
     );
     let path = write_fixture("history-limit", &toml);
-    let err = load_from_path(&path).expect_err("oversized transcript history must fail");
+    let err = load(Some(&path)).expect_err("oversized transcript history must fail");
     let message = format!("{err:#}");
 
     assert!(
@@ -252,7 +280,7 @@ fn empty_model_and_log_dir_paths_are_rejected() {
         ("empty-log-dir", "[logging]\ndir = \"\"\n", "logging.dir"),
     ] {
         let path = write_fixture(slug, toml);
-        let err = load_from_path(&path).expect_err("an empty path must fail config load");
+        let err = load(Some(&path)).expect_err("an empty path must fail config load");
         let message = format!("{err:#}");
         assert!(
             message.contains(&format!("{key} is set but empty")),
@@ -266,12 +294,12 @@ fn empty_model_and_log_dir_paths_are_rejected() {
 fn thread_count_above_the_c_int_range_is_rejected_at_load() {
     let max = write_fixture("threads-max", "[daemon]\nthreads = 2147483647\n");
     assert_eq!(
-        load_from_path(&max).unwrap().daemon.threads,
+        load(Some(&max)).unwrap().daemon.threads,
         NonZeroUsize::new(2_147_483_647)
     );
 
     let path = write_fixture("threads-too-many", "[daemon]\nthreads = 2147483648\n");
-    let message = format!("{:#}", load_from_path(&path).unwrap_err());
+    let message = format!("{:#}", load(Some(&path)).unwrap_err());
     assert!(
         message.contains("daemon.threads must be between 1 and 2147483647"),
         "{message}"
@@ -281,7 +309,7 @@ fn thread_count_above_the_c_int_range_is_rejected_at_load() {
 #[test]
 fn parse_error_includes_file_path() {
     let path = write_fixture("bad-toml", "not = [valid");
-    let err = load_from_path(&path).unwrap_err();
+    let err = load(Some(&path)).unwrap_err();
     let msg = format!("{err:#}");
     assert!(msg.contains(&path.display().to_string()), "message: {msg}");
 }
@@ -325,7 +353,7 @@ replacement = "x"
         ),
     ] {
         let path = write_fixture(name, toml);
-        let err = load_from_path(&path).expect_err(name);
+        let err = load(Some(&path)).expect_err(name);
         let message = format!("{err:#}");
         assert!(message.contains(expected_error), "{name}: {message}");
         assert!(
@@ -347,7 +375,7 @@ pattern = "(?i)hi"
 replacement = "hello"
 "#;
     let path = write_fixture("disabled-rules-user-rule", toml);
-    let config = load_from_path(&path).expect("disabling a user rule by name should validate");
+    let config = load(Some(&path)).expect("disabling a user rule by name should validate");
     assert_eq!(
         config.cleaning.disabled_rules,
         vec!["custom-hello".to_string()]
@@ -361,45 +389,33 @@ fn unknown_config_keys_are_rejected() {
         ("unknown-section-key", "[daemon]\npositon = true", "positon"),
     ] {
         let path = write_fixture(name, toml);
-        let err = load_from_path(&path).expect_err("unknown key must fail parsing");
+        let err = load(Some(&path)).expect_err("unknown key must fail parsing");
         assert!(format!("{err:#}").contains(key));
     }
 }
 
 #[test]
-fn config_path_env_override_wins() {
-    let dir = crate::test_support::fixture_root("parakit-config-test", "env-override");
-    let path = dir.join("custom-config.toml");
-    let resolved = config_path_with_override(Some(path.clone().into_os_string()));
-    assert_eq!(resolved.expect("env override should resolve"), path);
+fn explicit_config_path_wins() {
+    let path = Path::new("custom-config.toml");
+    assert_eq!(config_path(Some(path)).unwrap(), path);
 }
 
 #[test]
-fn missing_config_path_env_override_is_an_error() {
-    let dir = crate::test_support::fixture_root("parakit-config-test", "env-override-missing");
+fn explicit_config_file_is_required() {
+    let dir = crate::test_support::fixture_root("parakit-config-test", "explicit-missing");
     let missing = dir.join("typo-config.toml");
-    let err = load_with_override(Some(missing.clone().into_os_string()))
-        .expect_err("a missing override file must not silently give defaults");
+    let err =
+        load(Some(&missing)).expect_err("a missing override file must not silently give defaults");
     let message = format!("{err:#}");
-    assert!(message.contains("PARAKIT_CONFIG_PATH names"), "{message}");
+    assert!(message.contains("--config names"), "{message}");
     assert!(
         message.contains(&missing.display().to_string()),
         "{message}"
     );
 
-    let existing = write_fixture("env-override-existing", "[daemon]\nthreads = 3\n");
-    let config = load_with_override(Some(existing.into_os_string()))
-        .expect("an existing override file loads");
+    let existing = write_fixture("explicit-existing", "[daemon]\nthreads = 3\n");
+    let config = load(Some(&existing)).expect("an existing override file loads");
     assert_eq!(config.daemon.threads, NonZeroUsize::new(3));
-}
-
-#[test]
-fn empty_config_path_env_override_is_rejected_without_global_env_mutation() {
-    let err = config_path_with_override(Some(std::ffi::OsString::new())).unwrap_err();
-    assert!(
-        err.to_string().contains("is set but empty"),
-        "message: {err:#}"
-    );
 }
 
 /// Assert that every variant of a `clap::ValueEnum` serializes (via
@@ -443,7 +459,7 @@ fn linux_hotkey_backend_is_accepted_and_ignored_on_other_platforms() {
         "ignored-linux-hotkey-backend",
         "[hotkey]\nbackend = \"x11-listen\"\n",
     );
-    let config = load_from_path(&path).expect("Linux hotkey config should remain portable");
+    let config = load(Some(&path)).expect("Linux hotkey config should remain portable");
 
     assert_eq!(config.hotkey._backend.as_deref(), Some("x11-listen"));
 }

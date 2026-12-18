@@ -2,8 +2,10 @@
 
 use std::ops::Range;
 
-use super::number_words::{horizontal_gap, list_joiner, scale};
-use super::numbers::{identifier_stem, NumberKind, NumberSpan, NumberToken, Replacement};
+use super::number_words::{horizontal_gap, is_unit, list_joiner, scale, suffix_start};
+use super::numbers::{
+    identifier_boundary, identifier_stem, NumberKind, NumberSpan, NumberToken, Replacement,
+};
 
 /// A parsed coefficient and its complete scale/suffix extent in original tokens.
 struct Quantity<'a> {
@@ -15,10 +17,93 @@ struct Quantity<'a> {
     has_scale: bool,
 }
 
+// A spoken hundred with an explicit single-digit coefficient can name a
+// series ("B three hundred cards"). Leave longer quantities and sizes alone.
+fn identifier_hundreds(tokens: &[NumberToken<'_>], span: &NumberSpan) -> bool {
+    span.end == span.start + 2
+        && (100.0..=900.0).contains(&span.value)
+        && matches!(
+            tokens[span.end - 1].lowercase.as_str(),
+            "hundred" | "hundreds"
+        )
+        && tokens
+            .get(suffix_start(tokens, span.end))
+            .is_none_or(|next| {
+                next.lowercase != "of" && !is_unit(next.text) && scale(&next.lowercase).is_none()
+            })
+}
+
+// A spaced "s" must stand alone. The tokenizer also splits "s3" and "s²"
+// after the letter, but neither should lose its leading space.
+fn plural_end(tokens: &[NumberToken<'_>], span: &NumberSpan) -> Option<usize> {
+    if tokens[span.end - 1].lowercase == "hundreds" {
+        return Some(span.end);
+    }
+    let suffix = tokens.get(span.end)?;
+    if suffix.text != "s" || !span.text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let attached = suffix.start == tokens[span.end - 1].end;
+    let standalone = tokens.get(span.end + 1).is_none_or(|next| {
+        next.start > suffix.end
+            || next.text.starts_with(char::is_whitespace)
+            || ".,;:!?')]}\"’”…。！？".contains(next.text)
+    });
+    (attached || standalone).then_some(span.end + 1)
+}
+
+/// # Arguments
+/// * `input` - Original transcript.
+/// * `tokens` - Words and punctuation with their byte offsets.
+/// * `spans` - Parsed numbers, including any count before the prefix.
+/// * `span` - Number following the possible prefix.
+///
+/// # Returns
+/// Whether a complete numeric span follows an identifier prefix. Check this
+/// before protecting plural magnitudes and again when rendering the identifier.
+///
+/// # Panics
+/// Panics if the supplied span does not index the original tokens.
+pub(super) fn identifier_prefix(
+    input: &str,
+    tokens: &[NumberToken<'_>],
+    spans: &[NumberSpan],
+    span: &NumberSpan,
+) -> bool {
+    if tokens[span.end - 1].lowercase == "hundreds" && !identifier_hundreds(tokens, span) {
+        return false;
+    }
+    // Restrict A to counted plurals so an article in "A 100 s timer" stays separate.
+    identifier_stem(input, tokens, span.start)
+        || (span.start >= 2
+            && tokens[span.start - 1].text == "A"
+            && plural_end(tokens, span).is_some()
+            && identifier_boundary(input, tokens, span.start)
+            && spans
+                .iter()
+                .any(|count| !count.ordinal && count.end == span.start - 1))
+}
+
+fn is_size_suffix(tokens: &[NumberToken<'_>], at: usize, next: Option<&NumberSpan>) -> bool {
+    let Some(letter) = tokens.get(at).filter(|t| matches!(t.text, "K" | "M" | "B")) else {
+        return false;
+    };
+    // A separate letter can start an identifier ("eight B300" or
+    // "eight B three hundred s"). Keep an attached size such as "8B".
+    let Some(next) = next.filter(|span| span.start == at + 1) else {
+        return true;
+    };
+    tokens[at - 1].end == letter.start
+        || (letter.end < tokens[next.start].start
+            && plural_end(tokens, next).is_none()
+            && !identifier_hundreds(tokens, next))
+}
+
 fn quantities<'a>(tokens: &[NumberToken<'_>], spans: &'a [NumberSpan]) -> Vec<Quantity<'a>> {
     spans
         .iter()
-        .map(|span| {
+        .enumerate()
+        .map(|(index, span)| {
             let mut scale_end = span.end;
             let mut value = span.value;
             if !span.ordinal {
@@ -29,10 +114,7 @@ fn quantities<'a>(tokens: &[NumberToken<'_>], spans: &'a [NumberSpan]) -> Vec<Qu
             }
             let end = scale_end
                 + usize::from(
-                    !span.ordinal
-                        && tokens
-                            .get(scale_end)
-                            .is_some_and(|token| matches!(token.text, "K" | "M" | "B")),
+                    !span.ordinal && is_size_suffix(tokens, scale_end, spans.get(index + 1)),
                 );
             let tail = scale(&tokens[span.start].lowercase).is_some()
                 && spans
@@ -204,7 +286,7 @@ pub(super) fn classify(
             }
         }
         if rendered
-            && identifier_stem(input, tokens, span.start)
+            && identifier_prefix(input, tokens, spans, span)
             && !span.ordinal
             && !quantities.iter().any(|next| {
                 next.span.start == span.end
@@ -222,15 +304,22 @@ pub(super) fn classify(
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || byte == b'.')
             {
+                let mut text = format!("{}{}", stem.text, span.text);
+                let mut end = span.end;
+                if let Some(plural) = plural_end(tokens, span) {
+                    text.push('s');
+                    end = plural;
+                }
                 proposals.push(Replacement {
                     start: span.start - 1,
-                    end: span.end,
-                    text: format!("{}{}", stem.text, span.text),
+                    end,
+                    text,
                     kind: NumberKind::Identifier,
                 });
             }
         }
-        if eligible {
+        // Only the identifier renderer retains the plural in "H one hundreds".
+        if eligible && tokens[span.end - 1].lowercase != "hundreds" {
             proposals.push(Replacement {
                 start,
                 end,
@@ -285,6 +374,32 @@ fn connected(
             && !typed(right)
     };
     let mut protected = Vec::new();
+    // Once K/M/B starts an identifier, the preceding cardinal can hide a
+    // list boundary. "H one hundred and five B300s" may mean H100 and five
+    // B300s. Keep the ambiguous words even with identifier rendering off.
+    for (index, pair) in members.windows(2).enumerate() {
+        let span = pair[0].span;
+        if pair[0].end != span.end
+            || pair[1].span.start != span.end + 1
+            || !matches!(tokens[span.end].text, "K" | "M" | "B")
+            || !tokens[span.start..span.end]
+                .iter()
+                .any(|t| t.lowercase == "and")
+        {
+            continue;
+        }
+        // Distinguish "four A ..." and "an A ..." from the article in "A hundred".
+        let counted_a = span.start >= 2
+            && tokens[span.start - 1].text == "A"
+            && identifier_boundary(input, tokens, span.start)
+            && (tokens[span.start - 2].lowercase == "an"
+                || index > 0
+                    && !members[index - 1].span.ordinal
+                    && members[index - 1].span.end == span.start - 1);
+        if counted_a || identifier_stem(input, tokens, span.start) {
+            protected.push(span.start..pair[1].end);
+        }
+    }
     let mut at = 0;
     while at < members.len() {
         let mut end = at + 1;

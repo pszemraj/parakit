@@ -19,12 +19,12 @@ Install the [native build prerequisites](../build.md). These commands build an i
 ~~~bash
 export CARGO_TARGET_DIR="$PWD/target/tmp/new-models/cargo-macos"
 export XDG_CACHE_HOME="$PWD/target/nm-cache"
-export XDG_CONFIG_HOME="$PWD/target/tmp/new-models/macos/config"
-export PARAKIT_MODELS_DIR="$PWD/target/tmp/new-models/macos/models"
-export PARAKIT_CONFIG_PATH="$PWD/target/tmp/new-models/macos/config.toml"
+MODELS_DIR="$PWD/target/tmp/new-models/macos/models"
+CONFIG_PATH="$PWD/target/tmp/new-models/macos/config.toml"
+PATH_FLAGS=(--config "$CONFIG_PATH" --models-dir "$MODELS_DIR")
 export GGML_METAL_PIPELINE_CACHE="$PWD/target/tmp/new-models/macos/metal-cache"
-mkdir -p "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME" "$PARAKIT_MODELS_DIR" "$GGML_METAL_PIPELINE_CACHE" target/tmp/new-models/macos
-printf '# Isolated native validation\n' > "$PARAKIT_CONFIG_PATH"
+mkdir -p "$XDG_CACHE_HOME" "$MODELS_DIR" "$GGML_METAL_PIPELINE_CACHE"
+printf '# Isolated native validation\n' > "$CONFIG_PATH"
 git rev-parse HEAD > target/tmp/new-models/macos/commit.txt
 sw_vers > target/tmp/new-models/macos/os.txt
 system_profiler SPHardwareDataType SPDisplaysDataType > target/tmp/new-models/macos/hardware.txt
@@ -36,7 +36,7 @@ FIXTURES=target/tmp/new-models/fixtures
 FIXTURE_ZIP=target/tmp/new-models/laptop-fixtures.zip
 mkdir -p "$FIXTURES"
 unzip -o "$FIXTURE_ZIP" -d "$FIXTURES"
-"$BIN" doctor --verbose > target/tmp/new-models/macos/doctor.txt 2>&1
+"$BIN" "${PATH_FLAGS[@]}" doctor --verbose > target/tmp/new-models/macos/doctor.txt 2>&1
 ~~~
 
 Choose a short cache root for the [daemon control socket](../configuration.md#xdg_runtime_dir). The Metal cache override isolates the shader archive from the installed daemon's cache.
@@ -59,15 +59,15 @@ for preset in "${PRESETS[@]}"; do
   for quant in "${QUANTS[@]}"; do
     RUN="target/tmp/new-models/macos/matrix/$preset-$quant"
     mkdir -p "$RUN"
-    record fetch "$BIN" fetch --model-preset "$preset" --quantize "$quant"
+    record fetch "$BIN" --models-dir "$MODELS_DIR" fetch --model-preset "$preset" --quantize "$quant"
     for device in "${DEVICES[@]}"; do
       OPTIONS=(--model-preset "$preset" --quantize "$quant" --device "$device" --threads 8)
-      record "$device-file" "$HELPER" "${OPTIONS[@]}" --warmup --repeat 2 "${AUDIO[@]}"
-      record "$device-worker" "$BIN" start --verbose "${OPTIONS[@]}" --no-cleaning --no-sounds --model-idle-minutes 0 "${WORKER_AUDIO[@]}" --log-dir "$RUN/$device-jsonl"
+      record "$device-file" "$HELPER" --models-dir "$MODELS_DIR" "${OPTIONS[@]}" --warmup --repeat 2 "${AUDIO[@]}"
+      record "$device-worker" "$BIN" "${PATH_FLAGS[@]}" start --verbose "${OPTIONS[@]}" --no-cleaning --no-sounds --model-idle-minutes 0 "${WORKER_AUDIO[@]}" --log-dir "$RUN/$device-jsonl"
       if [[ $preset == qwen3-asr-* ]]; then
-        OPTIONS+=(--qwen-language en --qwen-max-new-tokens 4096)
-        record "$device-sequence" "$HELPER" "${OPTIONS[@]}" --warmup --audio "$FIXTURES/short.wav" --audio "$FIXTURES/repeated-speech-270s.wav" --audio "$FIXTURES/short.wav"
-        record "$device-reload" "$BIN" start --verbose "${OPTIONS[@]}" --no-cleaning --no-sounds --model-idle-minutes 1 --simulate-ptt-repeat 2 --simulate-ptt-idle-seconds 63 --simulate-ptt-audio "$FIXTURES/short.wav" --log-dir "$RUN/$device-reload-jsonl"
+        OPTIONS+=(--language en --qwen-max-new-tokens 4096)
+        record "$device-sequence" "$HELPER" --models-dir "$MODELS_DIR" "${OPTIONS[@]}" --warmup --audio "$FIXTURES/short.wav" --audio "$FIXTURES/repeated-speech-270s.wav" --audio "$FIXTURES/short.wav"
+        record "$device-reload" "$BIN" "${PATH_FLAGS[@]}" start --verbose "${OPTIONS[@]}" --no-cleaning --no-sounds --model-idle-minutes 1 --simulate-ptt-repeat 2 --simulate-ptt-idle-seconds 63 --simulate-ptt-audio "$FIXTURES/short.wav" --log-dir "$RUN/$device-reload-jsonl"
       fi
     done
   done
@@ -80,14 +80,17 @@ Set up the [Windows toolchain and build scripts](../../scripts/windows/README.md
 
 Verify `cargo run -- --help` and `cargo test resampl` from a fresh developer shell without a Parakit installation, bundle, native build directory, or external BLAS runtime directory on the inherited PATH. Cargo supplies staged runtime DLLs through the build script's `OUT_DIR/bin` link-search directive. Keep separately installed toolkit runtimes on PATH when the build does not bundle them. The bundle checks below add a DLL directory explicitly, so they do not validate this Cargo loader path.
 
-A real Windows daemon uses the same user's lock and named pipe even with separate model and configuration paths, and `doctor` checks that lock. Stop an existing same-user daemon before those checks and preserve its settings; [worker simulation](quality.md#ptt-worker-simulation) bypasses them.
+Windows daemons for the same user share a lock and named pipe even with separate model and configuration paths. `doctor` checks that lock. Save the current daemon's settings and stop it before testing daemon startup or running `doctor`. [Worker simulation](quality.md#ptt-worker-simulation) bypasses both the lock and the pipe.
+
+For Vulkan in a deep checkout, replace the first assignment below with the [short `CARGO_TARGET_DIR` setting](../../scripts/windows/README.md#backend-requirements). The bundle and WAV helper both append the backend name to this path.
 
 ~~~powershell
 $env:CARGO_TARGET_DIR = Join-Path $PWD "target\native"
-$env:PARAKIT_MODELS_DIR = Join-Path $PWD "target\tmp\new-models\windows\models"
-$env:PARAKIT_CONFIG_PATH = Join-Path $PWD "target\tmp\new-models\windows\config.toml"
-New-Item -ItemType Directory -Force (Split-Path $env:PARAKIT_CONFIG_PATH), $env:PARAKIT_MODELS_DIR | Out-Null
-[System.IO.File]::WriteAllText($env:PARAKIT_CONFIG_PATH, "# Isolated native validation" + [Environment]::NewLine)
+$ModelsDir = Join-Path $PWD "target\tmp\new-models\windows\models"
+$ConfigPath = Join-Path $PWD "target\tmp\new-models\windows\config.toml"
+$ParakitPaths = @("--config", $ConfigPath, "--models-dir", $ModelsDir)
+New-Item -ItemType Directory -Force (Split-Path $ConfigPath), $ModelsDir | Out-Null
+[System.IO.File]::WriteAllText($ConfigPath, "# Isolated native validation" + [Environment]::NewLine)
 git rev-parse HEAD | Out-File "target\tmp\new-models\windows\commit.txt"
 Get-CimInstance Win32_OperatingSystem | Out-File "target\tmp\new-models\windows\os.txt"
 Get-CimInstance Win32_ComputerSystem | Out-File "target\tmp\new-models\windows\hardware.txt"
@@ -124,23 +127,23 @@ foreach ($Backend in $Backends) {
     if ($Backend -ne "cpu") { $env:CMAKE_GENERATOR = "Ninja" }
     cargo build --locked --release @Features --example transcribe-file --target-dir $HelperTarget
     $env:CMAKE_GENERATOR = $OriginalGenerator
-    & $Bin doctor --verbose *> (Join-Path $Run "doctor.txt")
+    & $Bin @ParakitPaths doctor --verbose *> (Join-Path $Run "doctor.txt")
     $Device = if ($Backend -eq "cpu") { "cpu" } else { "gpu" }
     $Helper = Join-Path $HelperTarget "release\examples\transcribe-file.exe"
     foreach ($Preset in $Presets) {
         foreach ($Quant in $Quants) {
             $Case = Join-Path $Run "$Preset-$Quant"
             New-Item -ItemType Directory -Force $Case | Out-Null
-            & $Bin fetch --model-preset $Preset --quantize $Quant *> (Join-Path $Case "fetch.txt"); $LASTEXITCODE | Out-File (Join-Path $Case "fetch.exit")
+            & $Bin --models-dir $ModelsDir fetch --model-preset $Preset --quantize $Quant *> (Join-Path $Case "fetch.txt"); $LASTEXITCODE | Out-File (Join-Path $Case "fetch.exit")
             $Options = @("--model-preset", $Preset, "--quantize", $Quant, "--device", $Device, "--threads", "8")
-            & $Helper @Options --warmup --repeat 2 @Audio *> (Join-Path $Case "file.txt"); $LASTEXITCODE | Out-File (Join-Path $Case "file.exit")
-            & $Bin start --verbose @Options --no-cleaning --no-sounds --model-idle-minutes 0 @WorkerAudio --log-dir (Join-Path $Case "worker-jsonl") *> (Join-Path $Case "worker.txt"); $LASTEXITCODE | Out-File (Join-Path $Case "worker.exit")
+            & $Helper --models-dir $ModelsDir @Options --warmup --repeat 2 @Audio *> (Join-Path $Case "file.txt"); $LASTEXITCODE | Out-File (Join-Path $Case "file.exit")
+            & $Bin @ParakitPaths start --verbose @Options --no-cleaning --no-sounds --model-idle-minutes 0 @WorkerAudio --log-dir (Join-Path $Case "worker-jsonl") *> (Join-Path $Case "worker.txt"); $LASTEXITCODE | Out-File (Join-Path $Case "worker.exit")
             if ($Preset -like "qwen3-asr-*") {
                 $Case = Join-Path $Run "context-$Preset-$Quant"
                 New-Item -ItemType Directory -Force $Case | Out-Null
-                $Options += @("--qwen-language", "en", "--qwen-max-new-tokens", "4096")
-                & $Helper @Options --warmup --audio (Join-Path $Fixtures "short.wav") --audio (Join-Path $Fixtures "repeated-speech-270s.wav") --audio (Join-Path $Fixtures "short.wav") *> (Join-Path $Case "sequence.txt"); $LASTEXITCODE | Out-File (Join-Path $Case "sequence.exit")
-                & $Bin start --verbose @Options --no-cleaning --no-sounds --model-idle-minutes 1 --simulate-ptt-repeat 2 --simulate-ptt-idle-seconds 63 --simulate-ptt-audio (Join-Path $Fixtures "short.wav") --log-dir (Join-Path $Case "reload-jsonl") *> (Join-Path $Case "reload.txt"); $LASTEXITCODE | Out-File (Join-Path $Case "reload.exit")
+                $Options += @("--language", "en", "--qwen-max-new-tokens", "4096")
+                & $Helper --models-dir $ModelsDir @Options --warmup --audio (Join-Path $Fixtures "short.wav") --audio (Join-Path $Fixtures "repeated-speech-270s.wav") --audio (Join-Path $Fixtures "short.wav") *> (Join-Path $Case "sequence.txt"); $LASTEXITCODE | Out-File (Join-Path $Case "sequence.exit")
+                & $Bin @ParakitPaths start --verbose @Options --no-cleaning --no-sounds --model-idle-minutes 1 --simulate-ptt-repeat 2 --simulate-ptt-idle-seconds 63 --simulate-ptt-audio (Join-Path $Fixtures "short.wav") --log-dir (Join-Path $Case "reload-jsonl") *> (Join-Path $Case "reload.txt"); $LASTEXITCODE | Out-File (Join-Path $Case "reload.exit")
             }
         }
     }
@@ -152,7 +155,7 @@ Run the [Rust validation loop](quality.md#rust-validation-loop) in the Windows c
 
 ### Windows installation lifecycle
 
-Complete these checks natively for CPU and each available GPU backend, in addition to the bundle/model matrix above. Use disposable source checkouts, separate Cargo homes and targets, custom install roots, and existing isolated configuration files. Set `PARAKIT_MODELS_DIR` explicitly for every test process; XDG overrides alone do not isolate the Windows model cache. Keep the ordinary installation and User PATH out of these checks.
+Complete these checks natively for CPU and each available GPU backend, in addition to the bundle/model matrix above. Use disposable source checkouts, separate Cargo homes and targets, and custom install roots. Use `--config` with an existing test config and `--models-dir` with an isolated model directory as in the matrix. Keep the ordinary installation and User PATH out of these checks.
 
 Keep the isolated `CARGO_HOME` short too: Cargo nests Git checkouts and submodules beneath it, which can exceed Windows path limits before compilation. For example, use `target\h` instead of nesting the Cargo home under the evidence directory.
 
@@ -167,7 +170,7 @@ Keep the isolated `CARGO_HOME` short too: Cargo nests Git checkouts and submodul
 
 Use the language, token, and chunking controls described in the [Qwen3-ASR guide](../models/qwen3-asr.md). Keep Qwen attention overrides unset for acceptance; the default and diagnostic alternatives are described in the [Qwen comparison procedure](quality.md#qwen-and-moondream-comparisons).
 
-The short/270-second/short sequence and reload commands use forced English and a 4096-token budget. Verify that the reopened engine reapplies those options, then repeat reload without the Qwen flags to check the default automatic language and 512-token budget. The long fixture repeats public JFK speech for memory and chunk-boundary stress. Compare its clipped ending with the waveform and reference. Check short-input parity separately.
+The short/270-second/short sequence and reload commands use forced English and a 4096-token budget. Verify that the reopened engine reapplies those options, then repeat reload with language and token budget unset to check the default automatic language and 512-token budget. The long fixture repeats public JFK speech for memory and chunk-boundary stress. Compare its clipped ending with the waveform and reference. Check short-input parity separately.
 
 Also record default auto/512, forced German on `fleurs-de_de-0.wav`, and forced English on `fleurs-en_us-422.wav` (containing the spoken word "language"). Use a budget of 1 for a separate failure-path check: readiness should complete, while actual transcription fails without a successful JSONL row or history entry.
 
@@ -181,18 +184,21 @@ Use `silence.wav` and `noise-only.wav` as synthetic controls for unwanted insert
 
 ## Cohere controls and reload
 
-- Run both Cohere presets with a speech fixture containing audible fillers or repetitions. Run the [native modes](../configuration.md#cohere-transcription) on the same clip with Parakit cleaning disabled. Compare raw text against the recording. Repeat with an explicit language hint and with automatic detection.
+- Run both Cohere presets with an English speech fixture containing audible fillers or repetitions. Run the [native modes](../configuration.md#cohere-transcription) on the same clip with Parakit cleaning disabled. Compare raw text against the recording. Repeat with `--language en` and with automatic detection.
 - Replay a clip after idle offload. Check that the worker reopens the intended model and retains the configured language and mode. In non-verbose mode, check stderr for errors and warnings while confirming that routine Cohere loader lines from [the reload filter](architecture.md#state-machine) stay quiet.
 - On a bundled CPU-only build, replay the same clip with `--device auto` and `--device cpu` at a small nondefault thread count such as `--threads 2`. Confirm CPU selection in the verbose Cohere loader output and compare the transcripts. If measuring native thread use, inspect the compute threads during inference. The thread count in the startup banner reports the request.
 - Use [checkpoint conversion acceptance](quality.md#checkpoint-conversion-acceptance) for Cohere source rebuilds, interruption recovery, and cache reuse.
 
 ## Physical desktop checks
 
-Use isolated configuration for the tested preset, precision, device, and Qwen options; leave installed settings intact. Check both Qwen sizes, both precisions, one Cohere preset, and one Parakeet preset on each available native device path. Follow the general [desktop smoke checks](quality.md#runtime-smoke-checks) as well.
+Use isolated configuration for the tested preset, precision, device, and Qwen options. Check both Qwen sizes, Cohere Transcribe 2 Nano, and Parakeet Ultra with both precisions on each available native device path. Follow the general [desktop smoke checks](quality.md#runtime-smoke-checks) as well.
 
 1. Dictate a sentence with a negation, number, and the word language. Confirm one insertion, inspect the transcript, and repeat with normal cleaning enabled.
-2. Launch the isolated daemon without CLI overrides. Use `parakit restart`, then verify the new PID, saved selection, and Qwen options with `parakit status --verbose`.
+2. Launch the daemon with `--config` and `--models-dir` on the start command. Change `daemon.threads` in that file and run `parakit restart` without path flags. Verify the new PID, thread count, saved selection and Qwen options with `parakit status --verbose`. Repeat with a different thread count to check that the second replacement still reads the same file.
 3. Record quiet speech, breathless speech, and nonspeech with real fan, keyboard, breathing, or microphone handling sounds. Record the environment and listen to disagreements. Do not add or assume a new VAD or rejection rule from these checks.
+4. With Cohere Nano, verify the [extra shortcut](../running.md#context-shortcut) starts no capture by default. Set `hotkey.context_fallback = true` and restart. Verify one ordinary dictation per press and release cycle with either shortcut, and repeat with transcript history disabled.
+5. With Qwen 1.7B, enable transcript history and use the default Qwen context settings with fallback enabled. Dictate once with the original shortcut. Hold the extra shortcut for a follow-up longer than one second and check for nonzero `context_chars` in verbose output.
+6. With Parakeet Ultra, verify `--language en` warns while startup and dictation succeed.
 
 Check status, history, logs, and inserted text after each run. Mark each item pass, fail, or pending with evidence. Listen to the actual recordings to adjudicate recognition; follow the [reference comparison procedure](quality.md#recommended-ab-procedure) when outputs disagree. VRAM-pressure tests and physical stop-to-insert p50/p95 measurements are separate runs.
 

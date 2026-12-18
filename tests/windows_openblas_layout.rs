@@ -1,12 +1,14 @@
 //! Integration coverage for Windows OpenBLAS layout detection.
 
 mod common;
+#[path = "../build/windows_runtime.rs"]
+mod windows_runtime;
+use windows_runtime::remove_runtime_dlls;
 #[path = "../build/windows_openblas.rs"]
 mod windows_openblas;
 
 use windows_openblas::{
-    find_windows_openblas, is_known_openblas_runtime_dll, remove_known_openblas_runtime_dlls,
-    WindowsOpenBlasImportKind,
+    find_windows_openblas, is_known_openblas_runtime_dll, WindowsOpenBlasImportKind,
 };
 
 /// Expected layout fields for a case that should be detected.
@@ -210,7 +212,7 @@ fn removes_stale_openblas_runtimes_without_touching_other_dlls() {
     );
     let bin = root.join("bin");
 
-    remove_known_openblas_runtime_dlls(&bin)
+    remove_runtime_dlls(&bin, is_known_openblas_runtime_dll)
         .expect("stale OpenBLAS runtime DLLs should be removed");
 
     assert!(!bin.join("openblas.dll").exists());

@@ -16,7 +16,8 @@ pub mod inference;
 pub mod models;
 /// Command output and temporary activity indicators.
 pub mod output;
-/// Environment-driven path helpers (XDG bases and explicit overrides).
+/// XDG base directories for config, cache and daemon paths.
+#[cfg(not(target_os = "windows"))]
 pub mod paths;
 /// Regex-based transcript cleanup rules.
 pub mod rules;

@@ -17,9 +17,8 @@
 
 use anyhow::{bail, Context, Result};
 use parakit::inference::{DeviceMode, InferenceOptions};
-use parakit::models::cohere::{CohereOptions, TranscriptMode};
-use parakit::models::qwen::QwenOptions;
-use parakit::models::{ModelPreset, ModelQuantization};
+use parakit::models::cohere::TranscriptMode;
+use parakit::models::{Language, ModelPreset, ModelQuantization};
 use parakit::rules::{CleaningProfile, UserRule};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -29,9 +28,6 @@ use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
 use crate::daemon::hotkey::HotkeyBackend;
 use crate::daemon::inject::PasteMode;
-
-/// Environment variable that overrides the config file path.
-pub(crate) const CONFIG_PATH_ENV: &str = "PARAKIT_CONFIG_PATH";
 
 /// Parsed `config.toml` contents.
 ///
@@ -93,12 +89,31 @@ impl WordReplacement {
 }
 
 impl ConfigFile {
+    /// Decide whether to register the extra dictation chord for this session.
+    /// The worker separately checks the live backend before consulting history.
+    ///
     /// # Returns
-    /// Inference controls from the model configuration sections.
+    /// Whether the chord requests context or serves as an ordinary shortcut.
+    pub(crate) fn context_shortcut_enabled(&self, supports_context: bool) -> bool {
+        if supports_context {
+            self.qwen
+                .context_enabled(self.daemon.effective_transcript_history())
+                && !self.qwen.context_on_default_hotkey()
+        } else {
+            self.hotkey.context_fallback
+        }
+    }
+
+    /// # Returns
+    /// The shared language and effective backend-specific inference controls.
     pub(crate) fn inference_options(&self) -> InferenceOptions {
         InferenceOptions {
-            qwen: self.qwen.options(),
-            cohere: self.cohere.options(),
+            language: self.daemon.language,
+            qwen_max_new_tokens: self
+                .qwen
+                .max_new_tokens
+                .unwrap_or(InferenceOptions::default().qwen_max_new_tokens),
+            cohere_transcript_mode: self.cohere.transcript_mode.unwrap_or_default(),
         }
     }
 
@@ -140,6 +155,8 @@ pub(crate) struct DaemonConfig {
     pub(crate) model_preset: Option<ModelPreset>,
     /// Preset precision; startup acquires Q8_0 or generates cached Q6_K.
     pub(crate) quantize: Option<ModelQuantization>,
+    /// Source language hint, defaulting to automatic detection.
+    pub(crate) language: Language,
     /// Runtime compute device.
     pub(crate) device: Option<DeviceMode>,
     /// CPU inference threads.
@@ -171,29 +188,14 @@ pub(crate) struct DaemonConfig {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct CohereConfig {
-    /// Supported source language code, or automatic detection.
-    pub(crate) language: Option<String>,
     /// Native transcript style.
-    pub(crate) transcript_mode: TranscriptMode,
-}
-
-impl CohereConfig {
-    /// # Returns
-    /// The configured Cohere controls, including effective defaults.
-    pub(crate) fn options(&self) -> CohereOptions {
-        CohereOptions {
-            language: self.language.clone(),
-            transcript_mode: self.transcript_mode,
-        }
-    }
+    pub(crate) transcript_mode: Option<TranscriptMode>,
 }
 
 /// `[qwen]` settings apply only to Qwen3-ASR sessions.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct QwenConfig {
-    /// Source language code/name; unset or `auto` detects the language.
-    pub(crate) language: Option<String>,
     /// Generated-token budget per native chunk, 1 through 4096.
     pub(crate) max_new_tokens: Option<usize>,
     /// Use recent dictations for the original push-to-talk shortcut.
@@ -205,21 +207,6 @@ pub(crate) struct QwenConfig {
 }
 
 impl QwenConfig {
-    /// Resolve configured controls over the shared Qwen defaults.
-    ///
-    /// # Returns
-    /// The configured Qwen options, including effective defaults.
-    pub(crate) fn options(&self) -> QwenOptions {
-        let mut options = QwenOptions::default();
-        if let Some(language) = &self.language {
-            options.language = Some(language.clone());
-        }
-        if let Some(max_new_tokens) = self.max_new_tokens {
-            options.max_new_tokens = max_new_tokens;
-        }
-        options
-    }
-
     /// # Returns
     /// Whether the original shortcut requests context; disabled by default.
     pub(crate) fn context_on_default_hotkey(&self) -> bool {
@@ -236,16 +223,6 @@ impl QwenConfig {
     /// Whether retained history can supply prior-dictation context.
     pub(crate) fn context_enabled(&self, history_limit: usize) -> bool {
         self.context_dictations() != 0 && history_limit != 0
-    }
-
-    /// Decides startup registration of the extra context chord only; the worker
-    /// re-checks the session capability for every capture.
-    ///
-    /// # Returns
-    /// Whether the extra context shortcut adds a mode: context is available and
-    /// the original shortcut does not already request it.
-    pub(crate) fn context_shortcut_enabled(&self, history_limit: usize) -> bool {
-        self.context_enabled(history_limit) && !self.context_on_default_hotkey()
     }
 
     /// # Returns
@@ -393,10 +370,12 @@ pub(crate) struct LoggingConfig {
     pub(crate) dir: Option<PathBuf>,
 }
 
-/// `[hotkey]` section: Linux hotkey backend default.
+/// Shortcut preferences across platforms and Linux hotkey backend selection.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct HotkeyConfig {
+    /// Use the context shortcut for ordinary dictation on models without context.
+    pub(crate) context_fallback: bool,
     /// Linux hotkey backend.
     #[cfg(target_os = "linux")]
     pub(crate) backend: Option<HotkeyBackend>,
@@ -439,13 +418,17 @@ pub(crate) const TEMPLATE: &str = r#"# parakit config.toml
 
 # Model preset, mutually exclusive with model. Precision defaults to Q8_0.
 # Choices: parakeet-v2, parakeet-v3, qwen3-asr-0.6b, qwen3-asr-1.7b, parakeet-ultra, parakeet-redux, cohere-transcribe-2-nano, cohere-transcribe-2.
-# Unset: parakeet-ultra. Qwen presets are experimental; Redux is for testing only.
+# Unset: cohere-transcribe-2-nano. Qwen presets are experimental; Redux is for testing only.
 # model_preset = "qwen3-asr-1.7b"
 
 # Preset precision: q8_0 (default) or q6_k.
 # Startup fetches missing models. Cohere downloads q6_k directly; other presets use the optional crispasr-quantize helper.
 # Conflicts with model.
 # quantize = "q6_k"
+
+# Source language code or English name, or "auto" for automatic detection.
+# CLI --language overrides it. If the selected model cannot use the hint, Parakit warns and continues.
+# language = "auto"
 
 # Runtime compute device: "auto", "cpu", or "gpu".
 # device = "auto"
@@ -486,10 +469,6 @@ pub(crate) const TEMPLATE: &str = r#"# parakit config.toml
 # transcript_history = 10
 
 [qwen]
-# Source language code or English name; auto detects the supported language.
-# Applies only to Qwen3-ASR. CLI --qwen-language overrides it.
-# language = "auto"
-
 # Maximum generated tokens per native chunk, 1 through 4096.
 # Applies only to Qwen3-ASR. CLI --qwen-max-new-tokens overrides it.
 # max_new_tokens = 512
@@ -504,10 +483,6 @@ pub(crate) const TEMPLATE: &str = r#"# parakit config.toml
 # context_max_age_minutes = 10
 
 [cohere]
-# Source language: ar, de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi, zh, or auto.
-# Applies only to Cohere Transcribe 2. CLI --cohere-language overrides it.
-# language = "auto"
-
 # Native transcript style: clean or verbatim. CLI --cohere-transcript-mode overrides it.
 # transcript_mode = "clean"
 
@@ -555,6 +530,9 @@ pub(crate) const TEMPLATE: &str = r#"# parakit config.toml
 # dir = "/home/user/.parakit/logs"
 
 [hotkey]
+# Let the context shortcut start ordinary dictation on models without context support.
+# context_fallback = false
+
 # Linux hotkey backend: "auto", "desktop", "ibus", "x11-global-hotkey", "x11-listen", or "evdev-proxy-experimental".
 # Linux only.
 # backend = "auto"
@@ -578,28 +556,19 @@ pub(crate) const TEMPLATE: &str = r#"# parakit config.toml
 # rust = { replacement = "Rust", case_sensitive = true }
 "#;
 
-/// Return the resolved config file path.
+/// Resolve the explicit config path or the platform default.
+///
+/// # Arguments
+/// * `override_path` - File selected with `--config`.
 ///
 /// # Returns
-///
-/// `$PARAKIT_CONFIG_PATH` when set, otherwise the platform config
-/// directory joined with `parakit/config.toml`.
+/// The given path or the platform config directory joined with `parakit/config.toml`.
 ///
 /// # Errors
-///
-/// Returns an error if `$PARAKIT_CONFIG_PATH` is set but empty, or if the
-/// operating system does not expose a usable config or home directory.
-pub(crate) fn config_path() -> Result<PathBuf> {
-    config_path_with_override(std::env::var_os(CONFIG_PATH_ENV))
-}
-
-/// Resolve the config path from an already-read environment override.
-///
-/// Keeping the environment read at the public boundary lets tests exercise
-/// override precedence without mutating process-global environment state.
-fn config_path_with_override(override_path: Option<std::ffi::OsString>) -> Result<PathBuf> {
-    if let Some(path) = parakit::paths::non_empty_env_path(CONFIG_PATH_ENV, override_path)? {
-        return Ok(path);
+/// Returns an error if the platform config directory cannot be resolved.
+pub(crate) fn config_path(override_path: Option<&Path>) -> Result<PathBuf> {
+    if let Some(path) = override_path {
+        return Ok(path.to_owned());
     }
 
     #[cfg(target_os = "windows")]
@@ -619,6 +588,9 @@ fn config_path_with_override(override_path: Option<std::ffi::OsString>) -> Resul
 
 /// Load the config file at the resolved [`config_path`].
 ///
+/// # Arguments
+/// * `override_path` - File selected with `--config`.
+///
 /// # Returns
 ///
 /// The parsed config, or built-in defaults when no file exists at the default location.
@@ -628,42 +600,31 @@ fn config_path_with_override(override_path: Option<std::ffi::OsString>) -> Resul
 /// Returns an error for an unresolved path, a missing explicit override,
 /// unreadable or invalid TOML, or unsupported daemon, inference, or cleaning settings.
 /// Parse and validation errors are annotated with the config file path.
-pub(crate) fn load() -> Result<ConfigFile> {
-    load_with_override(std::env::var_os(CONFIG_PATH_ENV))
+pub(crate) fn load(override_path: Option<&Path>) -> Result<ConfigFile> {
+    load_from_path(&config_path(override_path)?, override_path.is_some())
 }
 
-/// Load the config from an already-read `$PARAKIT_CONFIG_PATH` value.
+/// Read and validate a resolved config file.
 ///
-/// A missing file at the default location means "use the defaults", but an explicit override names a file the user expects to be read, so a missing one is almost always a typo.
-fn load_with_override(override_path: Option<std::ffi::OsString>) -> Result<ConfigFile> {
-    let explicit = override_path.is_some();
-    let path = config_path_with_override(override_path)?;
-    // A failed existence probe falls through, so the read reports the real error.
-    if explicit && matches!(path.try_exists(), Ok(false)) {
-        anyhow::bail!(
-            "{CONFIG_PATH_ENV} names {}, which does not exist; create it with `parakit config init`, or unset {CONFIG_PATH_ENV} to use the default config location",
-            path.display()
-        );
-    }
-    load_from_path(&path)
-}
-
-/// Load and validate a config file at an explicit path. Split out from
-/// [`load`] so tests can exercise parsing without touching process
-/// environment state.
+/// # Arguments
+/// * `path` - Resolved location.
+/// * `explicit` - Whether the caller selected this file with `--config`.
 ///
 /// # Returns
-///
-/// The parsed and validated config, or [`ConfigFile::default`] when no
-/// file exists at `path`.
+/// The parsed config or built-in defaults for a missing default file.
 ///
 /// # Errors
-///
 /// See [`load`].
-pub(crate) fn load_from_path(path: &Path) -> Result<ConfigFile> {
+pub(crate) fn load_from_path(path: &Path, explicit: bool) -> Result<ConfigFile> {
     let raw = match std::fs::read_to_string(path) {
         Ok(raw) => raw,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            if explicit {
+                anyhow::bail!(
+                    "--config names {}, which does not exist. Use `config init` with the same --config path to create it",
+                    path.display()
+                );
+            }
             return Ok(ConfigFile::default());
         }
         Err(err) => {
@@ -673,6 +634,15 @@ pub(crate) fn load_from_path(path: &Path) -> Result<ConfigFile> {
     };
 
     let config: ConfigFile = toml::from_str(&raw)
+        .map_err(|error: toml::de::Error| {
+            let misplaced_language = error.message().starts_with("unknown field `language`");
+            let error = anyhow::Error::new(error);
+            if misplaced_language {
+                error.context("move the language setting to [daemon] (daemon.language)")
+            } else {
+                error
+            }
+        })
         .with_context(|| format!("failed to parse config file {}", path.display()))?;
 
     if config
@@ -701,10 +671,8 @@ pub(crate) fn load_from_path(path: &Path) -> Result<ConfigFile> {
         );
     }
     config
-        .qwen
-        .options()
+        .inference_options()
         .validate()
-        .map_err(anyhow::Error::msg)
         .with_context(|| format!("invalid config in {}", path.display()))?;
     let context_age = config.qwen.context_max_age_minutes();
     if context_age == 0 || context_age.checked_mul(60).is_none() {
@@ -713,13 +681,6 @@ pub(crate) fn load_from_path(path: &Path) -> Result<ConfigFile> {
             path.display()
         );
     }
-    config
-        .cohere
-        .options()
-        .validate()
-        .map_err(anyhow::Error::msg)
-        .with_context(|| format!("invalid config in {}", path.display()))?;
-
     // Checked here so the daemon never fetches or opens a model it would then refuse.
     if config
         .daemon
