@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use super::number_words::{horizontal_gap, is_unit, list_joiner, scale};
+use super::number_words::{horizontal_gap, is_unit, list_joiner, scale, suffix_start};
 use super::numbers::{
     identifier_boundary, identifier_stem, NumberKind, NumberSpan, NumberToken, Replacement,
 };
@@ -26,9 +26,11 @@ fn identifier_hundreds(tokens: &[NumberToken<'_>], span: &NumberSpan) -> bool {
             tokens[span.end - 1].lowercase.as_str(),
             "hundred" | "hundreds"
         )
-        && tokens.get(span.end).is_none_or(|next| {
-            next.lowercase != "of" && !is_unit(next.text) && scale(&next.lowercase).is_none()
-        })
+        && tokens
+            .get(suffix_start(tokens, span.end))
+            .is_none_or(|next| {
+                next.lowercase != "of" && !is_unit(next.text) && scale(&next.lowercase).is_none()
+            })
 }
 
 // An attached plural is already inside the parsed span. A standalone "s"

@@ -45,6 +45,16 @@ pub(super) fn list_joiner(tokens: &[NumberToken<'_>], start: usize, end: usize) 
     }
 }
 
+/// # Arguments
+/// * `tokens` - Original numeric tokens.
+/// * `end` - Exclusive end of the quantity.
+///
+/// # Returns
+/// Index of the label after a quantity and its optional connecting hyphen.
+pub(super) fn suffix_start(tokens: &[NumberToken<'_>], end: usize) -> usize {
+    end + usize::from(tokens.get(end).is_some_and(|token| token.text == "-"))
+}
+
 /// # Returns
 /// Whether the leading label names a time, measurement, currency, or size unit.
 ///

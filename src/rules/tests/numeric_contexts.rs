@@ -328,6 +328,14 @@ fn identifier_stems_join_only_numbers_already_rendered_as_digits() {
             ),
             ("Use 8 B 300.", "Use 8 B 300."),
             (
+                "Use eight K three hundred-dollar monitors.",
+                "Use eight K three hundred-dollar monitors.",
+            ),
+            (
+                "Use eight B three hundred-GB cards.",
+                "Use eight B three hundred-GB cards.",
+            ),
+            (
                 "Use eight B three hundred seconds.",
                 "Use eight B three hundred seconds.",
             ),
