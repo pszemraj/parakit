@@ -12,13 +12,19 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-/// Maximum wait for replacement checks, including cold Metal shader compilation.
-pub(super) const PREFLIGHT_TIMEOUT: Duration =
-    Duration::from_secs(if cfg!(all(target_os = "macos", feature = "metal")) {
-        20
-    } else {
-        5
-    });
+const STANDARD_PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(5);
+/// A macOS client can be talking to a Metal daemon even in a CPU-only build.
+pub(super) const MAX_PREFLIGHT_TIMEOUT: Duration = if cfg!(target_os = "macos") {
+    Duration::from_secs(20)
+} else {
+    STANDARD_PREFLIGHT_TIMEOUT
+};
+// Only a Metal daemon needs extra time for cold shader compilation.
+const PREFLIGHT_TIMEOUT: Duration = if cfg!(feature = "metal") {
+    MAX_PREFLIGHT_TIMEOUT
+} else {
+    STANDARD_PREFLIGHT_TIMEOUT
+};
 // Allow for JSON escaping when including the diagnostic in the IPC response.
 const PREFLIGHT_ERROR_CHARS: usize = 4096;
 

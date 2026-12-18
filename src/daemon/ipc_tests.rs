@@ -11,7 +11,8 @@ fn ipc_command_response_timeout_matrix() {
             IpcCommand::CopyLast { .. }
             | IpcCommand::CopyHistory { .. }
             | IpcCommand::TestPaste { .. } => IPC_INSERT_RESPONSE_TIMEOUT,
-            IpcCommand::Restart => restart::PREFLIGHT_TIMEOUT + Duration::from_secs(5),
+            IpcCommand::Restart if cfg!(target_os = "macos") => Duration::from_secs(25),
+            IpcCommand::Restart => Duration::from_secs(10),
             IpcCommand::Status
             | IpcCommand::Stop
             | IpcCommand::History { .. }
