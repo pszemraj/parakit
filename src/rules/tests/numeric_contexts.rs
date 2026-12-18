@@ -319,6 +319,13 @@ fn identifier_stems_join_only_numbers_already_rendered_as_digits() {
             ("Use 5H 1.2.", "Use 5H 1.2."),
             ("Use 5H one point two.", "Use 5H 1.2."),
             ("Use two A 100 s.", "Use two A100s."),
+            ("Compare H 100 s3 costs.", "Compare H100 s3 costs."),
+            ("Measure H 100 s².", "Measure H100 s²."),
+            ("Use two A 100 s3 buckets.", "Use two A 100 s3 buckets."),
+            (
+                "Use 8 B 300s-compatible machines.",
+                "Use 8 B300s-compatible machines.",
+            ),
             ("I have 8A100s.", "I have 8A100s."),
             ("The nineteen hundreds.", "The nineteen hundreds."),
             ("Plan B hundreds of times.", "Plan B hundreds of times."),

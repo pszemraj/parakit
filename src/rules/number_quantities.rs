@@ -33,18 +33,23 @@ fn identifier_hundreds(tokens: &[NumberToken<'_>], span: &NumberSpan) -> bool {
             })
 }
 
-// An attached plural is already inside the parsed span. A standalone "s"
-// occupies one more token.
+// A spaced "s" must stand alone. The tokenizer also splits "s3" and "s²"
+// after the letter, but neither should lose its leading space.
 fn plural_end(tokens: &[NumberToken<'_>], span: &NumberSpan) -> Option<usize> {
     if tokens[span.end - 1].lowercase == "hundreds" {
-        Some(span.end)
-    } else if tokens.get(span.end).is_some_and(|token| token.text == "s")
-        && span.text.bytes().all(|byte| byte.is_ascii_digit())
-    {
-        Some(span.end + 1)
-    } else {
-        None
+        return Some(span.end);
     }
+    let suffix = tokens.get(span.end)?;
+    if suffix.text != "s" || !span.text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let attached = suffix.start == tokens[span.end - 1].end;
+    let standalone = tokens.get(span.end + 1).is_none_or(|next| {
+        next.start > suffix.end
+            || next.text.starts_with(char::is_whitespace)
+            || ".,;:!?')]}\"’”…。！？".contains(next.text)
+    });
+    (attached || standalone).then_some(span.end + 1)
 }
 
 /// # Arguments
