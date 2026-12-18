@@ -1,6 +1,6 @@
 //! Parse original numeric spans, classify them, then render without re-reading output.
 
-use super::number_words::{horizontal_gap, number_word, scale, zero_alias};
+use super::number_words::{horizontal_gap, is_compound_unit, number_word, scale, zero_alias};
 use std::borrow::Cow;
 use std::ops::Range;
 use text2num::{find_numbers, Language, Token};
@@ -100,11 +100,25 @@ fn tokenize(input: &str) -> Vec<NumberToken<'_>> {
         });
     };
     let mut cursor = 0;
-    for span in opaque
+    for mut span in opaque
         .find_iter(input)
         .map(|m| m.range())
         .chain(std::iter::once(input.len()..input.len()))
     {
+        // In "twenty five-MB/s" only the unit belongs to the opaque span.
+        // Require a numeric prefix so paths like "archive-five-MB/s" stay whole.
+        if let Some((amount, unit)) = input[span.clone()].rsplit_once('-') {
+            if is_compound_unit(unit)
+                && amount
+                    .trim_start_matches(['(', '[', '"'])
+                    .split('-')
+                    .all(|part| {
+                        number_word(&part.to_ascii_lowercase()) || part.parse::<f64>().is_ok()
+                    })
+            {
+                span.start += amount.len() + 1;
+            }
+        }
         for token in plain.find_iter(&input[cursor..span.start]) {
             push(cursor + token.start(), cursor + token.end());
         }

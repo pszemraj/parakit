@@ -51,9 +51,20 @@ pub(super) fn list_joiner(tokens: &[NumberToken<'_>], start: usize, end: usize) 
 /// # Panics
 /// Panics only if the built-in unit regex cannot compile.
 pub(super) fn is_unit(word: &str) -> bool {
-    // Slash-delimited labels are opaque to the number parser, but their first
-    // component still identifies the preceding quantity (e.g. GB/s or km/h).
     let word = word.split_once('/').map_or(word, |(label, _)| label);
+    unit_name(word) || is_compound_unit(word)
+}
+
+/// # Returns
+/// Whether both parts of an opaque label name a measurement, as in MB/s or kW.h.
+pub(super) fn is_compound_unit(word: &str) -> bool {
+    let word = word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '"']);
+    word.split_once(['/', '.']).is_some_and(|(left, right)| {
+        unit_name(left) && (matches!(right, "s" | "h" | "m" | "m2" | "m3") || unit_name(right))
+    })
+}
+
+fn unit_name(word: &str) -> bool {
     // Single letters also name identifiers, so this vocabulary requires
     // explicit unit words or multi-letter abbreviations, besides K/M/B sizes.
     // Abbreviations that are also everyday words

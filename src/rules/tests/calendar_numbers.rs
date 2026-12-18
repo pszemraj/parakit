@@ -116,6 +116,9 @@ fn following_time_and_measurement_units_block_year_joining() {
         "Use twenty twenty six GB.",
         "Use twenty twenty six GB/s.",
         "The speed was twenty twenty five km/h.",
+        "The speed was twenty twenty five-km/h.",
+        "Use twenty twenty five kW.h.",
+        "Use twenty thirty ft.lbs.",
         "Use twenty twenty six MB.",
         "Use twenty twenty six Hz.",
         "Use twenty twenty six gigabytes.",
@@ -143,8 +146,15 @@ fn following_time_and_measurement_units_block_year_joining() {
         let input = format!("In twenty twenty six {noun}.");
         assert_eq!(cleaner.clean_text(&input), format!("In 2026 {noun}."));
     }
-    // Abbreviations that double as names, honorifics, or initialisms are not units.
     for (input, expected) in [
+        ("We need twenty five-MB/s links.", "We need 25-MB/s links."),
+        (
+            "Set a one hundred twenty-km/h limit.",
+            "Set a 120-km/h limit.",
+        ),
+        ("Open archive-five-MB/s.", "Open archive-five-MB/s."),
+        ("In twenty twenty five ft.com grew.", "In 2025 ft.com grew."),
+        // Abbreviations that double as names, honorifics, or initialisms are not units.
         (
             "In twenty nineteen Ma moved in with us.",
             "In 2019 Ma moved in with us.",
