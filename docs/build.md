@@ -135,7 +135,9 @@ sudo apt install libopenblas-dev
 PARAKIT_BLAS=openblas cargo install --locked --path .
 ```
 
-Set `PARAKIT_OPENBLAS_ROOT` to point at a custom OpenBLAS prefix. Linux and Windows also check `OPENBLAS_ROOT`, `OpenBLAS_ROOT`, `OPENBLAS_HOME`, `CMAKE_PREFIX_PATH`, `CONDA_PREFIX`, and vcpkg prefixes. Linux checks `HOMEBREW_PREFIX` and standard system prefixes. Set both `BLAS_INCLUDE_DIRS` and `BLAS_LIBRARIES` to supply paths manually. See [the list of conventional prefixes](../build/openblas_roots.rs).
+Set `PARAKIT_OPENBLAS_ROOT` to point at a custom OpenBLAS prefix. Linux and Windows also check `OPENBLAS_ROOT`, `OpenBLAS_ROOT`, `OPENBLAS_HOME`, `CMAKE_PREFIX_PATH`, `CONDA_PREFIX`, and vcpkg prefixes. Linux checks `HOMEBREW_PREFIX` and standard system prefixes. See [the list of conventional prefixes](../build/openblas_roots.rs).
+
+To supply OpenBLAS paths manually, set `PARAKIT_BLAS=openblas` along with `BLAS_INCLUDE_DIRS` and `BLAS_LIBRARIES`. In `auto` mode, the build selects a provider before applying these paths. If discovery finds no provider, BLAS stays off.
 
 When `PARAKIT_BLAS` is set, Cargo reports the requested and selected modes. The `cpu:` line in `parakit doctor --verbose` reports the selected mode.
 
