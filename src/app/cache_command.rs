@@ -33,7 +33,11 @@ fn print_cache_list(dir: &Path, quiet: bool) -> Result<()> {
     let mut top_level = list_gguf_files(dir)?;
     let mut custom = Vec::new();
     for source in ["hub", "url"] {
-        for subdir in cache_entries(&dir.join(source))? {
+        let source_dir = dir.join(source);
+        if cache_metadata(&source_dir)?.is_none() {
+            continue;
+        }
+        for subdir in cache_entries(&source_dir)? {
             if cache_metadata(&subdir)?.is_some_and(|metadata| metadata.is_dir()) {
                 custom.extend(list_gguf_files(&subdir)?);
             }
