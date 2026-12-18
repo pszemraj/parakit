@@ -274,7 +274,7 @@ Keep context, system text and hotwords empty. Use batch size one and greedy deco
 
 For web demos, also record the uploaded file's sample rate, decoded PCM and resampling method. Preparing a separate 16 kHz waveform can change recognition.
 
-Score complete transcripts separately from failed decodes and those that exhausted their token budget. Listen for omitted words and changes in meaning such as dropped negations before choosing a default. In both attention modes, compare a loud passage followed by quiet speech with the same passage followed by steady noise. Check the [final chunk](../models/qwen3-asr.md#long-audio-and-inference) for missing speech or invented text. Also test silence and repeated long input.
+Score complete transcripts separately from failed decodes and those that exhausted their token budget. Listen for omitted words and changes in meaning such as dropped negations before choosing a default. In both attention modes, compare the same loud passage followed by quiet speech, steady noise or brief clicks. Check the [final chunk](../models/qwen3-asr.md#long-audio-and-inference) for missing speech or invented text. Also test silence and repeated long input.
 
 For [Ultra](https://huggingface.co/moondream/parakeet-ultra) and [Redux](https://huggingface.co/moondream/parakeet-redux), compare the Q8_0 presets with the original checkpoints through CrispASR's existing Hugging Face reference helpers and a short independent Photon run. Photon's packed Redux implementation and VAD segmentation differ from the GGUF runtime; record those conditions rather than attributing their speed or memory figures to parakit.
 

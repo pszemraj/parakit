@@ -39,7 +39,7 @@ If another application owns the optional shortcut on a registered hotkey backend
 
 At startup and after [idle offload](../running.md#idle-model-offload), Qwen transcribes an embedded 11-second speech sample with automatic language detection and a 512-token budget. Parakit discards the text and restores your language and generation budget. An unusually small configured budget can fail during dictation even when readiness succeeds.
 
-By default, Qwen splits long recordings at quiet points into chunks of at most 30 seconds. Before decoding, the bundled engine checks quiet chunks for changes in volume within the chunk. This helps retain a quieter speaker after a loud passage while skipping silence and steady background noise.
+By default, Qwen splits long recordings at quiet points into chunks of at most 30 seconds. In a recording with multiple chunks, the bundled engine checks chunks below the recording's energy threshold for sustained activity. It looks for nine consecutive 10 ms frames above twice the chunk's noise floor. This helps retain a quieter speaker after a loud passage while filtering out silence, steady noise and brief clicks.
 
 The decoder resets for each retained chunk and receives the same prior-dictation context each time. The [recording limit](../running.md#microphone) applies to the whole capture.
 
