@@ -374,6 +374,32 @@ fn connected(
             && !typed(right)
     };
     let mut protected = Vec::new();
+    // Once K/M/B starts an identifier, the preceding cardinal can hide a
+    // list boundary. "H one hundred and five B300s" may mean H100 and five
+    // B300s. Keep the ambiguous words even with identifier rendering off.
+    for (index, pair) in members.windows(2).enumerate() {
+        let span = pair[0].span;
+        if pair[0].end != span.end
+            || pair[1].span.start != span.end + 1
+            || !matches!(tokens[span.end].text, "K" | "M" | "B")
+            || !tokens[span.start..span.end]
+                .iter()
+                .any(|t| t.lowercase == "and")
+        {
+            continue;
+        }
+        // Distinguish "four A ..." and "an A ..." from the article in "A hundred".
+        let counted_a = span.start >= 2
+            && tokens[span.start - 1].text == "A"
+            && identifier_boundary(input, tokens, span.start)
+            && (tokens[span.start - 2].lowercase == "an"
+                || index > 0
+                    && !members[index - 1].span.ordinal
+                    && members[index - 1].span.end == span.start - 1);
+        if counted_a || identifier_stem(input, tokens, span.start) {
+            protected.push(span.start..pair[1].end);
+        }
+    }
     let mut at = 0;
     while at < members.len() {
         let mut end = at + 1;
