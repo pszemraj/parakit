@@ -38,7 +38,23 @@ inline std::vector<std::pair<size_t, size_t>> qwen_speech_ranges(
             // A brief, quieter speaker can fall entirely below the global floor.
             // Preserve local speech dynamics while rejecting steady noise and silence.
             const auto local = audio_chunking::estimate_energy_levels(samples, length, window, signal_min);
-            if (local.loud <= 2.0f * local.floor)
+            const float local_threshold = 2.0f * local.floor;
+            if (local.loud <= local_threshold)
+                continue;
+
+            // A click can raise the local percentile across two 100 ms windows.
+            // Require nine consecutive 10 ms frames above the local floor,
+            // allowing a 100 ms quiet passage to start between frame boundaries.
+            const size_t frame = std::max(size_t{1}, window / 10);
+            constexpr size_t required = 9;
+            size_t active = 0;
+            for (size_t i = 0; i + frame <= length; i += frame) {
+                const float rms = audio_chunking::span_rms(samples + i, frame);
+                active = rms > local_threshold ? active + 1 : 0;
+                if (active == required)
+                    break;
+            }
+            if (active < required)
                 continue;
         }
         kept.push_back(range);
