@@ -329,6 +329,10 @@ fn identifier_stems_join_only_numbers_already_rendered_as_digits() {
                 "Use eight B three hundred K parameters.",
                 "Use eight B three hundred K parameters.",
             ),
+            (
+                "Use eight B three hundred GB/s.",
+                "Use eight B three hundred GB/s.",
+            ),
             ("Use 8B 300 s.", "Use 8B 300 s."),
             ("Use eight B fifty ninety s.", "Use eight B fifty ninety s."),
             ("Use an eight B model.", "Use an 8B model."),

@@ -47,6 +47,10 @@ fn century_pairs_form_years_without_context_or_threshold_bypasses() {
                     "In 2026 a new era began.",
                 ),
                 ("In twenty twenty six am I ready?", "In 2026 am I ready?"),
+                (
+                    "In twenty twenty six /work/five/files.",
+                    "In 2026 /work/five/files.",
+                ),
                 ("In twenty twenty six us too.", "In 2026 us too."),
                 ("May twenty sixth twenty twenty six.", "May 26th 2026."),
                 (
@@ -107,7 +111,11 @@ fn following_time_and_measurement_units_block_year_joining() {
         "Until nineteen thirty PM.",
         "Until nineteen thirty p.m.",
         "Until nineteen thirty AM.",
+        "Until nineteen thirty AM/PM.",
+        "Until nineteen thirty p.m./UTC.",
         "Use twenty twenty six GB.",
+        "Use twenty twenty six GB/s.",
+        "The speed was twenty twenty five km/h.",
         "Use twenty twenty six MB.",
         "Use twenty twenty six Hz.",
         "Use twenty twenty six gigabytes.",

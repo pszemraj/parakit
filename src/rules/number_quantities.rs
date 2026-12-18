@@ -25,10 +25,7 @@ fn identifier_hundreds(tokens: &[NumberToken<'_>], span: &NumberSpan) -> bool {
             "hundred" | "hundreds"
         )
         && tokens.get(span.end).is_none_or(|next| {
-            next.lowercase != "of"
-                && !is_unit(next.text)
-                && scale(&next.lowercase).is_none()
-                && !matches!(next.text, "K" | "M" | "B")
+            next.lowercase != "of" && !is_unit(next.text) && scale(&next.lowercase).is_none()
         })
 }
 

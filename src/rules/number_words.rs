@@ -46,14 +46,17 @@ pub(super) fn list_joiner(tokens: &[NumberToken<'_>], start: usize, end: usize) 
 }
 
 /// # Returns
-/// Whether a word names a time, measurement, or currency unit.
+/// Whether the leading label names a time, measurement, currency, or size unit.
 ///
 /// # Panics
 /// Panics only if the built-in unit regex cannot compile.
 pub(super) fn is_unit(word: &str) -> bool {
+    // Slash-delimited labels are opaque to the number parser, but their first
+    // component still identifies the preceding quantity (e.g. GB/s or km/h).
+    let word = word.split_once('/').map_or(word, |(label, _)| label);
     // Single letters also name identifiers, so this vocabulary requires
-    // explicit unit words or multi-letter abbreviations. K/M/B sizes have
-    // their own classification. Abbreviations that are also everyday words
+    // explicit unit words or multi-letter abbreviations, besides K/M/B sizes.
+    // Abbreviations that are also everyday words
     // or initialisms (ma, MA, PB, MV, KV) are left out so they cannot block a year.
     let unit = regex_static!(
         concat!(
@@ -64,7 +67,9 @@ pub(super) fn is_unit(word: &str) -> bool {
         ),
         "numeric unit regex must compile"
     );
-    unit.is_match(word) || is_calendar_unit(&word.to_ascii_lowercase())
+    matches!(word, "K" | "M" | "B")
+        || unit.is_match(word)
+        || is_calendar_unit(&word.to_ascii_lowercase())
 }
 
 /// # Returns

@@ -75,15 +75,20 @@ fn integer(number: &NumberSpan) -> bool {
 
 fn unit_after(tokens: &[NumberToken<'_>], end: usize) -> bool {
     let end = end + usize::from(tokens.get(end).is_some_and(|token| token.text == "-"));
-    tokens
-        .get(end)
-        .is_some_and(|next| is_unit(next.text) || matches!(next.text, "K" | "M" | "B"))
+    tokens.get(end).is_some_and(|next| is_unit(next.text))
 }
 
 fn meridiem_after(tokens: &[NumberToken<'_>], end: usize) -> bool {
     tokens.get(end).is_some_and(|next| {
-        next.text == "AM"
-            || next.lowercase == "pm"
+        let label = next
+            .text
+            .split_once('/')
+            .map_or(next.text, |(label, _)| label);
+        let dotted = label.trim_end_matches('.');
+        label == "AM"
+            || label.eq_ignore_ascii_case("pm")
+            || dotted.eq_ignore_ascii_case("a.m")
+            || dotted.eq_ignore_ascii_case("p.m")
             || matches!(next.lowercase.as_str(), "a" | "p")
                 && tokens.get(end + 1).is_some_and(|token| token.text == ".")
                 && tokens
