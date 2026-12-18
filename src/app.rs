@@ -213,7 +213,17 @@ fn ensure_model_prerequisites(
         }
         ModelSelection::Preset(preset) => {
             let models_dir = parakit::models::cache::models_dir(cache_override)?;
-            if start.effective_quantization(config) == ModelQuantization::Q6K {
+            let quantization = start.effective_quantization(config);
+            let path = match quantization {
+                ModelQuantization::Q8 => fetch::preset_cache_path(&models_dir, preset),
+                ModelQuantization::Q6K => fetch::preset_q6_cache_path(&models_dir, preset),
+            };
+            if path
+                .try_exists()
+                .with_context(|| format!("inspect model path {}", path.display()))?
+            {
+                inspect_model_backend(&path)?;
+            } else if quantization == ModelQuantization::Q6K {
                 fetch::ensure_q6_quantizer(&models_dir, preset)?;
             }
         }

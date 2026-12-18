@@ -337,9 +337,19 @@ fn run_preset(
     Ok(dest)
 }
 
-// Hosted Q6_K uses the hosted-artifact path; a local Q6_K sits in the Hub cache
-// directory keyed by the hosted F16 it is quantized from.
-fn preset_q6_cache_path(models_dir: &Path, preset: ModelPreset) -> PathBuf {
+/// Return a preset's Q6_K cache path without accessing the filesystem.
+///
+/// # Arguments
+/// * `models_dir` - Root model cache directory.
+/// * `preset` - Preset whose artifact path is needed.
+///
+/// # Returns
+/// The hosted-artifact path or the local Q6_K path in the Hub cache directory
+/// keyed by its hosted F16 source.
+///
+/// # Panics
+/// Panics if a built-in preset repository is missing its owner component.
+pub fn preset_q6_cache_path(models_dir: &Path, preset: ModelPreset) -> PathBuf {
     match preset.q6_artifact() {
         Q6Artifact::Hosted(filename) => hosted_preset_cache_path(models_dir, preset, filename),
         Q6Artifact::Quantize {

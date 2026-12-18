@@ -134,6 +134,7 @@ fn startup_precision_selection_preserves_cli_config_and_local_path_precedence() 
 
 #[test]
 fn unsupported_language_does_not_block_parakeet_acquisition() {
+    let models_dir = crate::test_support::fixture_root("start-tests", "unsupported-language");
     for use_cli_preset in [true, false] {
         let mut args = vec!["parakit", "start", "--language", "en"];
         let mut config = ConfigFile::default();
@@ -156,8 +157,63 @@ fn unsupported_language_does_not_block_parakeet_acquisition() {
         )
         .unwrap();
         assert_eq!(resolved.inference.language.code(), "en");
-        ensure_model_prerequisites(&start, &config, None).unwrap();
+        ensure_model_prerequisites(&start, &config, Some(&models_dir)).unwrap();
     }
+    std::fs::remove_dir_all(models_dir).unwrap();
+}
+
+#[test]
+fn preflight_rejects_invalid_cached_preset_models() {
+    const CHILD: &str = "PARAKIT_CACHED_MODEL_PREFLIGHT_CHILD";
+    // Inspecting native model metadata temporarily redirects process-wide stderr.
+    if std::env::var_os(CHILD).is_none() {
+        let output = crate::test_support::exact_test_command(
+            "app::start::tests::preflight_rejects_invalid_cached_preset_models",
+        )
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        return;
+    }
+    let models_dir = crate::test_support::fixture_root("start-tests", "cached-models");
+    let start = StartCli::default();
+    for (preset, quantization) in [
+        (ModelPreset::ParakeetV3, ModelQuantization::Q8),
+        (ModelPreset::CohereTranscribe2Nano, ModelQuantization::Q6K),
+        (ModelPreset::ParakeetV3, ModelQuantization::Q6K),
+    ] {
+        let mut config = ConfigFile::default();
+        config.daemon.device = Some(DeviceMode::Cpu);
+        config.daemon.model_preset = Some(preset);
+        config.daemon.quantize = Some(quantization);
+        if quantization == ModelQuantization::Q8
+            || matches!(preset.q6_artifact(), parakit::models::Q6Artifact::Hosted(_))
+        {
+            ensure_model_prerequisites(&start, &config, Some(&models_dir)).unwrap();
+        }
+        let path = match quantization {
+            ModelQuantization::Q8 => fetch::preset_cache_path(&models_dir, preset),
+            ModelQuantization::Q6K => fetch::preset_q6_cache_path(&models_dir, preset),
+        };
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"invalid").unwrap();
+        let error = ensure_model_prerequisites(&start, &config, Some(&models_dir))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("failed to detect backend"), "{error}");
+        assert!(error.contains(&path.display().to_string()), "{error}");
+        config.daemon.model_preset = None;
+        config.daemon.model = Some(path);
+        config.daemon.quantize = None;
+        assert_eq!(
+            ensure_model_prerequisites(&start, &config, Some(&models_dir))
+                .unwrap_err()
+                .to_string(),
+            error,
+        );
+    }
+    std::fs::remove_dir_all(models_dir).unwrap();
 }
 
 #[test]
