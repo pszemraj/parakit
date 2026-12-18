@@ -78,12 +78,15 @@ Check `nvidia-smi` for active compute jobs before loading models. Build the daem
 ```bash
 mkdir -p target/tmp/validation
 CONFIG_PATH="$PWD/target/tmp/validation/config.toml"
-printf '# Isolated validation configuration.\n' > "$CONFIG_PATH"
+PRESET=qwen3-asr-0.6b
+printf '[daemon]\nmodel_preset = "%s"\ndevice = "gpu"\n' "$PRESET" > "$CONFIG_PATH"
 export XDG_CACHE_HOME="$PWD/target/tmp/validation/cache"
 MODELS_DIR="$XDG_CACHE_HOME/parakit/models"
 ```
 
-Fetch the selected preset with `--models-dir "$MODELS_DIR"` first, or point `MODELS_DIR` at an existing test cache. On a live Linux desktop, `doctor` can still find the current daemon's lock through [`XDG_RUNTIME_DIR`](../configuration.md#xdg_runtime_dir). Stop the running daemon before checking full readiness. For device visibility alone, read the verbose diagnostics even if the daemon check fails. The worker simulation bypasses the lock.
+Fetch the selected preset with `"$CARGO_TARGET_DIR/debug/parakit" --models-dir "$MODELS_DIR" fetch --model-preset "$PRESET"` or point `MODELS_DIR` at an existing test cache. The config file gives `doctor` and the daemon the same preset and GPU setting.
+
+On a live Linux desktop, `doctor` can still find the current daemon's lock through [`XDG_RUNTIME_DIR`](../configuration.md#xdg_runtime_dir). Stop the running daemon before checking full readiness. For device visibility alone, read the verbose diagnostics even if the daemon check fails. The worker simulation bypasses the lock.
 
 Check backend visibility before inference.
 
@@ -104,13 +107,12 @@ Run the built [WAV helper](#wav-quality-target) and [real worker simulation](#pt
 CUDA_VISIBLE_DEVICES=0 GGML_VK_VISIBLE_DEVICES= \
   "$CARGO_TARGET_DIR/debug/examples/transcribe-file" \
   --models-dir "$MODELS_DIR" \
-  --model-preset qwen3-asr-0.6b --device gpu --threads 8 \
+  --model-preset "$PRESET" --device gpu --threads 8 \
   --audio local-scratch/juniper-voicememo-DO_NOT_DELETE.wav \
   --warmup --repeat 2
 CUDA_VISIBLE_DEVICES=0 GGML_VK_VISIBLE_DEVICES= \
   "$CARGO_TARGET_DIR/debug/parakit" --config "$CONFIG_PATH" --models-dir "$MODELS_DIR" \
-  start --verbose \
-  --model-preset qwen3-asr-0.6b --device gpu --threads 8 --no-cleaning \
+  start --verbose --threads 8 --no-cleaning \
   --simulate-ptt-audio local-scratch/juniper-voicememo-DO_NOT_DELETE.wav \
   --model-idle-minutes 1 --simulate-ptt-repeat 2 --simulate-ptt-idle-seconds 63 \
   --log-dir "$PWD/target/tmp/validation/logs"
@@ -236,11 +238,11 @@ Parakeet v3 detects the language automatically. Parakit warns and ignores a forc
 
 ### Qwen And Moondream Comparisons
 
-Start Qwen comparisons with 1.7B: run the same known-bad recordings through Parakeet v3, Qwen 1.7B F16, and Qwen 1.7B Q8_0, then repeat for 0.6B. Fetch the exact F16 files with the existing custom fetch path:
+Run the same known-bad recordings through Parakeet v3, Qwen 1.7B F16, and Qwen 1.7B Q8_0, then repeat for 0.6B. Fetch the F16 files into an isolated model cache.
 
 ```bash
-parakit fetch cstr/qwen3-asr-1.7b-GGUF --file qwen3-asr-1.7b-f16.gguf
-parakit fetch cstr/qwen3-asr-0.6b-GGUF --file qwen3-asr-0.6b.gguf
+parakit --models-dir target/tmp/validation/models fetch cstr/qwen3-asr-1.7b-GGUF --file qwen3-asr-1.7b-f16.gguf
+parakit --models-dir target/tmp/validation/models fetch cstr/qwen3-asr-0.6b-GGUF --file qwen3-asr-0.6b.gguf
 ```
 
 Use the resulting printed model paths with `transcribe-file --model`. Compare against the [official Qwen implementation](https://huggingface.co/Qwen/Qwen3-ASR-0.6B#python-package-usage) as a separate reference. Keep forced language and token budget the same across comparisons; automatic detection and forced English are distinct cases. Include short speech, silence, the pinned Juniper recording, and speech spanning a 30-second Qwen chunk boundary. Use raw output (`--no-cleaning` in daemon simulation), then verify repeated inference and idle offload/reload preserve the options and transcript.
