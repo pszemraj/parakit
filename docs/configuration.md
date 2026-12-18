@@ -19,6 +19,8 @@ Commands that read or manage the config file accept `--config PATH` before or af
 
 A missing default file selects the built-in settings. With `--config`, commands that read the file fail if it is missing. Use `parakit --config PATH config init` to create it. The [path conventions](config_reference.toml) also apply to this flag.
 
+In older scripts, replace `PARAKIT_CONFIG_PATH` with `--config PATH` and `PARAKIT_MODELS_DIR` with [`--models-dir DIR`](running.md#model-cache). Neither variable selects a path anymore. If `PARAKIT_CONFIG_PATH` is still set, `parakit config init --force` refuses to write unless you pass `--config PATH`.
+
 ## Commands
 
 | Command | Result |
