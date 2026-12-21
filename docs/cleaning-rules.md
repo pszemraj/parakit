@@ -86,7 +86,11 @@ After a complete phrase, a period also goes when an ordinary word resumes it, as
 
 ### Sentence Capitalization
 
-Sentence capitalization uppercases the first letter of a whitespace-delimited token after a sentence boundary. Opening quotes, brackets, inverted question and exclamation marks, emphasis asterisks, and a leading dash can precede the letter. Dotted tokens such as domains and decimal numbers retain their internal boundaries. The pass preserves the spelling of dotfiles, filenames, paths, URLs, and identifiers such as `#general`, `__init__.py`, and `.gitignore`. Literal spoken `dot` and `point` remain words outside [numeric expressions](#versions-and-identifiers).
+At a sentence boundary, Parakit capitalizes the first letter of a whitespace-delimited token. Opening quotes, brackets, inverted question and exclamation marks, emphasis asterisks, and a leading dash can precede it.
+
+The rule preserves mixed case, HTTP and HTTPS URLs, email addresses, dotted names and tokens such as `#general`, `__init__.py` and `.gitignore`. A slash alone does not protect the first letter. For example, `folder/file` becomes `Folder/file` at the start of a sentence.
+
+Periods inside a decimal or domain do not start a sentence. Spoken `dot` and `point` remain words outside [numeric expressions](#versions-and-identifiers).
 
 ### Acronyms
 
@@ -95,6 +99,8 @@ Any run of two or more standalone uppercase ASCII letters separated by exactly o
 ### Numbers
 
 English cardinal and ordinal recognition uses [`text2num`](https://crates.io/crates/text2num). Quantities, versions, years, identifiers, and sizes share one classification pass. Each [numeric control](#numeric-controls-and-migration) can be disabled individually.
+
+The numeric rules keep paths, URLs, email addresses and dotted names together. In `Email five@example.org about seven files`, only `seven` changes to `7`. A hyphen can connect a number to a compound unit, so `twenty five-MB/s` becomes `25-MB/s`. [Sentence capitalization](#sentence-capitalization) runs separately.
 
 #### Threshold And Adjacent Numbers
 
@@ -126,13 +132,19 @@ A matching scale and suffix drop the redundant scale (`2.5 million M` becomes `2
 
 #### Preserved Quantities And Times
 
-At every threshold and in both profiles, indefinite quantities preserve wording, capitalization, and adjacent punctuation. These include plural magnitudes (`tens` through `trillions`), qualified scale compounds such as `a few hundred-thousand`, and fractions with numerators, articles, `of`, or a mixed-number `and`: `nineteen hundreds`, `half a million`, `a third of a million`, and `two and a half million` stay words. A zero coefficient before a scale also remains words, including any additive remainder; a zero fraction digit is not a coefficient (`2 point five zero thousand` becomes `2.50 thousand`).
+At every threshold and in both profiles, indefinite quantities preserve wording, capitalization, and adjacent punctuation. These include plural magnitudes (`tens` through `trillions`) outside [identifiers](#versions-and-identifiers), as in `nineteen hundreds`, and qualified scale compounds such as `a few hundred-thousand`. Fractions with numerators, articles, `of`, or a mixed-number `and` also stay in words, as in `half a million`, `a third of a million`, and `two and a half million`.
+
+A zero coefficient before a scale also stays in words, including any additive remainder. A zero fraction digit is part of the decimal, so `2 point five zero thousand` becomes `2.50 thousand`.
 
 Fractions before ordinary nouns are protected too (`five hundredths of a second`), while genuine ordinals follow the threshold (`the five hundredth customer` becomes `the 500th customer`).
 
 A separate exact quantity before an indefinite phrase still follows the threshold (`year two thousand a few hundred` becomes `year 2000 a few hundred`). A count joined to a fraction by `and` stays with it, including after `both` or `between`. Without punctuation, a following article-plus-scale phrase can belong to the fraction even after an ordinal; a comma separates it: `six quarters a million` stays intact, but `six quarters, a million` becomes `6 quarters, a million`. Other enabled cleanup still applies.
 
-`Second` defaults to a time unit after a number, including before a noun (`the thirty second timeout` becomes `the 30 second timeout`). `One second`, `the fifth second`, `per second`, `split-second`, and elapsed plural `seconds` retain the unit. A compound ordinal is selected by a following `of` or supported calendar word (`day`, `week`, `month`, `year`, `decade`, `century`, `millennium`, or their plurals), preceding month, an `and` directly before `second`, or phrase-ending punctuation/end: `May twenty second` becomes `May 22nd`, `the one hundred and second file` becomes `the 102nd file`, and `the twenty second century` becomes `the 22nd century`. Before the entire numeric phrase, `every`, `each`, `per`, `a`, or `an` selects a duration even at phrase end, unless a stronger `of`, calendar-word, month, or `and` cue applies. A definite article alone does not select the ordinal. Genuine ordinals, including lists, follow the threshold.
+After a number, `second` usually means a unit of time. For example, `the thirty second timeout` becomes `the 30 second timeout`. The unit also survives in `one second`, `the fifth second`, `per second`, `split-second` and elapsed times in `seconds`.
+
+A compound ordinal can end the phrase or precede punctuation, `of` or a calendar word (`day`, `week`, `month`, `year`, `decade`, `century`, `millennium` or their plurals). A preceding month or `and` immediately before `second` also selects the ordinal. Examples include `May 22nd` for `May twenty second`, `the 102nd file` for `the one hundred and second file` and `the 22nd century` for `the twenty second century`.
+
+When `every`, `each`, `per`, `a` or `an` precedes the whole numeric phrase, Parakit keeps the duration even at phrase end. The month, calendar word, `of` and `and` cues take precedence. A definite article alone does not select the ordinal. Ordinals, including lists, follow the threshold.
 
 Single-count clock expressions have no separate threshold bypass: `five o'clock` becomes `5 o'clock`, while `two o'clock` stays words at the default.
 
@@ -144,7 +156,7 @@ Hour/minute pairs follow the same adjacent-count protection as other groups: `at
 
 A pair needs at least one spoken component; existing `20 22` stays separate. Pairs inside longer adjacent numeric runs also stay separate. A preceding ordinal day or joined identifier starts a separate run.
 
-A following time, measurement, or currency unit, recognized unit abbreviation, meridiem, or uppercase `K`/`M`/`B` blocks joining; ordinary adjacent-count protection applies. Unrelated uppercase abbreviations (`TV`) and prose words do not block it. Each pair is classified independently, so `in twenty twenty five and twenty twenty` becomes `in 2025 and 2020`.
+A following time, measurement, or currency unit, recognized unit abbreviation, meridiem, or uppercase `K`/`M`/`B` blocks joining. This includes compound units and labels after a hyphen. For example, `twenty thirty kW.h` and `twenty twenty five-km/h` stay in words. Unrelated abbreviations such as `TV` and ordinary prose allow joining. Each pair is classified independently, so `in twenty twenty five and twenty twenty` becomes `in 2025 and 2020`.
 
 Date days, identifier counts, and scale-based years use the ordinary threshold: `April first, twenty twenty four` becomes `April first, 2024`, while `two thousand twenty two` becomes `2022` at the default.
 
@@ -156,7 +168,15 @@ Version bases use ordinary cardinal parsing, preserving the boundary between adj
 
 Numeric prefixes use the same component parsing (`Version 2 point zero five` becomes `Version 2.05`). Before `hundred` or `thousand`, the last spaced digit of a digit-by-digit fraction starts a separate coefficient unless that digit or the first digit is zero (`2 point five two thousand` becomes `2.5 2000`, `one point two zero thousand` becomes `1.20 thousand`); before `million` and larger scales the fraction stays whole (`2 point five two million` becomes `2.52 million`). Standalone `V` or `v` joins a dotted version as lowercase `v`.
 
-`numeric-identifiers` joins an uppercase single letter other than `A` or `I`, or `SM`, to one complete numeric run. That run may be existing digits or output eligible for `spoken-numbers` or `spoken-versions`; there is no threshold bypass. At the default, `Q five` becomes `Q5`, while `Q two` and the adjacent group `SM eight nine` stay intact. Other two-letter stems do not join (`FP thirty two` becomes `FP 32`). A letter already bound to another conversion, such as a size suffix, is not reused. With `spoken-numbers` disabled, existing `Q 2` can still become `Q2`.
+`numeric-identifiers` joins an uppercase single letter or `SM` to one complete numeric run. It leaves `I` separate and joins `A` only in a counted plural. For example, `Two A 100 s` becomes `Two A100s`, while `A 100 s timer` keeps its spaces.
+
+A letter attached to the preceding number stays there, as in `5H 100 s`. A spaced plural `s` must stand alone, so `H 100 s3` becomes `H100 s3`.
+
+The numeric run may be existing digits or output eligible for `spoken-numbers` or `spoken-versions`. The normal threshold applies. At the default, `Q five` becomes `Q5`, while `Q two` and the adjacent group `SM eight nine` stay intact. Other two-letter stems do not join (`FP thirty two` becomes `FP 32`). With `spoken-numbers` disabled, existing `Q 2` can still become `Q2`.
+
+A separate `K`, `M`, or `B` can start an identifier after a count. Both `eight B three hundred s` and `eight B three hundreds` become `8 B300s`. A spoken whole hundred also works before a noun, so `eight B three hundred cards` becomes `8 B300 cards`. Attached digits in `eight B300 cards` give the same result. A following unit keeps `eight B three hundred-GB cards` intact. The size in `an eight B model` becomes `8B`, and the ambiguous `8 B 300` stays separate.
+
+In `H one hundred and five B300s`, `five` could be part of the first model number or a count of the second model. Parakit preserves the ambiguous wording. Writing the first number as digits makes the boundary clear, so `four H 100 and five B300s` becomes `4 H100 and 5 B300s`.
 
 #### Numeric Controls And Migration
 

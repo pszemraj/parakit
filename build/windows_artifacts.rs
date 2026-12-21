@@ -1,12 +1,10 @@
 //! Windows native artifact staging used by the build script.
 
-use super::{
-    manual_blas_path_overrides_are_set, read_cmake_cache, AcceleratorConfig, BlasConfig,
-    OpenBlasInstall,
-};
-use crate::windows_cuda::{cuda_external_dll_names, cuda_runtime_dirs, remove_cuda_external_dlls};
+use super::AcceleratorConfig;
+use crate::windows_cuda::{cuda_external_dll_names, cuda_runtime_dirs, is_cuda_external_dll_name};
 use crate::windows_manifest::{Accelerator, CudaManifest, RuntimeManifest, VulkanManifest};
-use crate::windows_openblas::{remove_known_openblas_runtime_dlls, WindowsOpenBlas};
+use crate::windows_openblas::is_known_openblas_runtime_dll;
+use crate::windows_runtime::{dll_names, remove_runtime_dlls};
 use std::env;
 use std::path::{Path, PathBuf};
 
@@ -17,20 +15,20 @@ const RUNTIME_MANIFEST: &str = "parakit-runtime-manifest.json";
 ///
 /// # Arguments
 ///
-/// * `install_dir` - CMake installation root to collect.
 /// * `bin_dir` - Destination for runtime DLLs and the manifest.
-/// * `blas` - Resolved BLAS selection and installation details.
+/// * `blas_dlls` - Runtime files from the selected OpenBLAS installation.
 /// * `accelerators` - Enabled accelerator backends and detected versions.
+/// * `cuda_archs` - Optional CMake cache setting. ggml can resolve `native` outside the cache.
 ///
 /// # Panics
 ///
 /// Panics when required CrispASR artifacts are missing or an artifact cannot
 /// be copied or written.
 pub(crate) fn prepare_windows_artifacts(
-    install_dir: &Path,
     bin_dir: &Path,
-    blas: &BlasConfig,
+    blas_dlls: &[PathBuf],
     accelerators: &AcceleratorConfig,
+    cuda_archs: Option<&str>,
 ) {
     std::fs::create_dir_all(bin_dir).unwrap_or_else(|err| {
         panic!(
@@ -39,53 +37,30 @@ pub(crate) fn prepare_windows_artifacts(
         )
     });
 
-    remove_known_openblas_runtime_dlls(bin_dir).unwrap_or_else(|err| {
+    remove_runtime_dlls(bin_dir, |name| {
+        is_known_openblas_runtime_dll(name) || is_cuda_external_dll_name(name)
+    })
+    .unwrap_or_else(|err| {
         panic!(
-            "failed to remove stale OpenBLAS runtime DLLs from {}: {err}",
+            "failed to remove stale runtime DLLs from {}: {err}",
             bin_dir.display()
         )
     });
-    remove_cuda_external_dlls(bin_dir).unwrap_or_else(|err| {
-        panic!(
-            "failed to remove stale CUDA runtime DLLs from {}: {err}",
-            bin_dir.display()
-        )
-    });
-    let cuda_manifest = cuda_manifest(install_dir, bin_dir, accelerators);
+    let cuda_manifest = cuda_manifest(bin_dir, accelerators, cuda_archs);
     let vulkan_manifest = vulkan_manifest(accelerators);
 
-    copy_optional_windows_blas_runtime(bin_dir, blas);
-    let runtime_dlls = windows_runtime_dll_names_for_bundle(bin_dir);
-    write_windows_runtime_manifest(
-        bin_dir,
-        &runtime_dlls,
-        accelerators,
-        cuda_manifest,
-        vulkan_manifest,
-    );
-}
-
-fn copy_optional_windows_blas_runtime(bin_dir: &Path, blas: &BlasConfig) {
-    if blas.selected != "openblas" {
-        return;
+    for path in blas_dlls {
+        if let Some(name) = path.file_name() {
+            copy_file_or_panic(path, &bin_dir.join(name), "Windows OpenBLAS runtime DLL");
+        }
     }
-
-    let Some(openblas) = windows_openblas_for_bundle(blas) else {
-        return;
-    };
-    for path in &openblas.runtime_dlls {
-        let Some(name) = path.file_name() else {
-            continue;
-        };
-        let dest = bin_dir.join(name);
-        copy_file_or_panic(path, &dest, "Windows OpenBLAS runtime DLL");
-    }
+    write_windows_runtime_manifest(bin_dir, accelerators, cuda_manifest, vulkan_manifest);
 }
 
 fn cuda_manifest(
-    install_dir: &Path,
     bin_dir: &Path,
     accelerators: &AcceleratorConfig,
+    cuda_archs: Option<&str>,
 ) -> Option<CudaManifest> {
     if !accelerators.cuda_enabled {
         return None;
@@ -95,9 +70,11 @@ fn cuda_manifest(
         .cuda_toolkit_version
         .clone()
         .unwrap_or_else(|| "unknown".to_string());
-    let architectures = cmake_cache_value(install_dir, "CMAKE_CUDA_ARCHITECTURES")
-        .or_else(|| accelerators.cuda_archs_request.clone())
-        .unwrap_or_else(|| "native".to_string());
+    let architectures = cuda_archs
+        .filter(|value| !value.is_empty())
+        .or(accelerators.cuda_archs_request.as_deref())
+        .unwrap_or("native")
+        .to_owned();
     let cuda_path = env::var_os("CUDA_PATH").map(PathBuf::from);
     let external_dlls = cuda_external_dll_names(cuda_path.as_deref(), &toolkit_version);
     let external_dlls_bundled = env_flag_enabled("PARAKIT_BUNDLE_CUDA_DLLS");
@@ -128,11 +105,6 @@ fn vulkan_manifest(accelerators: &AcceleratorConfig) -> Option<VulkanManifest> {
     })
 }
 
-fn cmake_cache_value(install_dir: &Path, key: &str) -> Option<String> {
-    let cache = read_cmake_cache(&install_dir.join("build/CMakeCache.txt"));
-    cache.get(key).cloned().filter(|value| !value.is_empty())
-}
-
 fn env_flag_enabled(name: &str) -> bool {
     env::var(name)
         .ok()
@@ -146,10 +118,7 @@ fn env_flag_enabled(name: &str) -> bool {
 }
 
 fn copy_cuda_external_dlls(bin_dir: &Path, cuda_path: Option<&Path>, names: &[String]) {
-    let Some(cuda_path) = cuda_path else {
-        panic!("PARAKIT_BUNDLE_CUDA_DLLS=1 requires CUDA_PATH to point at a CUDA Toolkit install");
-    };
-    let runtime_dirs = cuda_runtime_dirs(cuda_path);
+    let runtime_dirs = cuda_path.map(cuda_runtime_dirs).unwrap_or_default();
     if runtime_dirs.is_empty() {
         panic!("PARAKIT_BUNDLE_CUDA_DLLS=1 requires CUDA_PATH to point at a CUDA Toolkit install");
     }
@@ -173,16 +142,6 @@ fn copy_cuda_external_dlls(bin_dir: &Path, cuda_path: Option<&Path>, names: &[St
     }
 }
 
-fn windows_openblas_for_bundle(blas: &BlasConfig) -> Option<&WindowsOpenBlas> {
-    if manual_blas_path_overrides_are_set() {
-        return None;
-    }
-    match blas.openblas_install.as_ref() {
-        Some(OpenBlasInstall::Windows(openblas)) => Some(openblas),
-        _ => None,
-    }
-}
-
 fn copy_file_or_panic(source: &Path, dest: &Path, description: &str) {
     std::fs::copy(source, dest).unwrap_or_else(|err| {
         panic!(
@@ -193,41 +152,8 @@ fn copy_file_or_panic(source: &Path, dest: &Path, description: &str) {
     });
 }
 
-fn windows_runtime_dll_names_for_bundle(bin_dir: &Path) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(bin_dir) else {
-        return Vec::new();
-    };
-    let mut names = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file()
-            || !path
-                .extension()
-                .is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("dll"))
-        {
-            continue;
-        }
-        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-            continue;
-        };
-        if should_skip_windows_bundle_dll(name) {
-            continue;
-        }
-        names.push(name.to_string());
-    }
-    names.sort();
-    names.dedup();
-    names
-}
-
-fn should_skip_windows_bundle_dll(file_name: &str) -> bool {
-    let lower = file_name.to_ascii_lowercase();
-    lower.starts_with("ggml-cpu-") && lower.ends_with(".dll")
-}
-
 fn write_windows_runtime_manifest(
     bin_dir: &Path,
-    runtime_dlls: &[String],
     accelerators: &AcceleratorConfig,
     cuda: Option<CudaManifest>,
     vulkan: Option<VulkanManifest>,
@@ -236,7 +162,9 @@ fn write_windows_runtime_manifest(
     if cfg!(feature = "quantizer") {
         required_files.push("crispasr-quantize.exe".to_string());
     }
-    required_files.extend(runtime_dlls.iter().cloned());
+    required_files.extend(dll_names(bin_dir, |name| {
+        !name.to_ascii_lowercase().starts_with("ggml-cpu-")
+    }));
 
     let accelerator = if accelerators.cuda_enabled {
         Accelerator::Cuda

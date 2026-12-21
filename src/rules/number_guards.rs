@@ -61,6 +61,14 @@ pub(super) fn protected(
             continue;
         }
         if plural_magnitude(word) {
+            if word == "hundreds"
+                && spans.iter().any(|span| {
+                    span.end == index + 1
+                        && super::number_quantities::identifier_prefix(input, tokens, spans, span)
+                })
+            {
+                continue;
+            }
             let start = cardinal_chain(tokens, spans, index, language)
                 .map_or(index, |(range, _, _)| range.start);
             ranges.push(start..following_scales(tokens, index + 1));

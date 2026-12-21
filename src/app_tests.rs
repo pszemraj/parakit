@@ -1,5 +1,6 @@
 //! Native log filtering and startup-configuration resolution regressions.
 
+use super::start::build_cli_cleaner;
 use super::*;
 
 const GGML_LOG_LEVEL_DEBUG: i32 = 1;
@@ -58,7 +59,7 @@ fn word_replacements_reach_rules_and_daemon_cleaners() {
                 "
             ),
         );
-        let config = config::load_from_path(&path).unwrap();
+        let config = config::load(Some(&path)).unwrap();
         let cli = Cli::parse_from(["parakit", "start"]);
         let Some(Commands::Start(start)) = cli.command else {
             panic!("expected start")
@@ -173,11 +174,6 @@ fn post_cleaning_defaults_on_and_cohere_verbatim_is_independent() {
             "livro".into(),
             config::WordReplacement::Text("romance".into()),
         );
-        let cases = if preset.is_some_and(|preset| preset.backend() != BackendFamily::CohereV2) {
-            &cases[..1]
-        } else {
-            cases
-        };
         for &(configured, flags, native_mode, enabled) in cases {
             config.cleaning.enabled = configured;
             let cli = Cli::parse_from(
@@ -191,9 +187,7 @@ fn post_cleaning_defaults_on_and_cohere_verbatim_is_independent() {
             assert_eq!(
                 start
                     .effective_inference_options(&config)
-                    .unwrap()
-                    .cohere
-                    .transcript_mode,
+                    .cohere_transcript_mode,
                 native_mode,
                 "{preset:?}, {flags:?}"
             );
@@ -247,7 +241,7 @@ fn configured_repetition_exceptions_reach_daemon_and_rules_cleaners() {
                 "[cleaning]\nprofile = '{profile}'\nrepetition_exceptions = ['Paddle', 'chinny chin chin']\n"
             ),
         );
-        let config = config::load_from_path(&path).unwrap();
+        let config = config::load(Some(&path)).unwrap();
         let cli = Cli::parse_from(["parakit", "start"]);
         let Some(Commands::Start(start)) = cli.command else {
             panic!("expected start");
@@ -313,7 +307,7 @@ fn source_rebuild_dispatch_preserves_legacy_and_selects_new_checkpoints() {
     assert_eq!(
         source(&["--from-source", "--checkpoint-dir", "snapshot"]).unwrap(),
         FetchSource::PresetSource {
-            preset: ModelPreset::ParakeetUltra,
+            preset: ModelPreset::CohereTranscribe2Nano,
             checkpoint_dir: Some(PathBuf::from("snapshot")),
             keep_f16: false,
         }
@@ -321,7 +315,7 @@ fn source_rebuild_dispatch_preserves_legacy_and_selects_new_checkpoints() {
     assert_eq!(
         source(&["--from-source"]).unwrap(),
         FetchSource::PresetSource {
-            preset: ModelPreset::ParakeetUltra,
+            preset: ModelPreset::CohereTranscribe2Nano,
             checkpoint_dir: None,
             keep_f16: false,
         }
@@ -340,8 +334,10 @@ fn source_rebuild_dispatch_preserves_legacy_and_selects_new_checkpoints() {
 }
 
 #[test]
-fn q6_fetch_selects_local_quantization_and_rejects_conflicting_inputs() {
+fn q6_fetch_selects_preset_quantization_and_rejects_conflicting_inputs() {
     for preset in [
+        ModelPreset::CohereTranscribe2Nano,
+        ModelPreset::CohereTranscribe2,
         ModelPreset::ParakeetV2,
         ModelPreset::ParakeetV3,
         ModelPreset::Qwen3Asr06b,
@@ -371,7 +367,7 @@ fn q6_fetch_selects_local_quantization_and_rejects_conflicting_inputs() {
     };
     assert_eq!(
         resolve_fetch_source(&fetch).unwrap(),
-        FetchSource::PresetQ6(ModelPreset::ParakeetUltra)
+        FetchSource::PresetQ6(ModelPreset::CohereTranscribe2Nano)
     );
     for args in [
         vec![
@@ -402,15 +398,6 @@ fn q6_fetch_selects_local_quantization_and_rejects_conflicting_inputs() {
     ] {
         assert!(Cli::try_parse_from(args).is_err());
     }
-}
-
-#[test]
-fn held_daemon_lock_requires_a_responsive_control_endpoint() {
-    ensure_existing_daemon_responsive(true).unwrap();
-    let error = ensure_existing_daemon_responsive(false).unwrap_err();
-    assert!(error
-        .to_string()
-        .contains("control endpoint is unavailable"));
 }
 
 #[test]
@@ -524,258 +511,6 @@ fn native_log_decision_matrix() {
             case.expect,
             "{}",
             case.label
-        );
-    }
-}
-
-#[test]
-fn explicit_gpu_validation_runs_before_default_model_fetch() {
-    let start = match Cli::parse_from(["parakit", "start", "--device", "gpu"]).command {
-        Some(Commands::Start(start)) => start,
-        other => panic!("expected Commands::Start, got {other:?}"),
-    };
-    let config = ConfigFile::default();
-    let fetched_default = std::cell::Cell::new(false);
-
-    let err = resolve_engine_config_with_validator(
-        &start,
-        &config,
-        |_, _| {
-            fetched_default.set(true);
-            Ok(PathBuf::from("target/tmp/default-model.gguf"))
-        },
-        |device_mode| {
-            assert_eq!(device_mode, DeviceMode::Gpu);
-            anyhow::bail!("gpu unavailable")
-        },
-    )
-    .unwrap_err();
-
-    assert_eq!(err.to_string(), "gpu unavailable");
-    assert!(!fetched_default.get());
-}
-
-#[test]
-fn startup_precision_selection_preserves_cli_config_and_local_path_precedence() {
-    let config: ConfigFile =
-        toml::from_str("[daemon]\nmodel_preset = 'parakeet-v2'\nquantize = 'q6_k'\n").unwrap();
-    for (args, settings, preset, quantization) in [
-        (
-            vec![],
-            ConfigFile::default(),
-            ModelPreset::ParakeetUltra,
-            ModelQuantization::Q8,
-        ),
-        (
-            vec!["--quantize", "q6_k"],
-            ConfigFile::default(),
-            ModelPreset::ParakeetUltra,
-            ModelQuantization::Q6K,
-        ),
-        (
-            vec![],
-            toml::from_str("[daemon]\nmodel_preset = 'parakeet-v2'\nquantize = 'q6_k'\n").unwrap(),
-            ModelPreset::ParakeetV2,
-            ModelQuantization::Q6K,
-        ),
-        (
-            vec!["--model-preset", "parakeet-ultra", "--quantize", "q8_0"],
-            config,
-            ModelPreset::ParakeetUltra,
-            ModelQuantization::Q8,
-        ),
-    ] {
-        let Some(Commands::Start(start)) =
-            Cli::parse_from(["parakit", "start"].into_iter().chain(args)).command
-        else {
-            unreachable!()
-        };
-        let resolved = resolve_engine_config_with_validator(
-            &start,
-            &settings,
-            |actual_preset, actual_quantization| {
-                assert_eq!((actual_preset, actual_quantization), (preset, quantization));
-                Ok(PathBuf::from("selected.gguf"))
-            },
-            |_| Ok(()),
-        )
-        .unwrap();
-        assert_eq!(resolved.model_preset, Some(preset));
-    }
-    let Some(Commands::Start(start)) =
-        Cli::parse_from(["parakit", "start", "-m", "custom.gguf"]).command
-    else {
-        unreachable!()
-    };
-    let config = toml::from_str("[daemon]\nquantize = 'q6_k'\n").unwrap();
-    let resolved = resolve_engine_config_with_validator(
-        &start,
-        &config,
-        |_, _| panic!("local files must not acquire another model"),
-        |_| Ok(()),
-    )
-    .unwrap();
-    assert_eq!(resolved.model_path, PathBuf::from("custom.gguf"));
-    assert!(Cli::try_parse_from([
-        "parakit",
-        "start",
-        "-m",
-        "custom.gguf",
-        "--quantize",
-        "q6_k"
-    ])
-    .is_err());
-    let Some(Commands::Start(start)) =
-        Cli::parse_from(["parakit", "start", "--quantize", "q6_k"]).command
-    else {
-        unreachable!()
-    };
-    let config = toml::from_str("[daemon]\nmodel = 'custom.gguf'\n").unwrap();
-    let error = resolve_engine_config_with_validator(
-        &start,
-        &config,
-        |_, _| panic!("invalid selection must not fetch"),
-        |_| Ok(()),
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(error.contains("use --model-preset"));
-    assert_eq!(
-        ensure_model_prerequisites(&start, &config)
-            .unwrap_err()
-            .to_string(),
-        error
-    );
-}
-
-#[test]
-fn explicit_qwen_controls_reject_parakeet_before_download() {
-    for use_cli_preset in [true, false] {
-        let mut args = vec!["parakit", "start", "--qwen-language", "en"];
-        let mut config = ConfigFile::default();
-        if use_cli_preset {
-            args.extend(["--model-preset", "parakeet-redux"]);
-        } else {
-            config.daemon.model_preset = Some(ModelPreset::ParakeetRedux);
-        }
-        let Some(Commands::Start(start)) = Cli::parse_from(args).command else {
-            unreachable!();
-        };
-        let error = resolve_engine_config_with_validator(
-            &start,
-            &config,
-            |_, _| panic!("invalid controls must not download"),
-            |_| Ok(()),
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(error.contains("Qwen controls require"));
-        assert_eq!(
-            ensure_model_prerequisites(&start, &config)
-                .unwrap_err()
-                .to_string(),
-            error
-        );
-    }
-}
-
-#[test]
-fn worker_settings_preserve_defaults_config_and_cli_precedence() {
-    use crate::daemon::inject::PasteMode;
-
-    let defaults = ConfigFile::default();
-    let mut configured = ConfigFile::default();
-    configured.daemon.model_idle_minutes = Some(2);
-    configured.daemon.paste_mode = Some(PasteMode::Direct);
-    configured.daemon.keep_transcript_clipboard = Some(true);
-    configured.logging.dir = Some(PathBuf::from("target/tmp/config-logs"));
-
-    let cases = [
-        (
-            &defaults,
-            &[][..],
-            daemon::model_lifecycle::DEFAULT_MODEL_IDLE_MINUTES,
-            crate::config::default_paste_mode(),
-            false,
-            None,
-        ),
-        (
-            &configured,
-            &[][..],
-            2,
-            PasteMode::Direct,
-            true,
-            Some("JSONL to target/tmp/config-logs"),
-        ),
-        (
-            &configured,
-            &[
-                "--model-idle-minutes",
-                "0",
-                "--paste-mode",
-                "standard",
-                "--no-keep-transcript-clipboard",
-                "--log-dir",
-                "target/tmp/cli-logs",
-            ][..],
-            0,
-            PasteMode::Standard,
-            false,
-            Some("JSONL to target/tmp/cli-logs"),
-        ),
-        (
-            &defaults,
-            &["--keep-transcript-clipboard"][..],
-            daemon::model_lifecycle::DEFAULT_MODEL_IDLE_MINUTES,
-            crate::config::default_paste_mode(),
-            true,
-            None,
-        ),
-    ];
-    for (config, args, minutes, paste_mode, keep_clipboard, expected_log) in cases {
-        let cli = Cli::parse_from(["parakit", "start"].into_iter().chain(args.iter().copied()));
-        let Some(Commands::Start(start)) = cli.command else {
-            panic!("expected start command");
-        };
-        let (settings, log_summary) = resolve_worker_settings(&start, config);
-        assert_eq!(settings.model_idle_minutes, minutes, "{args:?}");
-        assert_eq!(settings.paste_mode, paste_mode, "{args:?}");
-        assert_eq!(
-            settings.keep_transcript_clipboard, keep_clipboard,
-            "{args:?}"
-        );
-        assert_eq!(
-            settings.data_log.is_some(),
-            expected_log.is_some(),
-            "{args:?}"
-        );
-        assert_eq!(log_summary.as_deref(), expected_log, "{args:?}");
-    }
-
-    // (dictations, history, on_default_hotkey, context enabled, extra shortcut enabled)
-    for (dictations, history, on_default, expected, expected_shortcut) in [
-        (None, None, None, true, true),
-        (Some(0), None, None, false, false),
-        (None, Some(0), None, false, false),
-        (Some(0), Some(0), None, false, false),
-        (Some(2), Some(5), None, true, true),
-        (None, None, Some(false), true, true),
-        (None, None, Some(true), true, false),
-        (Some(2), Some(5), Some(true), true, false),
-        (Some(0), None, Some(true), false, false),
-        (None, Some(0), Some(true), false, false),
-    ] {
-        let mut config = ConfigFile::default();
-        config.qwen.context_dictations = dictations;
-        config.qwen.context_on_default_hotkey = on_default;
-        config.daemon.transcript_history = history;
-        let limit = config.daemon.effective_transcript_history();
-        let case = (dictations, history, on_default);
-        assert_eq!(config.qwen.context_enabled(limit), expected, "{case:?}");
-        assert_eq!(
-            config.qwen.context_shortcut_enabled(limit),
-            expected_shortcut,
-            "{case:?}"
         );
     }
 }

@@ -57,7 +57,7 @@ pub(crate) fn context_hotkey_probe() -> Result<()> {
 ///
 /// # Arguments
 /// * `tx` - Recording coordinator sender.
-/// * `context_enabled` - Enable the additional Qwen context chord.
+/// * `context_enabled` - Enable Ctrl+Left Alt+Space for push-to-talk.
 /// * `log` - Reports unavailable optional registration.
 ///
 /// # Returns

@@ -145,7 +145,7 @@ impl IbusClient {
     ///
     /// # Arguments
     /// * `sender` - Coordinator channel when IBus owns the trigger.
-    /// * `context_enabled` - Enable Ctrl+Alt+Space for Qwen context.
+    /// * `context_enabled` - Enable Ctrl+Alt+Space for push-to-talk.
     pub(crate) fn set_ptt_sender(
         &self,
         sender: Option<Sender<HotkeyTransition>>,

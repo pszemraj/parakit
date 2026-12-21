@@ -23,17 +23,41 @@ inline std::vector<std::pair<size_t, size_t>> qwen_speech_ranges(
     size_t window) {
     if (ranges.size() <= 1)
         return ranges;
-    const auto levels = audio_chunking::estimate_energy_levels(
-        pcm, count, window, std::numeric_limits<float>::min());
+    constexpr float signal_min = std::numeric_limits<float>::min();
+    const auto levels = audio_chunking::estimate_energy_levels(pcm, count, window, signal_min);
     const float threshold = std::min(2.0f * levels.floor,
         levels.floor + 0.2f * (levels.loud - levels.floor));
     std::vector<std::pair<size_t, size_t>> kept;
     for (const auto& range : ranges) {
+        const float* samples = pcm + range.first;
+        const size_t length = range.second - range.first;
         float peak = 0;
-        for (float rms : audio_chunking::window_rms_list(pcm + range.first, range.second - range.first, window))
+        for (float rms : audio_chunking::window_rms_list(samples, length, window))
             peak = std::max(peak, rms);
-        if (peak > threshold)
-            kept.push_back(range);
+        if (peak <= threshold) {
+            // A brief, quieter speaker can fall entirely below the global floor.
+            // Preserve local speech dynamics while rejecting steady noise and silence.
+            const auto local = audio_chunking::estimate_energy_levels(samples, length, window, signal_min);
+            const float local_threshold = 2.0f * local.floor;
+            if (local.loud <= local_threshold)
+                continue;
+
+            // A click can raise the local percentile across two 100 ms windows.
+            // Require nine consecutive 10 ms frames above the local floor,
+            // allowing a 100 ms quiet passage to start between frame boundaries.
+            const size_t frame = std::max(size_t{1}, window / 10);
+            constexpr size_t required = 9;
+            size_t active = 0;
+            for (size_t i = 0; i + frame <= length; i += frame) {
+                const float rms = audio_chunking::span_rms(samples + i, frame);
+                active = rms > local_threshold ? active + 1 : 0;
+                if (active == required)
+                    break;
+            }
+            if (active < required)
+                continue;
+        }
+        kept.push_back(range);
     }
     return kept;
 }

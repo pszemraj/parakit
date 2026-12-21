@@ -142,6 +142,13 @@ function Get-VisualStudioInstallPath {
     return $null
 }
 
+# Windows PowerShell reports both inherited empty values and absent keys as null.
+function Get-BuildEnvironmentValue([string]$Name) {
+    $value = [Environment]::GetEnvironmentVariable($Name)
+    if ($null -eq $value -and (Test-Path -LiteralPath "Env:\$Name")) { return "" }
+    return $value
+}
+
 function Import-EnvironmentFromBatch {
     param(
         [Parameter(Mandatory = $true)]
@@ -170,7 +177,9 @@ function Import-EnvironmentFromBatch {
     }
 
     foreach ($name in $values.Keys) {
-        [System.Environment]::SetEnvironmentVariable($name, $values[$name], "Process")
+        if ($values[$name] -cne (Get-BuildEnvironmentValue $name)) {
+            [System.Environment]::SetEnvironmentVariable($name, $values[$name], "Process")
+        }
     }
 
     if ($pathValues.Count -gt 0) {
@@ -204,7 +213,7 @@ function Configure-BlasSelection {
     if (-not [string]::IsNullOrWhiteSpace($Blas)) {
         $env:PARAKIT_BLAS = $Blas
         Write-Host "BLAS: PARAKIT_BLAS=$env:PARAKIT_BLAS"
-    } elseif (-not [string]::IsNullOrWhiteSpace($env:PARAKIT_BLAS)) {
+    } elseif (Test-Path Env:\PARAKIT_BLAS) {
         Write-Host "BLAS: using PARAKIT_BLAS=$env:PARAKIT_BLAS"
     } else {
         Write-Host "BLAS: auto-detecting; pass --blas to override"

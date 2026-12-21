@@ -8,13 +8,8 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use parakit::audio_file::prepare_wav_for_model;
 use parakit::fetch;
-use parakit::inference::{
-    self, default_thread_count, warmup, DeviceMode, Engine, InferenceOptions,
-};
-use parakit::models::cohere::{CohereOptions, TranscriptMode};
-use parakit::models::gguf;
-use parakit::models::qwen::{normalize_qwen_language, QwenOptions, DEFAULT_MAX_NEW_TOKENS};
-use parakit::models::{resolve_model_selection, BackendFamily, ModelPreset, ModelSelection};
+use parakit::inference::{default_thread_count, warmup, Engine, InferenceOptions};
+use parakit::models::{gguf, resolve_model_selection, BackendFamily, ModelArgs, ModelSelection};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -25,45 +20,16 @@ use std::time::{Duration, Instant};
     about = "Transcribe a WAV file through parakit's CrispASR engine."
 )]
 struct Cli {
-    /// Path to a GGUF model file. Overrides the cached Q8_0 model.
-    #[arg(short = 'm', long, conflicts_with = "model_preset")]
-    model: Option<PathBuf>,
+    #[command(flatten)]
+    model_args: ModelArgs,
 
-    /// Named model preset; defaults to parakeet-ultra. Qwen is experimental and Redux is for testing only.
-    #[arg(long, value_enum)]
-    model_preset: Option<ModelPreset>,
-
-    /// Preset precision: q8_0 (default) or q6_k. Cohere downloads Q6_K directly; other presets use crispasr-quantize.
-    #[arg(long, value_enum, conflicts_with = "model")]
-    quantize: Option<parakit::models::ModelQuantization>,
-
-    /// Qwen source language code/name, or auto (default).
-    #[arg(long)]
-    qwen_language: Option<String>,
-
-    /// Qwen generation budget per chunk (1 to 4096; default 512).
-    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=4096))]
-    qwen_max_new_tokens: Option<u32>,
-
-    /// Cohere source language code, or auto (default).
-    #[arg(long)]
-    cohere_language: Option<String>,
-
-    /// Cohere's native transcript style (default: clean).
-    #[arg(long, value_enum)]
-    cohere_transcript_mode: Option<TranscriptMode>,
+    /// Use this model cache for presets.
+    #[arg(long, value_name = "DIR")]
+    models_dir: Option<PathBuf>,
 
     /// WAV input; repeat --audio to transcribe a sequence on one loaded engine.
     #[arg(short = 'a', long, required = true)]
     audio: Vec<PathBuf>,
-
-    /// CPU inference threads. Defaults to half the logical CPUs, at least 2 (1 on a single-CPU machine).
-    #[arg(long, value_name = "N")]
-    threads: Option<NonZeroUsize>,
-
-    /// Runtime compute device. `auto` uses the best GPU when available and CPU otherwise.
-    #[arg(long, value_enum, default_value = "auto")]
-    device: DeviceMode,
 
     /// Repeat inference on the same loaded model for timing comparisons.
     #[arg(long, default_value = "1")]
@@ -81,36 +47,11 @@ struct Cli {
 fn main() -> Result<()> {
     // Apply environment defaults before starting threads or opening a model.
     unsafe { parakit::inference::initialize_crispasr_runtime_defaults() };
-    let cli = Cli::parse();
-    let qwen = QwenOptions {
-        language: cli
-            .qwen_language
-            .as_deref()
-            .map(normalize_qwen_language)
-            .transpose()
-            .map_err(anyhow::Error::msg)?
-            .flatten(),
-        max_new_tokens: cli
-            .qwen_max_new_tokens
-            .map_or(DEFAULT_MAX_NEW_TOKENS, |tokens| tokens as usize),
-    };
-    qwen.validate().map_err(anyhow::Error::msg)?;
-    let cohere = CohereOptions {
-        language: cli.cohere_language.clone(),
-        transcript_mode: cli.cohere_transcript_mode.unwrap_or_default(),
-    };
-    cohere.validate().map_err(anyhow::Error::msg)?;
-    let mut requested = Vec::new();
-    if cli.qwen_language.is_some() || cli.qwen_max_new_tokens.is_some() {
-        requested.push(BackendFamily::Qwen3);
-    }
-    if cli.cohere_language.is_some() || cli.cohere_transcript_mode.is_some() {
-        requested.push(BackendFamily::CohereV2);
-    }
-    let selection = resolve_model_selection(cli.model.as_deref(), cli.model_preset, None, None)?;
-    if let ModelSelection::Preset(preset) = &selection {
-        BackendFamily::check_controls(&requested, Some(preset.backend()), None)?;
-    }
+    let cli = Cli::try_parse().unwrap_or_else(|error| ModelArgs::explain_error(error).exit());
+    let args = &cli.model_args;
+    let options = args.inference_options(InferenceOptions::default());
+    let selection = resolve_model_selection(args.model.as_deref(), args.model_preset, None, None)?;
+    let device = args.device.unwrap_or_default();
 
     let wavs = cli
         .audio
@@ -121,23 +62,22 @@ fn main() -> Result<()> {
     let model_path = match selection {
         ModelSelection::Local(path) => path,
         ModelSelection::Preset(preset) => fetch::ensure_preset_model_with_verbosity(
+            cli.models_dir.as_deref(),
             preset,
-            cli.quantize.unwrap_or_default(),
+            args.quantize.unwrap_or_default(),
             false,
             false,
         )?,
     };
-    if !requested.is_empty() {
-        parakit::models::cache::validate_model_file(&model_path)?;
-        inference::check_model_controls(&model_path, &requested)?;
-    }
-    let threads = cli
+    let threads = args
         .threads
         .map(NonZeroUsize::get)
         .unwrap_or_else(default_thread_count);
-    let options = InferenceOptions { qwen, cohere };
-    let engine = Engine::open_with_options(&model_path, threads, cli.device, &options)
+    let engine = Engine::open_with_options(&model_path, threads, device, &options)
         .with_context(|| format!("could not open model {}", model_path.display()))?;
+    args.warn_ignored(&options, engine.backend(), |message| {
+        eprintln!("warning: {message}")
+    });
     let dtype = gguf::dtype_label(&model_path);
     if engine
         .backend_family()
@@ -159,7 +99,7 @@ fn main() -> Result<()> {
         #[cfg(not(feature = "bundled"))]
         let has_gpu = false;
         let started = Instant::now();
-        warmup::run(&engine, warmup::engine_warmup_seconds(cli.device, has_gpu))?;
+        warmup::run(&engine, warmup::engine_warmup_seconds(device, has_gpu))?;
         println!("warmup: {:.0}ms", started.elapsed().as_secs_f32() * 1000.0);
     }
 
@@ -219,6 +159,8 @@ mod tests {
     fn ordered_audio_uses_one_invocation_and_warmup_modes_are_exclusive() {
         let cli = Cli::try_parse_from([
             "transcribe-file",
+            "--preset",
+            "parakeet-ultra",
             "--audio",
             "short.wav",
             "--audio",
@@ -228,6 +170,10 @@ mod tests {
             "--warmup",
         ])
         .unwrap();
+        assert_eq!(
+            cli.model_args.model_preset,
+            Some(parakit::models::ModelPreset::ParakeetUltra)
+        );
         assert_eq!(
             cli.audio,
             [

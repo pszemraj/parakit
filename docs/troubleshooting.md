@@ -6,6 +6,8 @@ Use [doctor](running.md#first-run) before startup. If your daemon is already run
 
 If push-to-talk does nothing or triggers another desktop action, check the `hotkey` result and the shortcut bindings for [Linux](linux-desktop.md#shortcut-conflicts), [macOS](macos-desktop.md#hotkey), or [Windows](windows-desktop.md#hotkey). If capture fails only in a particular session or launcher, check [X11 session access](linux-desktop.md#x11-sessions) or [macOS permissions](macos-desktop.md#permissions).
 
+If only the extra shortcut fails, check whether the [context shortcut](running.md#context-shortcut) is enabled for your model.
+
 ## IBus Dictation Stops After An Upgrade
 
 If the helper fails to attach or `Ctrl+Space` passes through after an upgrade, follow the [IBus helper installation and reload steps](linux-desktop.md#ibus-setup).
@@ -50,7 +52,7 @@ Read `model error` and the model filename in `parakit status --verbose`. Check t
 
 ## Build And Model Issues
 
-For a missing CrispASR path dependency, follow [submodule setup](build.md#install). For missing headers or libraries, check [native dependencies](build.md#native-dependencies). For model paths, cache inspection, or a fresh download, see [model cache](running.md#model-cache).
+For a missing CrispASR path dependency, follow [submodule setup](build.md#install). For missing headers or libraries, check [native dependencies](build.md#native-dependencies). Check the [model cache](running.md#model-cache) for installed paths. If a transfer stops or a cached GGUF cannot load, follow [download recovery](running.md#download-progress-and-recovery).
 
 If `crispasr-quantize` or `crispasr-quantize.exe` is missing, [add the quantizer to your existing install](build.md#install-the-q6_k-quantizer) and retry the failed `fetch` or `start` command.
 

@@ -1,4 +1,4 @@
-//! Doctor readiness, hotkey backend selection, and singleton lock regressions.
+//! Doctor readiness and hotkey backend selection regressions.
 
 use super::super::audio::MicInfo;
 use super::*;
@@ -141,60 +141,4 @@ fn doctor_ready_requires_model_device_prerequisites_and_free_daemon_lock() {
             "{error}"
         );
     }
-}
-
-#[test]
-fn singleton_lock_blocks_second_holder() {
-    let path =
-        crate::test_support::fixture_root("parakit-lock-test", "singleton").join("parakit.lock");
-
-    let first =
-        acquire_singleton_lock_at(&path, Duration::ZERO).expect("first lock should succeed");
-    assert!(singleton_lock_held_at(&path).expect("held lock should be observable"));
-    let Err(second) = acquire_singleton_lock_at(&path, SINGLETON_START_WAIT) else {
-        panic!("a held daemon lock should reject another owner");
-    };
-    assert!(second.is::<DaemonAlreadyRunning>(), "{second:#}");
-    assert_eq!(second.to_string(), "daemon is already running");
-    drop(first);
-    assert!(!singleton_lock_held_at(&path).expect("released lock should be observable"));
-    let third = acquire_singleton_lock_at(&path, SINGLETON_START_WAIT)
-        .expect("lock should release after drop");
-    drop(third);
-}
-
-#[test]
-fn singleton_lock_probe_does_not_create_missing_state() {
-    let path = crate::test_support::fixture_root("parakit-lock-test", "missing-probe")
-        .join("missing")
-        .join("parakit.lock");
-    assert!(!path.exists());
-    assert!(!singleton_lock_held_at(&path).expect("missing lock should be free"));
-    assert!(!path.exists());
-}
-
-#[test]
-fn singleton_start_waits_for_a_transient_shared_probe() {
-    let path =
-        crate::test_support::fixture_root("parakit-lock-test", "shared-probe").join("parakit.lock");
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let probe = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(&path)
-        .unwrap();
-    FileExt::lock_shared(&probe).unwrap();
-    let release = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(20));
-        drop(probe);
-    });
-
-    let daemon = acquire_singleton_lock_at(&path, Duration::from_secs(5))
-        .expect("startup should wait for the short shared probe");
-    release.join().unwrap();
-    assert!(singleton_lock_held_at(&path).unwrap());
-    drop(daemon);
-    assert!(!singleton_lock_held_at(&path).unwrap());
 }

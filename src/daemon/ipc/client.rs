@@ -124,7 +124,7 @@ fn print_status_versions(daemon_version: Option<&str>, daemon_cleaner: Option<u3
                 daemon_cleaner.map_or_else(|| "unreported".to_owned(), |value| value.to_string());
             outln!("daemon version: {version} (cleaner {cleaner})")?;
             if version != cli_version || daemon_cleaner.is_some_and(|value| value != cli_cleaner) {
-                outln!("parakit: CLI and daemon versions differ. If Cargo replaced the binary at its original path and the daemon is 0.5.6 or newer, use `parakit restart`. Otherwise use `parakit stop` and start the new binary with your usual options. For Windows bundles, run `parakit stop` before installing.")?;
+                outln!("parakit: CLI and daemon versions differ. Run `parakit stop` and start the new binary with your usual options. For Windows bundles, run `parakit stop` before installing.")?;
             }
         }
         None => outln!("daemon version: unreported. For upgrades, run `parakit stop` before installing, then start the new binary with your usual options.")?,
@@ -179,12 +179,9 @@ pub(crate) fn run_history(
         _ => bail!("unexpected history response"),
     };
     if let Some(index) = text {
-        let entry = entries.get(index - 1).with_context(|| {
-            format!(
-                "only {} transcripts remembered in this daemon session",
-                entries.len()
-            )
-        })?;
+        let entry = entries
+            .get(index - 1)
+            .ok_or_else(|| history_index_error(entries.len()))?;
         return run_client(
             IpcCommand::HistoryText {
                 reference: entry.reference.clone(),
@@ -230,7 +227,7 @@ fn wait_for_daemon_stop(mut deadline: Instant, stop_pending: bool) -> Result<()>
         // An absent endpoint can mean startup, not just teardown. Deliver the
         // pending stop within a bounded discovery window, then allow the
         // daemon its full existing worker/insertion shutdown budget.
-        while preflight::singleton_lock_held()? && Instant::now() < deadline {
+        while instance::singleton_lock_held()? && Instant::now() < deadline {
             match send_command(&IpcCommand::Stop) {
                 Ok(IpcResponse::Ok { .. }) => {
                     deadline = Instant::now()
@@ -247,7 +244,7 @@ fn wait_for_daemon_stop(mut deadline: Instant, stop_pending: bool) -> Result<()>
             thread::sleep(STOP_LOCK_POLL);
         }
     }
-    wait_for_daemon_stop_with_probe(deadline, preflight::singleton_lock_held)
+    wait_for_daemon_stop_with_probe(deadline, instance::singleton_lock_held)
 }
 
 #[cfg(any(unix, target_os = "windows"))]
@@ -311,7 +308,7 @@ fn daemon_not_running_disposition(
 #[cfg(any(unix, target_os = "windows"))]
 fn handle_daemon_not_running(command: &IpcCommand, quiet: bool, deadline: Instant) -> Result<()> {
     let singleton_held = if matches!(command, IpcCommand::Status | IpcCommand::Stop) {
-        preflight::singleton_lock_held().context("probe existing daemon singleton lock")?
+        instance::singleton_lock_held().context("probe existing daemon singleton lock")?
     } else {
         false
     };
@@ -384,11 +381,16 @@ fn print_status_detail(detail: Option<&StatusDetail>) -> Result<()> {
     if let Some(preset) = &detail.model_preset {
         outln!("  preset:     {preset}")?;
     }
-    if let (Some(language), Some(budget)) = (&detail.qwen_language, detail.qwen_max_new_tokens) {
+    if let (Some(language), Some(budget)) = (
+        &detail.controls.qwen_language,
+        detail.controls.qwen_max_new_tokens,
+    ) {
         outln!("  Qwen:       language={language}, max_new_tokens={budget}")?;
     }
-    if let (Some(language), Some(mode)) = (&detail.cohere_language, &detail.cohere_transcript_mode)
-    {
+    if let (Some(language), Some(mode)) = (
+        &detail.controls.cohere_language,
+        &detail.controls.cohere_transcript_mode,
+    ) {
         outln!("  Cohere:     language={language}, transcript_mode={mode}")?;
     }
     if let Some(model) = &detail.model_status {

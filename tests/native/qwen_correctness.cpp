@@ -50,6 +50,39 @@ void quiet_range_selection_is_gain_independent() {
         {ranges[0], ranges[1], ranges[2]}, window);
     const std::vector<std::pair<size_t, size_t>> only_noise_free{ranges[1]};
     assert(kept == only_noise_free);
+
+    // The loud speaker occupies over 90% of the windows, so even the
+    // recording's 10th percentile is louder than the entire final clause.
+    std::vector<float> mixed(30 * window, .05f);
+    std::fill_n(mixed.begin(), 15 * window, .1f);
+    mixed.insert(mixed.end(), 3 * window, .0002f);
+    const std::vector<std::pair<size_t, size_t>> chunks = {{0, 30 * window}, {30 * window, mixed.size()}};
+    const auto steady = parakit_asr::qwen_speech_ranges(mixed.data(), mixed.size(), chunks, window);
+    assert(steady.size() == 1 && steady.front() == chunks.front());
+    std::fill_n(mixed.begin() + 31 * window, window, .001f);
+    assert(parakit_asr::qwen_speech_ranges(mixed.data(), mixed.size(), chunks, window) == chunks);
+
+    // A short click may overlap two coarse RMS windows. Try different
+    // alignments and gains while preserving a full 100 ms quiet passage.
+    const size_t frame = window / 10;
+    for (size_t phase : {size_t{0}, size_t{1}, frame / 2, frame - 1}) {
+        const size_t offset = 30 * window + window * 7 / 10 + phase;
+        for (float amplitude : {.001f, .01f}) {
+            for (size_t duration : {window / 5, window * 3 / 5, window * 7 / 10}) {
+                std::fill(mixed.begin() + 30 * window, mixed.end(), .0002f);
+                std::fill_n(mixed.begin() + offset, duration, amplitude);
+                assert(parakit_asr::qwen_speech_ranges(mixed.data(), mixed.size(), chunks, window) == steady);
+            }
+        }
+        std::fill(mixed.begin() + 30 * window, mixed.end(), .0002f);
+        std::fill_n(mixed.begin() + offset, window, .001f);
+        assert(parakit_asr::qwen_speech_ranges(mixed.data(), mixed.size(), chunks, window) == chunks);
+        // Separated clicks must not accumulate into one sustained passage.
+        std::fill(mixed.begin() + 30 * window, mixed.end(), .0002f);
+        for (size_t start : {31 * window, 32 * window})
+            std::fill_n(mixed.begin() + start + phase + frame, window * 3 / 5, .01f);
+        assert(parakit_asr::qwen_speech_ranges(mixed.data(), mixed.size(), chunks, window) == steady);
+    }
 }
 
 void chunks_are_all_or_nothing() {

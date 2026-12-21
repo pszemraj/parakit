@@ -458,7 +458,7 @@ pub(crate) use linux::{
 ///
 /// * `tx` - Coordinator channel used to post logical hotkey transitions.
 /// * `_backend` - Ignored backend preference on Windows.
-/// * `context_enabled` - Enable the additional Qwen context chord.
+/// * `context_enabled` - Enable the extra push-to-talk chord.
 /// * `log` - Logger used for backend diagnostics.
 ///
 /// # Returns

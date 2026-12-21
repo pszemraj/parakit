@@ -34,7 +34,7 @@ parakit ibus status
 
 `ibus status` reports the registration file, build support, connection, engine discovery, and active engine. If doctor reports that it is waiting for the Parakit input source, select it and focus an editable field. Use [test-paste](running.md#daemon-control) to verify delivery to that field.
 
-Upgrade `parakit` and `parakit-ibus` together, then [use `parakit restart` for an in-place upgrade](running.md#daemon-control). If `Ctrl+Space` passes through after a protocol upgrade, log out and back in so IBus loads the new helper. Re-run `ibus install` when migrating from a component that launched `parakit ibus engine` or changing the executable path or layout.
+[Stop the daemon](running.md#daemon-control), upgrade `parakit` and `parakit-ibus` together, then start the new daemon. If `Ctrl+Space` passes through after a protocol upgrade, log out and back in so IBus loads the new helper. Re-run `ibus install` when migrating from a component that launched `parakit ibus engine` or changing the executable path or layout.
 
 To remove the integration, select another input source, remove Parakit from the desktop's source list, then run the uninstall command.
 
@@ -63,15 +63,15 @@ Close existing application instances before changing their launch options. Appli
 
 ## X11 Sessions
 
-Run Parakit from a terminal or tmux server started in the current graphical login. A tmux server that survived a logout can keep stale `DISPLAY` or `XAUTHORITY` values and make `parakit doctor` report `Connection refused`. Start a new terminal or tmux server and rerun the check. For registration failures or intermittent shortcuts, see [shortcut conflicts](#shortcut-conflicts).
+Run Parakit from a terminal or tmux server started in the current graphical login. A tmux server that survived a logout can keep stale `DISPLAY` or `XAUTHORITY` values and make `parakit doctor` report `Connection refused`. Stale [session variables](configuration.md#xdg_session_type) can also cause Parakit to select the wrong hotkey backend. Start a new terminal or tmux server and rerun the check. For registration failures or intermittent shortcuts, see [shortcut conflicts](#shortcut-conflicts).
 
 ## Shortcut Conflicts
 
 On GNOME/Ubuntu, check these settings.
 
 1. Open Settings > Keyboard > Keyboard Shortcuts.
-2. Check Typing or Input Sources for `Ctrl+Space` and, for Qwen context, `Ctrl+Alt+Space`.
-3. Disable or change a conflicting binding, then rerun `parakit doctor --verbose` to inspect both registrations on X11. See [Qwen shortcut availability](models/qwen3-asr.md#prior-dictation-context) for context-only conflicts.
+2. Check Typing or Input Sources for `Ctrl+Space`. If you use Qwen context or `hotkey.context_fallback`, also look for `Ctrl+Alt+Space`.
+3. Disable or change a conflicting binding, then add `--verbose` to your original `parakit doctor` command to inspect the X11 registrations. See [the optional shortcut](models/qwen3-asr.md#prior-dictation-context) for conflicts that affect only `Ctrl+Alt+Space`.
 
 You can also inspect the configured bindings from a terminal.
 
@@ -112,7 +112,7 @@ The focused application receives the literal Space key when you dictate with thi
 
 ## Evdev Proxy
 
-The experimental evdev proxy grabs a physical keyboard event device, suppresses the dictation chords' Space events, and forwards other key events through `/dev/uinput`.
+The experimental evdev proxy requires an X11 session for [text insertion](#insertion-selection-and-recovery). It grabs a physical keyboard event device, suppresses the dictation chords' Space events, and forwards other key events through `/dev/uinput`.
 
 The proxy needs a readable keyboard event device with both `Ctrl` and `Space` and writable `/dev/uinput`. Only this backend needs them; the default backends do not read `/dev/input` or require `/dev/uinput`. Doctor can report unreadable non-keyboard devices while a usable keyboard still lets startup proceed.
 
@@ -138,4 +138,4 @@ test -w /dev/uinput
 parakit doctor --hotkey-backend evdev-proxy-experimental
 ```
 
-When `doctor` reports `hotkey OK`, run `parakit start --hotkey-backend evdev-proxy-experimental` as your desktop user.
+When `doctor` passes all checks, run `parakit start --hotkey-backend evdev-proxy-experimental` as your desktop user.

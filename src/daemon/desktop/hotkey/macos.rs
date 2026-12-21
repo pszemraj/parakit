@@ -45,7 +45,7 @@ const MACOS_KEY_RIGHT_CONTROL: i64 = MACOS_RIGHT_CONTROL_KEYCODE as i64;
 ///
 /// * `tx` - Coordinator channel used to post logical hotkey transitions.
 /// * `_backend` - Ignored backend preference on macOS.
-/// * `context_enabled` - Enable Left Control+Left Option+Space for Qwen context.
+/// * `context_enabled` - Enable Left Control+Left Option+Space for push-to-talk.
 /// * `log` - Logger used for backend diagnostics.
 ///
 /// # Returns

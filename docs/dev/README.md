@@ -32,7 +32,7 @@ python3 -m pip install -r scripts/requirements-convert.txt
 
 Run the [source rebuild commands](../running.md#source-rebuild) for the selected preset.
 
-The v3 path downloads [NVIDIA's official `.nemo`](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) into the model cache root. It converts the checkpoint with `convert-parakeet-to-gguf.py`. The other source builds use Hugging Face snapshots at the [revisions pinned for each preset](../../src/models/preset.rs).
+Parakit downloads [NVIDIA's Parakeet v3 `.nemo`](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) into the model cache root. It converts the checkpoint with `convert-parakeet-to-gguf.py`. For the presets below, `fetch` uses your `--checkpoint-dir` or downloads a Hugging Face snapshot at the [pinned revision](../../src/models/preset.rs).
 
 | Preset | Original checkpoint |
 | --- | --- |
@@ -59,7 +59,11 @@ For both Cohere presets, check [alignment-head compatibility](architecture.md#mo
 - Add an X11 inter-key delay only if a target application misses the XTest paste chord. The smoke test covers event delivery.
 - Benchmark MSVC `/GL` and `/LTCG` against `/O2` for transcription speed, build time and packaging impact.
 - Verify transitive DLL dependencies in the Windows CPU bundle with a PE dependency walker.
-- Benchmark Windows CPU builds with and without OpenBLAS across thread counts on the pinned voice memo. Control OpenMP ownership. Also settle whether the thread variables `Engine::open_with_options` sets on Windows reach their runtimes: (1) whether OpenBLAS honors the open-time `OPENBLAS_NUM_THREADS=1`, by comparing the process thread count after one transcription with the variable unset, `=1` in the shell, and `=16` in the shell (the vendored source predicts it does not on the ggml BLAS backend: `ggml_backend_blas_apply_n_threads` in `ggml/src/ggml-blas/ggml-blas.cpp` calls `openblas_set_num_threads` with the session thread count before every BLAS call, which replaces the environment value, so expect the three runs to match); (2) whether the OpenMP runtime honors `OMP_WAIT_POLICY`, by comparing CPU use in the seconds after a dictation finishes under `ACTIVE`, `PASSIVE` and unset; (3) whether `OMP_NUM_THREADS` changes the OpenMP pool size or transcription time; (4) whether the C-runtime mirror reaches CrispASR, by checking that a Qwen dictation on the context chord reports nonzero context characters in verbose output.
+- Benchmark Windows CPU builds with and without OpenBLAS on the pinned voice memo. Vary the session thread count and record which library owns the OpenMP thread pool.
+  - Compare process thread counts after one transcription with `OPENBLAS_NUM_THREADS` unset, `1` and `16` at launch. On the ggml BLAS backend, `ggml_backend_blas_apply_n_threads` calls `openblas_set_num_threads` with the session count before BLAS calls, so the counts may match.
+  - Compare CPU use just after dictation with `OMP_WAIT_POLICY` unset, `ACTIVE` and `PASSIVE`.
+  - Measure the effect of `OMP_NUM_THREADS` on pool size and transcription time.
+- Check the Windows C runtime's copy of the [Qwen context setting](../configuration.md#crispasr_qwen3_hotwords_as_context) independently. Leave it unset at launch and confirm nonzero `context_chars` in the [Qwen desktop test](model-validation.md#physical-desktop-checks).
 - Complete [native model and physical desktop checks](model-validation.md), including Linux and Windows transports and input backends.
 
 ## Updating CrispASR

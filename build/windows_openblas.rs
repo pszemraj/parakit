@@ -3,7 +3,7 @@
 //! The helper is kept outside `build.rs` so its path probing can be tested by
 //! the integration test without running the full native build script.
 
-use std::fs;
+use super::windows_runtime::dll_names;
 use std::path::{Path, PathBuf};
 
 /// A target-compatible Windows OpenBLAS installation.
@@ -51,14 +51,15 @@ pub(crate) fn find_windows_openblas(
         .into_iter()
         .find(|path| path.is_file())?;
 
-    let runtime_dlls = windows_openblas_runtime_dlls(root);
-    if !runtime_dlls.iter().any(|path| {
-        path.file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(is_primary_openblas_runtime_dll)
-    }) {
+    let bin = root.join("bin");
+    let names = dll_names(&bin, is_known_openblas_runtime_dll);
+    if !names
+        .iter()
+        .any(|name| is_primary_openblas_runtime_dll(name))
+    {
         return None;
     }
+    let runtime_dlls = names.into_iter().map(|name| bin.join(name)).collect();
 
     Some(WindowsOpenBlas {
         root: root.to_path_buf(),
@@ -86,28 +87,6 @@ fn windows_openblas_import_candidates(
     }
 }
 
-fn windows_openblas_runtime_dlls(root: &Path) -> Vec<PathBuf> {
-    let source_dir = root.join("bin");
-    let Ok(entries) = fs::read_dir(source_dir) else {
-        return Vec::new();
-    };
-
-    let mut dlls = entries
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.is_file()
-                && path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(is_known_openblas_runtime_dll)
-        })
-        .collect::<Vec<_>>();
-    dlls.sort();
-    dlls.dedup();
-    dlls
-}
-
 /// Return whether `file_name` is an OpenBLAS runtime DLL or known dependency.
 ///
 /// # Arguments
@@ -122,47 +101,9 @@ pub(crate) fn is_known_openblas_runtime_dll(file_name: &str) -> bool {
     is_primary_openblas_runtime_dll(file_name) || is_known_openblas_dependency_dll(file_name)
 }
 
-/// Remove OpenBLAS runtime files left in a reusable Windows staging directory.
-///
-/// # Arguments
-///
-/// * `dir` - Runtime DLL staging directory from a previous or current build.
-///
-/// # Returns
-///
-/// `Ok(())` once all matching runtime files have been removed or when `dir`
-/// does not exist.
-///
-/// # Errors
-///
-/// Returns an error when the directory cannot be read or a matching file cannot
-/// be removed. A missing directory is treated as already clean.
-pub(crate) fn remove_known_openblas_runtime_dlls(dir: &Path) -> std::io::Result<()> {
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(err) => return Err(err),
-    };
-
-    for entry in entries {
-        let path = entry?.path();
-        let is_openblas_runtime = path.is_file()
-            && path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(is_known_openblas_runtime_dll);
-        if is_openblas_runtime {
-            fs::remove_file(path)?;
-        }
-    }
-    Ok(())
-}
-
 fn is_primary_openblas_runtime_dll(file_name: &str) -> bool {
     let lower = file_name.to_ascii_lowercase();
-    lower == "openblas.dll"
-        || lower == "libopenblas.dll"
-        || dll_name_matches_prefix(&lower, "libopenblas")
+    lower == "openblas.dll" || dll_name_matches_prefix(&lower, "libopenblas")
 }
 
 fn is_known_openblas_dependency_dll(file_name: &str) -> bool {

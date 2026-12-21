@@ -70,18 +70,9 @@ pub struct InferenceLogFields {
     /// Execution device only when established; GPU inventory is insufficient.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub confirmed_device: Option<String>,
-    /// Canonical forced language or `auto`; absent for other backends.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub qwen_language: Option<String>,
-    /// Per-chunk generation budget; absent for other backends.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub qwen_max_new_tokens: Option<usize>,
-    /// Normalized ISO language code or `auto`; absent for other backends.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cohere_language: Option<String>,
-    /// Cohere transcript style, `clean` or `verbatim`; absent for other backends.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cohere_transcript_mode: Option<&'static str>,
+    /// Native settings applied to the active backend.
+    #[serde(flatten)]
+    pub controls: crate::inference::InferenceControls,
     /// Latched shortcut intent: `plain` or `with_context`, independent of default policy;
     /// absent for other backends.
     #[serde(skip_serializing_if = "Option::is_none")]

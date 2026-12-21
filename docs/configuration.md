@@ -12,13 +12,14 @@ Download the [starter config](example.toml) or browse the [available TOML settin
 
 ## File Location
 
-Parakit resolves the config path in this order.
+Commands that read or manage the config file accept `--config PATH` before or after the subcommand. Without this flag, Parakit uses the platform's default location.
 
-1. `PARAKIT_CONFIG_PATH` when set to a nonempty value, used verbatim on every platform.
-2. Linux and macOS: `$XDG_CONFIG_HOME/parakit/config.toml`, or `$HOME/.config/parakit/config.toml` when `XDG_CONFIG_HOME` is unset or empty.
-3. Windows: `%APPDATA%\parakit\config.toml`.
+- Linux and macOS use `$XDG_CONFIG_HOME/parakit/config.toml`, or `$HOME/.config/parakit/config.toml` when `XDG_CONFIG_HOME` is unset or empty.
+- Windows uses `%APPDATA%\parakit\config.toml`.
 
-An absent file at the default location uses the built-in defaults. An empty `PARAKIT_CONFIG_PATH` prevents path resolution. When it names a missing file, commands that load the config fail until you create the file or unset the override. Use `parakit config init` to create it. The path conventions in the [config reference](config_reference.toml) also apply to this override.
+A missing default file selects the built-in settings. With `--config`, commands that read the file fail if it is missing. Use `parakit --config PATH config init` to create it. The [path conventions](config_reference.toml) also apply to this flag.
+
+In older scripts, replace `PARAKIT_CONFIG_PATH` with `--config PATH` and `PARAKIT_MODELS_DIR` with [`--models-dir DIR`](running.md#model-cache). Neither variable selects a path anymore. If `PARAKIT_CONFIG_PATH` is still set, `parakit config init --force` refuses to write unless you pass `--config PATH`.
 
 ## Commands
 
@@ -31,7 +32,11 @@ An absent file at the default location uses the built-in defaults. An empty `PAR
 
 `config show` prints a summary of file settings merged with built-in defaults. Use `parakit status --verbose` to inspect the [running daemon's settings](running.md#daemon-control). On Linux, the config summary lists the configured [insertion and hotkey backends](linux-desktop.md#insertion-selection-and-recovery). With `daemon.model` set, it reports the preset as inapplicable and precision as `(from model file)`.
 
-Use `parakit config show --quiet` to validate without stdout. The flag also suppresses normal stdout from `config path` and `config init`.
+`config show` warns when explicitly configured settings do not apply to the selected model. For example, the [full reference](config_reference.toml) sets Qwen options that are inactive with the default Cohere Nano preset. The [starter config](example.toml) omits those options.
+
+For a preset, `config show` checks the settings without downloading weights. For `daemon.model`, it inspects the local GGUF. If it cannot identify the backend, it warns and skips the model-specific check. A valid config can therefore pass even if the model file is missing.
+
+Use `parakit config show --quiet` to validate without stdout and keep warnings on stderr. The flag also suppresses normal stdout from `config path` and `config init`.
 
 ### Editor Selection
 
@@ -41,9 +46,22 @@ Use `parakit config show --quiet` to validate without stdout. The flag also supp
 
 See the [config reference](config_reference.toml) for precedence, validation errors, and the CLI overrides for each key. Empty CLI paths (`-m ""` and `--log-dir ""`) fail during argument parsing.
 
+## Source Language
+
+Set `language` under `[daemon]` to a supported code or its English name. Use `--language` on startup to override that setting for one launch. `auto` is the default and can override a saved hint.
+
+```toml
+[daemon]
+language = "en"
+```
+
+Qwen and Cohere accept language hints. See the [config reference](config_reference.toml) for each model family's languages. If a recognized hint is unavailable for the selected model, Parakit warns and starts with that model's default language behavior. An unknown language fails validation.
+
+If you previously set `language` under `[qwen]` or `[cohere]`, move it to `[daemon]`. Choose one shared value if you had both settings. Use `auto` if your old Cohere hint was an empty string. Replace `--qwen-language` and `--cohere-language` in launch commands with `--language`.
+
 ## Cohere Transcription
 
-Select a [Cohere model preset](running.md#model-presets) or pass a Cohere GGUF as the local model. Set the language hint and transcript style in `[cohere]`. Parakit applies these settings only to Cohere sessions but validates them whenever it loads the config. See the [config reference](config_reference.toml) for the accepted hints and CLI overrides.
+Select a [Cohere model preset](running.md#model-presets) or pass a Cohere GGUF as the local model. Set `transcript_mode` in `[cohere]` and see [source language](#source-language) to set a language hint. Parakit validates the mode whenever it loads the config and applies it to Cohere sessions.
 
 Cohere defaults to native `clean` mode. Set `verbatim` to ask the model to retain spoken fillers and repetitions.
 
@@ -64,21 +82,13 @@ Set [repetition exceptions](cleaning-rules.md#casual-forms-and-stutters) for del
 
 Run `parakit config edit`, then `parakit config show` to check the file. Preview any changes to [cleaning rules](cleaning-rules.md#inspect-and-test).
 
-The daemon reads the file at startup. After a successful `config show`, apply edits with [`parakit restart`](running.md#daemon-control). The replacement daemon checks the updated file with the original launch arguments before it takes over. See [setting precedence](config_reference.toml) and [startup diagnostics](running.md#first-run).
+If the running daemon uses the file you edited, apply the changes with [`parakit restart`](running.md#daemon-control). The replacement daemon checks the updated file with the original launch arguments before it takes over. See [setting precedence](config_reference.toml) and [startup diagnostics](running.md#first-run).
 
 `config show`, `doctor`, `rules`, and `start` (including PTT simulation) load the file. You can repair an invalid file with `config edit` and stop a running daemon with `parakit stop`. `fetch`, `cache`, Linux `ibus` commands, and control commands other than `restart` work independently of the file contents.
 
 ## Environment Variables
 
 Set these variables in the launching environment. If you store them in an environment file such as `.env`, load it before starting parakit. See [building](build.md) for build-time settings.
-
-### `PARAKIT_CONFIG_PATH`
-
-Config-file override. See [path selection and missing-file behavior](#file-location).
-
-### `PARAKIT_MODELS_DIR`
-
-See [model cache paths](running.md#model-cache).
 
 ### `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `HOME`
 
@@ -118,10 +128,6 @@ Linux. Only reported by `parakit doctor --verbose` and by startup failure messag
 ### `USER`
 
 Linux. Only fills in the user name in the permission fix shown for the evdev-proxy-experimental backend. It has no other effect.
-
-### `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `OMP_WAIT_POLICY`
-
-On Windows, opening a model defaults `OMP_NUM_THREADS` to the resolved inference thread count, `OPENBLAS_NUM_THREADS` to `1`, and `OMP_WAIT_POLICY` to `PASSIVE`. Existing values, including empty strings, are preserved. The defaults remain in the process environment for later opens. They are set when the model opens, after the native libraries load, so a runtime that reads its settings at load time or through the C runtime may not see them; setting them in the launch environment is the way to be certain.
 
 ### Native Inference Controls
 

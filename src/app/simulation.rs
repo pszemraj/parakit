@@ -1,15 +1,30 @@
 //! WAV validation through the production worker, including idle reloads.
 
-use super::*;
+use super::start::{build_cli_cleaner, open_cli_engine, OpenedEngine};
+use crate::cli::{Cli, StartCli};
+use crate::config::ConfigFile;
+use crate::daemon;
+use crate::daemon::logging::{LogLevel, Logger};
 use crate::daemon::model_lifecycle::{idle_timeout, Residency};
+use crate::daemon::notifications::Notifier;
+use crate::daemon::sounds::Sounds;
+use crate::daemon::worker::{
+    spawn_worker, WorkerCtx, WorkerEvent, WorkerSettings, WORKER_QUEUE_CAPACITY,
+};
+use anyhow::{Context, Result};
+use crossbeam_channel::bounded;
 use parakit::audio_file::prepare_wav_for_model;
+use std::num::NonZeroUsize;
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::thread;
+use std::time::{Duration, Instant};
 
 /// Run one or more acknowledged WAV dictations without microphone or insertion.
 ///
 /// # Arguments
 ///
-/// * `cli` - Global output flags.
+/// * `cli` - Global cache and output options.
 /// * `start` - Runtime and simulation options.
 /// * `config` - Validated daemon defaults.
 /// * `settings` - Effective settings shared with normal daemon startup.
@@ -32,7 +47,6 @@ pub(super) fn run_ptt_audio_simulation(
     log: Arc<Logger>,
     audio_paths: &[PathBuf],
 ) -> Result<()> {
-    let verbose = cli.effective_verbose(config);
     let cleaner = build_cli_cleaner(start, config)?.map(Arc::new);
     let timeout = idle_timeout(settings.model_idle_minutes);
     let idle = Duration::from_secs(start.simulate_ptt_idle_seconds.unwrap_or(0));
@@ -51,8 +65,7 @@ pub(super) fn run_ptt_audio_simulation(
         prepare_started.elapsed().as_secs_f32() * 1000.0,
         wavs.len()
     ));
-    let OpenedEngine { engine, recipe, .. } =
-        open_cli_engine(start, config, verbose, cli.quiet || !verbose, &log, None)?;
+    let OpenedEngine { engine, recipe, .. } = open_cli_engine(cli, start, config, &log, None)?;
     // Plain captures carry context only on the default hotkey; this only exempts the cross-cycle parity check.
     let plain_captures_may_use_context = engine.supports_prior_context()
         && settings.context_on_default_hotkey

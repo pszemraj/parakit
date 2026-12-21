@@ -137,6 +137,40 @@ fn client_message_read_mode_preserves_message_boundaries() -> Result<()> {
 }
 
 #[test]
+fn pending_partial_message_read_preserves_transferred_bytes() -> Result<()> {
+    let (server, client) = connected_test_pipe(true)?;
+    let event = EventHandle::create()?;
+    let mut overlapped = RawOverlapped::new(event.0);
+    let mut first = [0_u8; 3];
+    let ok = unsafe {
+        ReadFile(
+            client.0,
+            first.as_mut_ptr().cast(),
+            first.len() as u32,
+            null_mut(),
+            overlapped.as_mut_ptr(),
+        )
+    };
+    assert_eq!(ok, 0);
+    assert_eq!(unsafe { GetLastError() }, ERROR_IO_PENDING);
+
+    let sent = write_pipe_message(&server, b"abcdef");
+    // Keep the read buffer and OVERLAPPED alive until completion even if the write fails.
+    let partial = wait_for_overlapped(
+        &client,
+        &mut overlapped,
+        IPC_CLIENT_TIMEOUT_MS,
+        "read pending partial message",
+        read_overlapped_result,
+    );
+    sent?;
+    assert!(matches!(partial?, PipeReadChunk::MoreData(3)));
+    assert_eq!(&first, b"abc");
+    assert_eq!(read_pipe_message(&client)?, b"def");
+    Ok(())
+}
+
+#[test]
 fn pipe_message_at_size_limit_round_trips() -> Result<()> {
     let (server, client) = connected_test_pipe(true)?;
     let payload: Vec<u8> = (0..IPC_MAX_MESSAGE_SIZE)

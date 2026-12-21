@@ -3,6 +3,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+type SourcePatch = fn(&str) -> Result<String, String>;
+
 /// Produce the bundled source copies compiled by the CMake project hook.
 ///
 /// # Arguments
@@ -20,44 +22,55 @@ use std::path::{Path, PathBuf};
 pub fn prepare(source_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     let source_dir = source_dir.join("src");
     let output_dir = out_dir.join("native-correctness");
-    prepare_source(&source_dir, &output_dir, "crispasr_c_api.cpp", patch_source)?;
-    prepare_source(
-        &source_dir,
-        &output_dir,
-        "parakeet_orchestrate.cpp",
-        patch_parakeet_source,
-    )?;
-    prepare_source(
-        &source_dir,
-        &output_dir,
-        "cohere_v2.cpp",
-        patch_cohere_source,
-    )?;
-    prepare_source(&source_dir, &output_dir, "core/mel.cpp", patch_mel_source)?;
-    prepare_source(
-        &source_dir,
-        &output_dir,
-        "core/step_graph_cache.h",
-        patch_step_cache_source,
-    )?;
+    let patches: &[(&str, SourcePatch)] = &[
+        ("crispasr_c_api.cpp", patch_source),
+        ("parakeet_orchestrate.cpp", patch_parakeet_source),
+        ("cohere_v2.cpp", patch_cohere_source),
+        ("core/mel.cpp", patch_mel_source),
+        ("core/step_graph_cache.h", patch_step_cache_source),
+    ];
+    for &(filename, patch) in patches {
+        prepare_source(
+            &source_dir.join(filename),
+            &output_dir.join(filename),
+            patch,
+        )?;
+    }
     Ok(output_dir)
 }
 
-fn prepare_source(
-    source_dir: &Path,
-    output_dir: &Path,
-    filename: &str,
-    patch: fn(&str) -> Result<String, String>,
+/// Watch an upstream input and update its generated copy only when it changes.
+///
+/// # Arguments
+///
+/// * `input` - Pinned source file.
+/// * `output` - Generated file under Cargo's output directory.
+/// * `patch` - Correction to apply to the upstream text.
+///
+/// # Returns
+///
+/// `Ok(())` when the generated copy is current.
+///
+/// # Errors
+///
+/// Reports file access failures or mismatches with the expected upstream code.
+///
+/// # Panics
+///
+/// Panics if the output path has no parent directory.
+pub(super) fn prepare_source(
+    input: &Path,
+    output: &Path,
+    patch: SourcePatch,
 ) -> Result<(), String> {
-    let source_path = source_dir.join(filename);
-    let source = fs::read_to_string(&source_path)
-        .map_err(|err| format!("read {}: {err}", source_path.display()))?;
+    println!("cargo:rerun-if-changed={}", input.display());
+    let source =
+        fs::read_to_string(input).map_err(|err| format!("read {}: {err}", input.display()))?;
     let patched = patch(&source)?;
-    let output = output_dir.join(filename);
     let parent = output.parent().expect("generated source parent");
     fs::create_dir_all(parent).map_err(|err| format!("create {}: {err}", parent.display()))?;
-    if fs::read_to_string(&output).ok().as_deref() != Some(patched.as_str()) {
-        fs::write(&output, patched).map_err(|err| format!("write {}: {err}", output.display()))?;
+    if fs::read_to_string(output).ok().as_deref() != Some(patched.as_str()) {
+        fs::write(output, patched).map_err(|err| format!("write {}: {err}", output.display()))?;
     }
     Ok(())
 }

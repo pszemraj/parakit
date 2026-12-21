@@ -33,7 +33,7 @@ pub(crate) fn spawn_server_impl(
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::UnixListener;
 
-    let path = preflight::control_socket_path()?;
+    let path = instance::control_socket_path()?;
     if let Some(parent) = path.parent() {
         ensure_private_socket_dir(parent)?;
     }
@@ -107,7 +107,7 @@ fn handle_client(
     if outcome.stop_after_response {
         finish_stop_after_response(
             state,
-            preflight::control_socket_path().ok(),
+            instance::control_socket_path().ok(),
             terminate_daemon,
         );
     }
@@ -193,7 +193,7 @@ pub(super) fn send_command(command: &IpcCommand) -> Result<IpcResponse> {
     use std::os::unix::net::UnixStream;
 
     let response_timeout = command.response_timeout();
-    let path = preflight::control_socket_path()?;
+    let path = instance::control_socket_path()?;
     let mut stream = match UnixStream::connect(&path) {
         Ok(stream) => stream,
         Err(err)
