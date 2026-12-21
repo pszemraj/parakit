@@ -14,7 +14,7 @@ Hold `Ctrl+Space`, speak, release, and the transcript is inserted into the focus
 
 Transcription runs locally through the vendored [CrispASR](https://github.com/CrispStrobe/CrispASR) runtime. The default is [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano), pre-quantized to [Q8_0](https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF). Use `parakit start --model-preset parakeet-ultra` for [Moondream Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra), or see the [other model presets](docs/running.md#model-presets), including Qwen3 ASR.
 
-<img src="docs/assets/tui.png" alt="parakit TUI" width="90%">
+<img src="docs/assets/tui.png" alt="parakit TUI" width="600">
 
 ## Install
 
